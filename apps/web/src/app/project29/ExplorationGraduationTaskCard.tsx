@@ -1,9 +1,7 @@
 "use client";
 
-import type { ExplorationTreasureId, ExplorationTreasures } from "@/lib/exploration-treasures";
+import type { ExplorationTreasures } from "@/lib/exploration-treasures";
 import "./explorationGraduationTaskCard.css";
-
-const treasureIds = new Set<ExplorationTreasureId>(["compass", "crystal", "starmap", "key"]);
 
 export function ExplorationGraduationTaskCard({ order, treasures, onOpen, loading = false }: {
   order: number;
@@ -11,7 +9,6 @@ export function ExplorationGraduationTaskCard({ order, treasures, onOpen, loadin
   onOpen: () => void;
   loading?: boolean;
 }) {
-  const owned = new Set((treasures?.items ?? []).filter(drop => treasureIds.has(drop.treasureId)).map(drop => drop.treasureId)).size;
   const graduation = treasures?.graduation;
   const ready = !loading && graduation?.status === "READY" && !!graduation.code?.trim();
   const available = !loading && graduation?.status === "AVAILABLE";
@@ -23,7 +20,7 @@ export function ExplorationGraduationTaskCard({ order, treasures, onOpen, loadin
     : available ? "全部任务均已完成，可以解锁毕业码。"
     : migrated ? "历史数据已迁移至公司飞书账号。"
     : formalAccount ? "当前为公司飞书账号，无需使用毕业码。"
-    : graduation?.blockReason || "所有探索营任务（含结业测试）均显示「已完成」后，即可解锁毕业码。";
+    : graduation?.blockReason || "当前已发布的探索营任务全部显示「已完成」后，即可解锁毕业码。";
   const action = migrated || formalAccount ? "查看账号状态 →" : ready ? "查看毕业码 →" : available ? "去解锁 →" : "查看规则 →";
   return <button type="button"
      className={`journey-task-card journey-completion-card exploration-graduation-task-card ${ready || migrated || formalAccount ? "journey-task-completed" : available ? "journey-task-active" : "journey-task-pending"}`}
@@ -42,6 +39,6 @@ export function ExplorationGraduationTaskCard({ order, treasures, onOpen, loadin
     <span className="journey-task-number">{String(position).padStart(2, "0")}</span>
     <span className="journey-task-title">探索营毕业码</span>
     <span className="journey-task-description">{ready ? <><span>毕业码已解锁，点击查看或复制。</span><code className="exploration-graduation-task-code">{graduation?.code}</code></> : description}</span>
-    <span className="journey-task-footer"><span>{loading ? "学习进度读取中" : graduation?.totalTasks != null ? `学习 ${graduation.completedTasks ?? 0}/${graduation.totalTasks} · 宝藏 ${owned}/4` : `已探索 ${owned}/4 件宝藏`}</span><strong>{action}</strong></span>
+    <span className="journey-task-footer"><span>{loading ? "学习进度读取中" : graduation?.totalTasks != null ? `当前任务 ${graduation.completedTasks ?? 0}/${graduation.totalTasks}` : ""}</span><strong>{action}</strong></span>
   </button>;
 }

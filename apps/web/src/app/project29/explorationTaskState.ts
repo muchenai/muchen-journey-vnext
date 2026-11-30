@@ -1,4 +1,12 @@
+import type { ExplorationGraduation } from "@/lib/exploration-treasures";
 import type { VillageTask } from "./useVillageTasks";
+
+export function explorationTaskProgress(tasks: Pick<VillageTask, "status">[], graduation?: ExplorationGraduation) {
+  if (graduation?.completedTasks != null && graduation.totalTasks != null) {
+    return { completed: graduation.completedTasks, total: graduation.totalTasks };
+  }
+  return { completed: tasks.filter(task => task.status === "completed").length, total: tasks.length };
+}
 
 export const explorationStatusLabels: Record<string, string> = {
   available: "进行中",

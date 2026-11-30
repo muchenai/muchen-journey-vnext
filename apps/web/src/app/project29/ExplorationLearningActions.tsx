@@ -82,7 +82,7 @@ export function ExplorationAssessmentActions({ task, answer, busy, savedMessage,
     {(previouslySubmitted || task.status === "pending" || task.status === "completed") && <div className="ex-assessment-continue">
       <p>{task.status === "completed" ? "本关已完成，可以继续探索下一板块。"
         : task.status === "returned" ? hasNext ? "成果已退回，可修改后重新提交。下一板块已解锁。" : "成果已退回，可修改后重新提交。毕业前需通过本关审核。"
-        : "测试结果已提交，审核期间可以继续下一板块。所有任务（含结业测试）均显示「已完成」后，即可解锁毕业码。"}</p>
+        : "测试结果已提交，审核期间可以继续下一板块。当前已发布的探索营任务全部显示「已完成」后，即可解锁毕业码。"}</p>
       {renderAction(<button type="button" className="module-secondary" disabled={busy} onClick={onContinue}>{hasNext ? "进入下一板块 →" : task.status === "completed" ? "返回任务目录，查看毕业码 →" : "返回任务目录 →"}</button>)}
     </div>}
   </>;

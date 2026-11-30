@@ -71,6 +71,18 @@ test('graduation remains the final card for any catalog size and never inflates 
   assert.equal(opened, 1);
 });
 
+test('graduation progress counts the currently published tasks while retaining older cards for review', () => {
+  const tasks = [task('published', 1, 'completed'), task('archived', 2, 'pending')];
+  const treasures = { items: [], pendingDrops: [], count: 0, total: 4,
+    graduation: { status: 'AVAILABLE', completedTasks: 1, totalTasks: 1, code: null } };
+  const html = render({ tasks, treasures });
+  assert.match(html, /data-task-id="archived"/);
+  assert.match(html, /aria-valuemax="1" aria-valuenow="1"/);
+  assert.match(html, /data-graduation-status="AVAILABLE"/);
+  assert.match(html, /当前任务 1\/1/);
+  assert.doesNotMatch(html, /宝藏 0\/4|结业测试|培训签退/);
+});
+
 test('published tasks retain independent statuses and route clicks to the selected task', () => {
   const tasks = [task('done', 1, 'completed'), task('review', 2, 'pending'), task('edit', 3, 'returned'), task('work', 4, 'active'), task('new', 5), task('later', 6, 'locked')];
   const html = render({ tasks });

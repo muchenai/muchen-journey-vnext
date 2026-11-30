@@ -304,7 +304,8 @@ walk('/app'); console.log(JSON.stringify({braces:count}));
         require(env_file in {"secrets/api.env", "secrets/migration.env"}, "PROBE_ENV")
         if not read_only:
             allowed_write = env_file == "secrets/migration.env" and (
-                args in {("alembic", "upgrade", self.target_schema), ("python", "/tmp/grant_runtime.py")}
+                (self.source_schema != self.target_schema and args in {
+                    ("alembic", "upgrade", self.target_schema), ("python", "/tmp/grant_runtime.py")})
                 or (self.seeds_curriculum and args == tuple(self.catalog_command(apply=True))))
             require(allowed_write, "PRODUCTION_WRITE_PROBE_FORBIDDEN")
         command = ["docker", "run", "--rm", "--network", "host", "--env-file", str(self.new / env_file)]
@@ -440,7 +441,8 @@ print(json.dumps({'login_config':'PASS','ai_config_preserved':True,'sms_sent':0}
         before = json.loads(run(prefix + ["python", "-c", guard], timeout=600))
         require(run(prefix + ["alembic", "heads"], timeout=60).decode().strip() == self.target_schema + " (head)", "CANDIDATE_SCHEMA_HEAD")
         require(self.source_schema in run(prefix + ["alembic", "current"]).decode(), "RESTORE_SOURCE_SCHEMA")
-        run(prefix + ["alembic", "upgrade", self.target_schema], timeout=600)
+        if self.source_schema != self.target_schema:
+            run(prefix + ["alembic", "upgrade", self.target_schema], timeout=600)
         after = json.loads(run(prefix + ["python", "-c", guard], timeout=600))
         require(self.existing_facts(after) == self.existing_facts(before), "RESTORE_MIGRATION_CHANGED_BUSINESS_FACTS")
         require(set(self.new_tables) <= after.keys() and all(after[name][0] == 0 for name in self.new_tables), "RESTORE_NEW_TABLES_NOT_EMPTY")
@@ -525,12 +527,17 @@ print('OLD_APPLICATION_SCHEMA_COMPATIBLE')
             compose(self.base, "stop", "web", "api", timeout=90)
             before = self.guard()
             require(self.source_schema in self.docker_api("secrets/migration.env", "alembic", "current", read_only=True).decode(), "SOURCE_SCHEMA")
-            event("UPGRADE_SCHEMA")
-            self.docker_api("secrets/migration.env", "alembic", "upgrade", self.target_schema, timeout=600)
+            schema_changed = self.source_schema != self.target_schema
+            if schema_changed:
+                event("UPGRADE_SCHEMA")
+                self.docker_api("secrets/migration.env", "alembic", "upgrade", self.target_schema, timeout=600)
+            else:
+                event("PRESERVE_CURRENT_SCHEMA")
             after = self.guard()
             require(self.existing_facts(after) == self.existing_facts(before), "PRODUCTION_MIGRATION_CHANGED_BUSINESS_FACTS")
             require(set(self.new_tables) <= after.keys() and all(after[name][0] == 0 for name in self.new_tables), "PRODUCTION_NEW_TABLES_NOT_EMPTY")
-            self.docker_api("secrets/migration.env", "python", "/tmp/grant_runtime.py")
+            if schema_changed:
+                self.docker_api("secrets/migration.env", "python", "/tmp/grant_runtime.py")
             extra = {}
             if self.seeds_curriculum:
                 event("INITIALIZE_OWNER_APPROVED_CURRICULUM")
@@ -555,7 +562,7 @@ print('OLD_APPLICATION_SCHEMA_COMPATIBLE')
                 status = run(["curl", "-sS", "--connect-timeout", "3", "--max-time", "15", "-o", "/dev/null", "-w", "%{http_code}", "https://journey.muchenai.com" + path])
                 require(status.strip() == b"401", "UNAUTHENTICATED_ACCESS_NOT_PROTECTED")
             final = {"release": self.manifest["candidate"], "status": "PASS", "old_assignments_unchanged": True,
-                "schema": self.target_schema, "database_schema_changed": True, "previous_web_release": self.base_web,
+                "schema": self.target_schema, "database_schema_changed": schema_changed, "previous_web_release": self.base_web,
                 "previous_api_release": self.base_api, "package_run_id": self.manifest["package_run_id"],
                 "other_containers_unchanged": True, "existing_business_rows_preserved": True, **extra}
             write_new(self.new / "activation-receipt.json", json.dumps(final, sort_keys=True).encode())

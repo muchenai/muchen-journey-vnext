@@ -594,7 +594,7 @@ def settle_treasures(game, entries, completed, *, exam_ids):
                 taskTitle=title, discoveredAt=completed_at, acknowledgedAt=None, catchUp=True))
 
 
-def graduation_exam_ids(session, organization_id, entries):
+def treasure_excluded_exam_ids(session, organization_id, entries):
     # A published final task keeps its identity after a rename or a change of mode.
     return set(session.scalars(select(TaskVersion.task_definition_id)
         .join(PublishedTaskContent, PublishedTaskContent.task_version_id == TaskVersion.id)
@@ -634,19 +634,18 @@ def treasure_view(session, actor, *, settle=True):
             title = session.get(TaskVersion, assignment.task_version_id).title
             completed.append((str(entry.task_id), stamp.isoformat(), title))
     completed.sort(key=lambda item: (item[1], item[0]))
-    exam_ids = graduation_exam_ids(session, actor.organization_id, entries)
     game = copy.deepcopy(progress.treasures)
     if settle:
+        exam_ids = treasure_excluded_exam_ids(session, actor.organization_id, entries)
         settle_treasures(game, entries, completed, exam_ids=exam_ids)
         progress.treasures = game
-    total, done = len(entries), len(completed_ids)
+    # Archived cards can retain work and treasure history. Only today's published
+    # tasks count towards a new code, using the same completed status as the cards.
+    published_ids = {row.task_id for row in _catalog_rows(session, actor.organization_id)}
+    total, done = len(published_ids), len(published_ids & completed_ids)
     missing = total - done
     if not total:
         block = "暂无已发布的探索任务。"
-    elif not exam_ids:
-        block = "结业测试尚未发布。"
-    elif exam_ids - completed_ids:
-        block = "请完成结业测试和其余尚未完成的探索任务。" if missing > 1 else "请完成结业测试。"
     else:
         block = f"还需完成 {missing} 项学习任务。" if missing else None
     graduation = dict(status="LOCKED" if block else "AVAILABLE", code=None, unlockedAt=None,
@@ -670,6 +669,7 @@ def treasure_view(session, actor, *, settle=True):
 
 
 def unlock_graduation(session, actor):
+    lock_catalog(session, actor)
     view = treasure_view(session, actor)
     if view["graduation"]["status"] == "LOCKED":
         raise ApiError(409, "GRADUATION_LOCKED", view["graduation"]["blockReason"])
