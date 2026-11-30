@@ -4,7 +4,7 @@ import type { MouseEvent, ReactNode } from "react";
 import type { VillageTask } from "./useVillageTasks";
 import type { ExplorationTreasures } from "@/lib/exploration-treasures";
 import { ExplorationGraduationTaskCard } from "./ExplorationGraduationTaskCard";
-import { canOpenExplorationTask, explorationStatusLabels, needsExplorationClaim } from "./explorationTaskState";
+import { canOpenExplorationTask, explorationTaskProgress, explorationStatusLabels, needsExplorationClaim } from "./explorationTaskState";
 import "./explorationTaskList.css";
 
 type PublishedTask = VillageTask & { order?: number };
@@ -38,13 +38,31 @@ export function ExplorationTaskProgress({ completed, total }: { completed: numbe
   </div>;
 }
 
+export function ExplorationTaskBackground() {
+  return <img className="eotl-background" src="/assets/project29/90975.webp" alt="" />;
+}
+
+export function ExplorationTaskBack({ label, onBack, disabled, decoration }: {
+  label: string;
+  onBack: () => void;
+  disabled?: boolean;
+  decoration?: ReactNode;
+}) {
+  return <button type="button" className="eotl-back figma-stroke figma-stroke-back" disabled={disabled}
+    onClick={event => { event.stopPropagation(); onBack(); }}>
+    {decoration}<span className="journey-back-tint" aria-hidden="true" />
+    <span className="eotl-back-inset" aria-hidden="true" />
+    <span className="eotl-back-content"><span className="eotl-back-arrow"><img src="/assets/project29/59316.svg" alt="" /></span><span className="eotl-back-label">{label}</span></span>
+  </button>;
+}
+
 export function ExplorationTaskPanel({ className, labelledBy, decoration, children }: {
-  className: string;
+  className?: string;
   labelledBy: string;
   decoration?: ReactNode;
   children: ReactNode;
 }) {
-  return <section className={`${className} exploration-panel-surface figma-stroke figma-stroke-panel holo-panel`} aria-labelledby={labelledBy}>
+  return <section className={`eotl-panel exploration-panel-surface figma-stroke figma-stroke-panel holo-panel ${className ?? ""}`.trimEnd()} aria-labelledby={labelledBy}>
     {decoration}
     <div className="journey-task-panel-tint eotl-panel-tint" aria-hidden="true" />
     {children}
@@ -69,36 +87,31 @@ export function ExplorationTaskList({ tasks, identity, loading = false, error = 
 }) {
   const ordered = tasks.map((task, index) => ({ task, order: orderOf(task, index + 1), index }))
     .sort((left, right) => left.order - right.order || left.index - right.index);
-  const completed = ordered.filter(({ task }) => task.status === "completed").length;
+  const { completed, total } = explorationTaskProgress(tasks, treasures?.graduation);
   const current = ordered.find(({ task }) => task.status === "returned" && !task.progressionSubmitted)
     ?? ordered.find(({ task }) => task.status === "active" && !task.progressionSubmitted)
     ?? ordered.find(({ task }) => task.status === "available")
     ?? ordered.find(({ task }) => task.status === "returned" || task.status === "active")
     ?? ordered.find(({ task }) => task.status === "pending")
     ?? ordered.find(({ task }) => task.status === "completed");
-  const allComplete = ordered.length > 0 && completed === ordered.length;
+  const allComplete = total > 0 && completed === total;
   const openCurrent = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
     if (current) onOpenTask(current.task.id);
   };
   return <section className="exploration-original-task-list" aria-label="探索营成长任务列表">
-    <img className="eotl-background" src="/assets/project29/90975.webp" alt="" />
-    <button type="button" className="eotl-back figma-stroke figma-stroke-back"
-      onClick={event => { event.stopPropagation(); onBack(); }}>
-      {backDecoration}<span className="journey-back-tint" aria-hidden="true" />
-      <span className="eotl-back-inset" aria-hidden="true" />
-      <span className="eotl-back-content"><span className="eotl-back-arrow"><img src="/assets/project29/59316.svg" alt="" /></span><span className="eotl-back-label">返回主页面</span></span>
-    </button>
+    <ExplorationTaskBackground />
+    <ExplorationTaskBack label="返回主页面" onBack={onBack} decoration={backDecoration} />
     <aside className="eotl-next" aria-label="当前学习进度">
       <p className="eotl-greeting">你好，{identity || "新同学"} · 你的成长航线</p>
       <h1><span>{allComplete ? "这一程" : "下一站"}</span><strong>{loading && !ordered.length ? "准备中" : allComplete ? "已完成" : current ? `任务 ${numberLabel(current.order)}` : "等待启程"}</strong></h1>
-      <p className="eotl-description">{allComplete ? "你已完成当前全部探索任务。可在最后一张卡片查看毕业码解锁状态。" : "打开材料开始学习，按任务要求提交成果。所有任务（含结业测试）均显示「已完成」后，即可解锁毕业码。"}</p>
+      <p className="eotl-description">{allComplete ? "你已完成当前全部探索任务。可在最后一张卡片查看毕业码解锁状态。" : "打开材料开始学习，按任务要求提交成果。当前已发布的探索营任务全部显示「已完成」后，即可解锁毕业码。"}</p>
       <button type="button" className="eotl-continue" disabled={!current || loading} onClick={openCurrent}>
         {allComplete ? "回看学习成果" : current?.task.status === "pending" ? "查看当前提交" : current && needsExplorationClaim(current.task) ? "开始当前任务" : "继续当前任务"}<span aria-hidden="true">→</span>
       </button>
-      <ExplorationTaskProgress completed={completed} total={ordered.length} />
+      <ExplorationTaskProgress completed={completed} total={total} />
     </aside>
-    <ExplorationTaskPanel className="eotl-panel" labelledBy="eotl-title" decoration={panelDecoration}>
+    <ExplorationTaskPanel labelledBy="eotl-title" decoration={panelDecoration}>
       <header className="eotl-panel-heading"><div><span>探索营</span><h2 id="eotl-title">全部成长任务</h2></div>
         {onRefresh && <button type="button" className="eotl-refresh" disabled={loading} onClick={event => { event.stopPropagation(); onRefresh(); }}>刷新任务</button>}
       </header>

@@ -378,6 +378,38 @@ def test_graduation_counts_the_same_completed_cards_as_the_learner_list(explorat
     assert assert_ok(post(learner, 'me/exploration', {'command': 'unlockGraduation'}))['treasures']['graduation']['status'] == 'READY'
 
 
+def test_graduation_only_requires_currently_published_tasks(exploration):
+    from journey_api.models import ExternalIdentity
+
+    staff, learner, _ = exploration
+    with SessionLocal.begin() as session:
+        session.scalars(select(ExternalIdentity).where(ExternalIdentity.organization_id == ORGANIZATION_ID,
+            ExternalIdentity.provider == 'NICKNAME_PHONE')).one().provider = 'PHONE_PASSWORD'
+
+    def check(done, total, status):
+        graduation = assert_ok(learner[0].get('/api/v1/me/exploration',
+            params={'command': 'treasures'}))['treasures']['graduation']
+        assert (graduation['completedTasks'], graduation['totalTasks'], graduation['status']) == (done, total, status)
+
+    check(0, 0, 'LOCKED')
+    assert post(learner, 'me/exploration', {'command': 'unlockGraduation'}).status_code == 409
+    task_id, _, _ = publish(exploration, title='团队介绍')
+    finish_for_unlock(learner, task_id)
+    check(1, 1, 'AVAILABLE')
+
+    exam, live, _ = publish(exploration, 'assessment', title='结业测试')
+    assert finish_for_unlock(learner, exam)['status'] == 'pending'
+    signout, signout_live, _ = publish(exploration, 'checkin', title='培训签退')
+    check(1, 3, 'LOCKED')
+    assert_ok(post(staff, f'review-admin/tasks/{signout}/delete', dict(expected_revision=signout_live['revision'])))
+    check(1, 2, 'LOCKED')
+    assert_ok(post(staff, f'review-admin/tasks/{exam}/archive', dict(expected_revision=live['revision'], archived=True)))
+    assert read(learner, exam)['status'] == 'pending'
+    check(1, 1, 'AVAILABLE')
+    issued = assert_ok(post(learner, 'me/exploration', {'command': 'unlockGraduation'}))['treasures']['graduation']
+    assert issued['status'] == 'READY' and issued['code'].startswith('MJ-')
+
+
 @pytest.mark.parametrize('phone', [True, False])
 def test_graduation_real_code_identity_and_preserved_legacy_state(exploration, monkeypatch, phone):
     from journey_api.auth import Actor

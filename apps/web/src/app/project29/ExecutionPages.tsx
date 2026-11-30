@@ -183,7 +183,7 @@ export function TaskCards() {
       <span className="journey-task-status">{completionCode?.status === "READY" ? "已生成" : completionCode?.status === "MIGRATED" ? "已迁移" : completionCode?.status === "NOT_REQUIRED" ? "无需迁移" : "未解锁"}</span>
       <span className="journey-task-number">09</span>
       <span className="journey-task-title">探索营毕业码</span>
-      <span className="journey-task-description">{completionCode?.status === "READY" ? `你的专属毕业码：${completionCode.code}` : completionCode?.status === "MIGRATED" ? "历史数据已迁移至公司飞书账号。" : completionCode?.status === "NOT_REQUIRED" ? "当前为公司飞书账号，无需使用毕业码。" : `完成全部探索营任务后生成。还需完成 ${Math.max(0, (completionCode?.total ?? 8) - (completionCode?.completed ?? 0))} 项任务。`}</span>
+      <span className="journey-task-description">{completionCode?.status === "READY" ? `你的专属毕业码：${completionCode.code}` : completionCode?.status === "MIGRATED" ? "历史数据已迁移至公司飞书账号。" : completionCode?.status === "NOT_REQUIRED" ? "当前为公司飞书账号，无需使用毕业码。" : `完成全部探索营任务后生成。还需完成 ${Math.max(0, (completionCode?.total ?? executionTasks.length) - (completionCode?.completed ?? 0))} 项任务。`}</span>
       <span className="journey-task-footer"><span>每人一码，仅限本人使用</span><strong>{completionCode?.status === "READY" ? copied ? "已复制" : "复制毕业码 →" : completionCode?.status === "MIGRATED" ? "迁移完成" : completionCode?.status === "NOT_REQUIRED" ? "正式账号" : "完成后解锁"}</strong></span>
     </button>
   </div>;

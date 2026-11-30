@@ -1,12 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ExplorationTaskPanel, ExplorationTaskProgress, explorationTaskNumber } from "./ExplorationTaskList";
+import { ExplorationTaskBackground, ExplorationTaskBack, ExplorationTaskPanel, ExplorationTaskProgress, explorationTaskNumber } from "./ExplorationTaskList";
 import { ExplorationLearningMaterial } from "./ExplorationLearningMaterial";
 import { ExplorationLearningActions, ExplorationAssessmentActions, ExplorationAssessmentEntry } from "./ExplorationLearningActions";
 import type { ExplorationTreasures } from "@/lib/exploration-treasures";
 import { isVillageTaskClaimed, type VillageTask, type VillageTaskCommand } from "./useVillageTasks";
-import { canOpenExplorationTask, explorationStatusLabels, needsExplorationClaim } from "./explorationTaskState";
+import { canOpenExplorationTask, explorationTaskProgress, explorationStatusLabels, needsExplorationClaim } from "./explorationTaskState";
 import "./explorationTaskHall.css";
 import "./explorationTaskDetail.css";
 
@@ -193,7 +193,7 @@ function actionLabel(task: VillageTask) {
 }
 
 export function ExplorationTaskHall({ identity, searchQuery = "", initialTaskId, initialVariant = "cards", initialTab = "all", scope, onScopeChange, onTaskCountChange, onClearSearch,
-  detailOnly = false, panelDecoration, sharedExploration, onTaskClose, onTaskBlocked, onNextTask, openFeedback = false, suspended = false, continuationReady = true, onTransitionBusyChange }: {
+  detailOnly = false, panelDecoration, backDecoration, sharedExploration, onTaskClose, onTaskBlocked, onNextTask, openFeedback = false, suspended = false, continuationReady = true, onTransitionBusyChange }: {
   identity?: string;
   searchQuery?: string;
   initialTaskId?: string;
@@ -205,6 +205,7 @@ export function ExplorationTaskHall({ identity, searchQuery = "", initialTaskId,
   onClearSearch?: () => void;
   detailOnly?: boolean;
   panelDecoration?: ReactNode;
+  backDecoration?: ReactNode;
   sharedExploration?: ReturnType<typeof useExplorationTasks>;
   onTaskClose?: () => void;
   onTaskBlocked?: () => void;
@@ -268,13 +269,13 @@ export function ExplorationTaskHall({ identity, searchQuery = "", initialTaskId,
   useLayoutEffect(() => { selectedIdRef.current = selectedId; }, [selectedId]);
   const orderedTasks = [...tasks].sort((left, right) => (left.order ?? Number.MAX_SAFE_INTEGER) - (right.order ?? Number.MAX_SAFE_INTEGER));
   const followingTask = selected ? orderedTasks[orderedTasks.findIndex(task => task.id === selected.id) + 1] : undefined;
-  const completed = tasks.filter(task => task.status === "completed").length;
+  const { completed, total } = explorationTaskProgress(tasks, exploration.treasures?.graduation);
   const mine = tasks.filter(isVillageTaskClaimed);
   const inProgress = tasks.filter(task => ["active", "returned"].includes(task.status));
   const pending = tasks.filter(task => task.status === "pending").length;
-  const progress = tasks.length ? Math.round(completed / tasks.length * 100) : 0;
+  const progress = total ? Math.round(completed / total * 100) : 0;
   const nextTask = inProgress.find(task => !task.progressionSubmitted) ?? tasks.find(task => task.status === "available") ?? inProgress[0] ?? tasks.find(canOpenExplorationTask);
-  const allCompleted = tasks.length > 0 && completed === tasks.length;
+  const allCompleted = total > 0 && completed === total;
   const search = `${searchQuery} ${query}`.trim().toLowerCase();
   const visible = tasks.filter(task => (currentTab !== "mine" || isVillageTaskClaimed(task)) && (filter === "all" || task.status === filter) && (!search || `${task.title} ${task.description}`.toLowerCase().includes(search)));
 
@@ -405,7 +406,7 @@ export function ExplorationTaskHall({ identity, searchQuery = "", initialTaskId,
 
     <section className="ex-welcome-grid" aria-label="探索营学习概览">
       <div className="ex-hero"><div className="ex-hero-copy"><span className="ex-eyebrow">EXPLORE · LEARN · BELONG</span><h2>每一次探索，<br />都让你更靠近沐晨。</h2><p>选择一份任务，阅读材料、留下思考，<br />让理解成为行动的起点。</p><button className="ex-primary" type="button" disabled={!nextTask || exploration.loading} onClick={() => nextTask && openTask(nextTask)}>{allCompleted ? "回顾我的探索" : inProgress.length ? "继续我的探索" : "开始第一份任务"}<span aria-hidden="true">↗</span></button></div><div className="ex-orbit" aria-hidden="true"><i /><i /><i /><span className="ex-orbit-star">✦</span><div className="ex-orbit-core"><span>MUCHEN</span><strong>JOURNEY</strong><small>你的下一种可能</small></div><span className="ex-orbit-dot" /><span className="ex-orbit-label">A BRIGHTER YOU</span></div></div>
-      <div className="ex-progress-card"><div className="ex-progress-heading"><span>我的探索进度</span><strong>{completed}<small> / {tasks.length}</small></strong></div><div className="ex-progress-track" role="progressbar" aria-label="探索任务完成进度" aria-valuenow={completed} aria-valuemin={0} aria-valuemax={tasks.length || 1}><span style={{ width: `${progress}%` }} /></div><p>阅读任务学完即可完成。作答提交后可继续下一关，人工审核通过后本关计为完成。</p><div className="ex-progress-numbers"><div><strong>{inProgress.length}</strong><span>进行中</span></div><div><strong>{pending}</strong><span>待审核</span></div><div><strong>{completed}</strong><span>已完成</span></div></div><div className="ex-process"><span>打开学习</span><i>→</i><span>完成任务及结业测试</span><i>→</i><span>解锁毕业码</span></div></div>
+      <div className="ex-progress-card"><div className="ex-progress-heading"><span>我的探索进度</span><strong>{completed}<small> / {total}</small></strong></div><div className="ex-progress-track" role="progressbar" aria-label="探索任务完成进度" aria-valuenow={completed} aria-valuemin={0} aria-valuemax={total || 1}><span style={{ width: `${progress}%` }} /></div><p>阅读任务学完即可完成。作答提交后可继续下一关，人工审核通过后本关计为完成。</p><div className="ex-progress-numbers"><div><strong>{inProgress.length}</strong><span>进行中</span></div><div><strong>{pending}</strong><span>待审核</span></div><div><strong>{completed}</strong><span>已完成</span></div></div><div className="ex-process"><span>打开学习</span><i>→</i><span>完成全部已发布任务</span><i>→</i><span>解锁毕业码</span></div></div>
     </section>
 
     <section className="ex-catalog" aria-labelledby="ex-catalog-title">
@@ -428,19 +429,18 @@ export function ExplorationTaskHall({ identity, searchQuery = "", initialTaskId,
     </>}
     <dialog ref={dialog} className="exploration-task-modal exploration-task-dialog exploration-task-page"
       aria-labelledby="ex-task-detail-title" onCancel={event => { if (!canCloseTask) event.preventDefault(); else closeTask(); }}>
-      {selected && <div className="extd-shell">
-        <aside className="extd-intro">
-          <button type="button" className="extd-back" aria-label="返回任务列表" disabled={!canCloseTask} onClick={closeTask}>
-            <img src="/assets/project29/59316.svg" alt="" />返回任务列表
-          </button>
+      {selected && <div className="extd-shell exploration-original-task-list journey-scaled-canvas">
+        <ExplorationTaskBackground />
+        <ExplorationTaskBack label="返回任务列表" onBack={closeTask} disabled={!canCloseTask} decoration={backDecoration} />
+        <aside className="extd-intro eotl-next" aria-label="当前任务与学习进度">
           <div className="extd-intro-body">
-            <p className="extd-greeting">你好，{identity || "新同学"} · 你的成长航线</p>
+            <p className="eotl-greeting">你好，{identity || "新同学"} · 你的成长航线</p>
             <h1 className="extd-title" id="ex-task-detail-title"><span className="extd-station">本站 - {explorationTaskNumber(selected, selectedIndex + 1)}</span>{selected.title}</h1>
             <p className="extd-intro-requirement">{publishedRequirement || requirementSteps.join("\n")}</p>
-            <button type="button" className="extd-continue" aria-controls={jumpSection} onClick={jumpToTask}>
+            <button type="button" className="eotl-continue" aria-controls={jumpSection} onClick={jumpToTask}>
               {selected.status === "completed" ? "查看完成记录" : selected.status === "pending" || selected.progressionSubmitted ? "查看提交记录" : "继续任务"}<span aria-hidden="true">→</span>
             </button>
-            <ExplorationTaskProgress completed={completed} total={tasks.length} />
+            <ExplorationTaskProgress completed={completed} total={total} />
           </div>
         </aside>
         <ExplorationTaskPanel className="extd-panel" labelledBy="ex-task-detail-title" decoration={panelDecoration}>

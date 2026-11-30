@@ -345,7 +345,9 @@ test('closing or selecting another task while a reward waits cancels the old aut
     const initial = h.render(); h.commit();
     await find(initial, node => node.type === h.Learning).props.onComplete(false);
     if (leave === 'close') {
-      find(h.render(), node => node.props?.['aria-label'] === '返回任务列表').props.onClick();
+      const back = find(h.render(), node => node.type === taskListComponents.ExplorationTaskBack);
+      assert.equal(back.props.label, '返回任务列表');
+      back.type(back.props).props.onClick({ stopPropagation() {} });
       h.render({ initialTaskId: undefined, suspended: true }); h.commit();
     } else if (leave === 'switch') {
       h.render({ initialTaskId: other.id, suspended: true }); h.commit();

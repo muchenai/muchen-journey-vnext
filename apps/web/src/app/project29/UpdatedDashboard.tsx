@@ -4,7 +4,7 @@ import type { PreviewIdentity } from "./previewStorage";
 import { useJourney, useTaskStatus } from "./journey-context";
 import { learningStreak } from "./taskRecords";
 import { filterDashboardTasks, useDashboardSearch } from "./dashboardSearch";
-import { canOpenExplorationTask } from "./explorationTaskState";
+import { canOpenExplorationTask, explorationTaskProgress } from "./explorationTaskState";
 
 import { DashboardTaskGrid, dashboardStatusLabels, prioritizeDashboardTasks, type DashboardTaskEntry } from "./DashboardTaskGrid";
 import type { VillageTask } from "./useVillageTasks";
@@ -94,8 +94,9 @@ const submissions = configurable ? configuredTasks.flatMap((task, index) => {
   const task = executionTasks[item.position - 1];
   return task ? [{id: task.id, task, index:item.position - 1, evidence:{record:item.body, submittedAt:item.submittedAt, status:item.status}}] : [];
 });
-const completed = configurable ? configuredTasks.filter(task => task.status === "completed").length : experience?.completedStages ?? 0;
-const totalTasks = configurable ? configuredTasks.length : executionTasks.length;
+const { completed, total: totalTasks } = configurable
+  ? explorationTaskProgress(configuredTasks, treasures?.graduation)
+  : { completed: experience?.completedStages ?? 0, total: executionTasks.length };
 const pending = (configurable ? configuredTasks.flatMap((task, index) => task.status === "pending" ? [{
   task: configuredEntries[index].task, index,
   evidence: { record: task.answer, submittedAt: task.submittedAt || task.activityRecords?.at(-1)?.submittedAt || "", status: "SUBMITTED" },

@@ -24,7 +24,7 @@ Activation = workspace.CourseWorkspaceActivation
 def inputs():
     candidate = json.loads((ROOT / "deploy/course-workspace-release/baseline.json").read_text())
     candidate.update(candidate="a" * 40, package_run_id="5555")
-    previous = {"candidate": Activation.base_api, "package_run_id": "45991294566",
+    previous = {"candidate": Activation.base_api, "package_run_id": "46447023539",
                 "base_candidate": workspace.PRIOR_API, "base_web_candidate": workspace.PRIOR_WEB,
                 "migrations": {"to": Activation.source_schema}, "database": candidate["database"],
                 "images": {"api": API_IMAGE, "web": WEB_IMAGE, **candidate["images"]}}
@@ -33,7 +33,7 @@ def inputs():
     raw["secrets/api.env"] = raw["secrets/web.env"] = ("APP_RELEASE=" + Activation.base_api + "\n").encode()
     prepared = {"manifest": previous, "hashes": {key: release.digest(data) for key, data in raw.items()}}
     receipt = {"release": Activation.base_api, "status": "PASS", "schema": Activation.source_schema,
-               "package_run_id": "45991294566", "previous_api_release": workspace.PRIOR_API,
+               "package_run_id": "46447023539", "previous_api_release": workspace.PRIOR_API,
                "previous_web_release": workspace.PRIOR_WEB, "existing_business_rows_preserved": True,
                "old_assignments_unchanged": True, "database_schema_changed": True, "other_containers_unchanged": True}
     return candidate, prepared, receipt, raw
@@ -57,7 +57,7 @@ def test_course_activation_uses_previous_loaded_image_ids_and_hashes():
     assert app.base.name == Activation.base_api + "-course-workspace"
     assert app.new.name == "a" * 40 + "-course-workspace"
     assert not app.seeds_curriculum
-    assert app.source_schema == "0064_profile_mall_points" and app.target_schema == "0065_submit_completion_source"
+    assert app.source_schema == app.target_schema == "0065_submit_completion_source"
     assert app.new_tables == ()
     assert app.api_env_overrides == {"EXPLORATION_UNLOCK_ON_SUBMISSION": "true", "EXPLORATION_MANUAL_REVIEW_ONLY": "true",
                                      "EXPLORATION_SUBMIT_TO_COMPLETE": "false"}
@@ -92,6 +92,9 @@ def test_new_cutover_requires_proven_backup_and_overlay_does_not_run_prior_impor
     app = instantiate(*inputs())
     with pytest.raises(release.UpgradeError, match="PRODUCTION_WRITE_PROBE_FORBIDDEN"):
         app.docker_api("secrets/migration.env", "python", "scripts/upgrade_exploration_catalog.py", "--apply")
+    for args in [("alembic", "upgrade", app.target_schema), ("python", "/tmp/grant_runtime.py")]:
+        with pytest.raises(release.UpgradeError, match="PRODUCTION_WRITE_PROBE_FORBIDDEN"):
+            app.docker_api("secrets/migration.env", *args)
     extra = ("/api/review-native/course-workspace", "/api/review-native/experience/permissions", "/api/learner/profile")
     assert all(route in app.protected_endpoints for route in extra)
     assert "exploration_self_checks" in app.in_flight_sql
@@ -107,7 +110,7 @@ def test_package_rejects_candidate_with_another_migration_before_processing_imag
     monkeypatch.setenv("CANDIDATE", "a" * 40)
     monkeypatch.setenv("PACKAGE_RUN", "5555")
     (tmp_path / "SHA256SUMS").write_text("")
-    (tmp_path / "release-manifest.json").write_text(json.dumps({"migration": {"head": Activation.source_schema}}))
+    (tmp_path / "release-manifest.json").write_text(json.dumps({"migration": {"head": "0064_profile_mall_points"}}))
     with pytest.raises(AssertionError, match="CANDIDATE_SCHEMA"):
         packager.package(tmp_path, tmp_path / "package", course_workspace=True)
     assert not (tmp_path / "package").exists()
