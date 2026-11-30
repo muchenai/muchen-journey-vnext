@@ -994,7 +994,8 @@ def submit_assignment(
         ExplorationWork.organization_id == actor.organization_id,
         ExplorationWork.user_id == actor.id))
     pinned = session.get(PublishedTaskContent, assignment.task_version_id) if exploration_work else None
-    if pinned and pinned.content.get("camp") == "exploration" and pinned.content.get("reviewMode") == "ai":
+    if (pinned and pinned.content.get("camp") == "exploration" and pinned.content.get("reviewMode") == "ai"
+            and not get_settings().exploration_manual_review_only):
         raise ApiError(409, "AI_ASSESSMENT_REQUIRED",
             "本任务按 AI 评分标准自动评测，请完成 AI 自测，达到通过分数后直接完成任务。")
     attachments = lock_ready_attachments(

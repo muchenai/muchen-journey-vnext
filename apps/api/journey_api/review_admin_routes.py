@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from journey_api.auth import Actor, get_actor, require_role
 from journey_api.db import get_db
+from journey_api.config import get_settings
 from journey_api.errors import ApiError
 from journey_api.admin_task_limits import ADMIN_TASK_TITLE_LIMIT, ADMIN_TASK_SUMMARY_LIMIT, validate_admin_task_text
 from journey_api.identity import add_audit
@@ -105,8 +106,12 @@ def task_data(session, definition, *, catalog_positions=None):
         participants=count, completions=completed, minutes=minutes, xp=xp, taskPoints=points,
         version=version.version if version else 0, versionId=str(version.id) if version else None)
     if content.get("camp") == "exploration":
+        if get_settings().exploration_manual_review_only:
+            content["reviewMode"] = "manual"
         from journey_api.exploration_models import ExplorationCatalogTask
-        from journey_api.exploration_service import TRAINING_CHECKOUT_TASK_KEY, effective_catalog_positions
+        from journey_api.exploration_service import TRAINING_CHECKOUT_TASK_KEY, assessment_requirements, effective_catalog_positions
+        if content.get("requirements"):
+            content["requirements"] = assessment_requirements(content, content["requirements"])
         catalog = session.get(ExplorationCatalogTask, definition.id)
         positions = catalog_positions if catalog_positions is not None else effective_catalog_positions(session, definition.organization_id)
         content.update(publishedOrder=positions.get(definition.id, catalog.position if catalog else None),
@@ -206,7 +211,7 @@ def reviews(request: Request, actor: Actor = Depends(get_actor), session: Sessio
             learner_phone=phones.get(identity_id, ""),
             camp=task_camp(ctx.definition, profile),
             domain=profile.content.get("domain", "产品开发") if profile else "探索营",
-            review_mode=profile.content.get("reviewMode", "manual") if profile else "manual",
+            review_mode=profile.content.get("reviewMode", "manual") if profile and not (get_settings().exploration_manual_review_only and task_camp(ctx.definition, profile) == "exploration") else "manual",
             decision=decision.decision.value if decision else None,
             feedback=decision.feedback if decision else "",
             score=(meta.content.get("score") if meta else None),
@@ -386,9 +391,10 @@ class _TaskContentFields(BaseModel):
             self.domain, self.difficulty, self.publishingDepartment = "", "", ""
             self.badges = []
             self.completionMode = self.completionMode or "assessment"
+            if self.completionMode != "assessment" or get_settings().exploration_manual_review_only:
+                self.reviewMode = "manual"
             if self.completionMode != "assessment":
                 self.taskFiles, self.assessmentUrl, self.rubric, self.rubricAttachments = [], "", [], []
-                self.reviewMode = "manual"
             if self.assessmentUrl:
                 from urllib.parse import urlparse
                 parsed = urlparse(self.assessmentUrl.strip())
@@ -1119,6 +1125,8 @@ def sandbox(command:SandboxCommand,request:Request,actor:Actor=Depends(get_actor
     from journey_api.ai_self_check_clients import get_reviewer
     from journey_api.config import get_settings
     require_publisher(session, actor, command.task.difficulty)
+    if command.task.camp == "exploration" and get_settings().exploration_manual_review_only:
+        raise ApiError(410, "SELF_CHECK_REMOVED", "探索营已移除 AI 自测。")
     task_content_for_publish(command.task.model_dump(mode="json"))
     if not get_settings().ai_self_check_enabled:
         raise ApiError(503,"AI_UNAVAILABLE","AI 服务未启用。")

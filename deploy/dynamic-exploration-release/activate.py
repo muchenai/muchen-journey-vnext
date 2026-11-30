@@ -105,6 +105,7 @@ class Activation(ExplorationPreparation):
     target_schema = TARGET_SCHEMA
     new_tables = NEW_TABLES
     seeds_curriculum = True
+    api_env_overrides = {}
     in_flight_sql = "select count(*) from ai_self_checks where status in ('RUNNING','SENDING')"
     protected_endpoints = (
         "/api/learner/guild", "/api/learner/profile/history", "/api/review-native/guild-requests",
@@ -263,7 +264,7 @@ walk('/app'); console.log(JSON.stringify({braces:count}));
             os.chown(self.new / name, info.st_uid, info.st_gid)
         changes = {
             ".deployment.env": {"CANDIDATE_COMMIT": self.manifest["candidate"], "API_IMAGE": self.images["api"], "WEB_IMAGE": self.images["web"]},
-            "secrets/api.env": {"APP_RELEASE": self.manifest["candidate"]},
+            "secrets/api.env": {"APP_RELEASE": self.manifest["candidate"], **self.api_env_overrides},
             "secrets/web.env": {"APP_RELEASE": self.manifest["candidate"]},
         }
         for name in ENV_FILES:
@@ -282,6 +283,14 @@ walk('/app'); console.log(JSON.stringify({braces:count}));
         before = json.loads(compose(self.base, "config", "--format", "json"))
         after = json.loads(compose(self.new, "config", "--format", "json"))
         normalized = json.loads(json.dumps(after).replace(str(self.new), str(self.base)))
+        for key, value in self.api_env_overrides.items():
+            target_env = normalized["services"]["api"]["environment"]
+            previous_env = before["services"]["api"]["environment"]
+            require(target_env.get(key) == value, "COMPOSE_API_SETTING")
+            if key in previous_env:
+                target_env[key] = previous_env[key]
+            else:
+                target_env.pop(key)
         for service in ("api", "web"):
             normalized["services"][service]["image"] = self.old_images[service]
             normalized["services"][service]["environment"]["APP_RELEASE"] = before["services"][service]["environment"]["APP_RELEASE"]

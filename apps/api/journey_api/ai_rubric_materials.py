@@ -18,6 +18,7 @@ import re
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
 
+from journey_api.config import get_settings
 from journey_api.errors import ApiError
 
 MAX_RUBRIC_FILES = 4
@@ -235,6 +236,8 @@ def canonicalize_ai_rubric(content: dict, *, allow_incomplete: bool = False) -> 
     """Attach a server-only canonical snapshot; browser payloads cannot supply it."""
     result = dict(content)
     result.pop("aiRubricSnapshot", None)
+    if result.get("camp") == "exploration" and get_settings().exploration_manual_review_only:
+        result["reviewMode"] = "manual"
     if result.get("reviewMode") != "ai":
         return result
     # Validate uploaded documents even while the rubric is an unfinished draft.

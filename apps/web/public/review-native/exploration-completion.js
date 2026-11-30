@@ -3,7 +3,7 @@ import {issueMessage} from './task-field-limits.js';
 
 export const EXPLORATION_COMPLETION_MODES = [
   {id:'learning',label:'阅读学习',description:'学员打开学习材料后即可完成，继续下一板块，无需填写作文或提交审核。'},
-  {id:'assessment',label:'学习并做任务',description:'学员阅读学习材料，下载任务文件完成其中的题目，再提交成果供审核。'},
+  {id:'assessment',label:'学习并做任务',description:'学员阅读学习材料，下载任务文件完成其中的题目，再提交成果供导师审核。'},
   {id:'checkin',label:'培训签退',description:'学员确认已进入项目群后完成签退，无需作文或审核。'},
 ];
 export function explorationCompletionMode(task={}) {

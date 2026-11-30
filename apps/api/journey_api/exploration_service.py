@@ -2,14 +2,17 @@
 import copy
 import secrets
 import uuid
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pydantic import Field
 from sqlalchemy import and_, or_, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import OperationalError
+from journey_api.config import get_settings
 from journey_api.errors import ApiError
-from journey_api.exploration_models import ExplorationCatalogTask, ExplorationMaterial, ExplorationProgress, ExplorationWork
-from journey_api.models import (Assignment, AssignmentStatus, CompletionCode, Decision, Enrollment,
+from journey_api.exploration_models import ExplorationCatalogTask, ExplorationMaterial, ExplorationProgress, ExplorationSelfCheck, ExplorationWork
+from journey_api.models import (AISelfCheck, Assignment, AssignmentStatus, CompletionCode, Decision, Enrollment,
     EnrollmentStatus, Evaluation, Organization, Role, RoleAssignment, Submission, SubmissionDraft,
     SubmissionVersion, TaskDefinition, TaskVersion, User, UserStatus)
 from journey_api.review_admin_models import PublishedTaskContent, ReviewAdminTask
@@ -37,6 +40,7 @@ AI_ASSESSMENT_REQUIREMENTS = [
     "打开测试文档，按文档要求完成测试。",
     "按发布人员配置的评分标准进行 AI 评测，达到通过分数后自动完成任务。",
 ]
+SUBMISSION_COMPLETION_FEEDBACK = "已收到任务成果，本次任务已完成。"
 
 
 def default_requirements(mode, *, seed=False):
@@ -184,6 +188,52 @@ def lock_catalog(session, actor):
     session.scalar(select(Organization.id).where(Organization.id == actor.organization_id).with_for_update(read=True))
 
 
+def accepted_assessment_checks(actor):
+    # A receipt is durable before model or document I/O. The old runner also
+    # persisted validated inputs with a request hash before external work.
+    return select(ExplorationSelfCheck).join(Assignment, and_(
+        Assignment.id == ExplorationSelfCheck.assignment_id,
+        Assignment.task_version_id == ExplorationSelfCheck.task_version_id,
+        Assignment.organization_id == ExplorationSelfCheck.organization_id,
+    )).where(ExplorationSelfCheck.organization_id == actor.organization_id,
+        ExplorationSelfCheck.user_id == actor.id, ExplorationSelfCheck.answer != "",
+        ExplorationSelfCheck.details["requestHash"].as_string().is_not(None))
+
+
+def latest_submitted_version(session, assignment):
+    return session.scalar(select(SubmissionVersion).join(Submission,
+        Submission.id == SubmissionVersion.submission_id).where(
+        Submission.assignment_id == assignment.id, Submission.organization_id == assignment.organization_id,
+        SubmissionVersion.version_no == Submission.current_version_no))
+
+
+def validated_ai_pass(submitted, assignment):
+    if submitted is None:
+        return False
+    proof = (submitted.ai_use or {}).get("exploration_ai_evaluation") or {}
+    return (proof.get("kind") == "EXPLORATION_AI" and proof.get("source") == "AI"
+            and proof.get("passed") is True and proof.get("validated") is True
+            and proof.get("assignmentId") == str(assignment.id)
+            and proof.get("taskVersionId") == str(assignment.task_version_id))
+
+
+def needs_legacy_ai_retest(session, actor, assignment, submitted):
+    return (get_settings().exploration_manual_review_only and assignment is not None
+            and assignment.status == AssignmentStatus.COMPLETED and submitted is not None
+            and submitted.completion_source == "SUBMISSION"
+            and not session.scalar(select(CompletionCode.id).where(CompletionCode.user_id == actor.id,
+                CompletionCode.organization_id == actor.organization_id)))
+
+
+def reopen_legacy_work(session, actor, assignment):
+    """The caller holds the enrollment and assignment locks; retain the old submission."""
+    enrollment = session.get(Enrollment, assignment.enrollment_id)
+    work = work_for(session, actor, assignment.task_definition_id)
+    assignment.status, assignment.revision = AssignmentStatus.IN_PROGRESS, assignment.revision + 1
+    enrollment.status, enrollment.revision = EnrollmentStatus.ACTIVE, enrollment.revision + 1
+    work.completed_at = None
+
+
 def unlocked_task_ids(session, actor):
     """Keep submitted milestones and previously owned work accessible.
 
@@ -201,6 +251,9 @@ def unlocked_task_ids(session, actor):
         .join(ExplorationWork, ExplorationWork.assignment_id == Submission.assignment_id)
         .where(ExplorationWork.organization_id == actor.organization_id, ExplorationWork.user_id == actor.id,
             Submission.organization_id == actor.organization_id, Submission.current_version_no > 0)))
+    if get_settings().exploration_unlock_on_submission:
+        submitted.update(session.scalars(accepted_assessment_checks(actor).with_only_columns(
+            ExplorationSelfCheck.assignment_id).distinct()))
     milestones = {task_id for task_id, assignment_id, status, content in rows
         if status == AssignmentStatus.COMPLETED or
         ((content.get("completionMode") or "assessment") == "assessment" and assignment_id in submitted)}
@@ -218,7 +271,8 @@ def ensure_task_unlocked(session, actor, task_id, *, unlocked_ids=None):
 
 
 def ensure_assessment_submission(session, assignment):
-    work = session.scalar(select(ExplorationWork.task_id).where(ExplorationWork.assignment_id == assignment.id,
+    """Only exploration assessments take a formal text submission."""
+    work = session.scalar(select(ExplorationWork).where(ExplorationWork.assignment_id == assignment.id,
         ExplorationWork.organization_id == assignment.organization_id))
     if work is None:
         return
@@ -229,6 +283,87 @@ def ensure_assessment_submission(session, assignment):
 
 def work_for(session, actor, task_id):
     return session.get(ExplorationWork, (actor.organization_id, actor.id, task_id))
+
+
+def _remap_material_reads(opened, previous, current):
+    def resource(material):
+        # Editor-generated IDs and display names alone do not identify the content.
+        return material.get("type"), material.get("url") or "", material.get("text") or ""
+
+    credits = Counter(resource(previous[i]) for i in set(opened)
+                      if type(i) is int and 0 <= i < len(previous))
+    remapped = []
+    for index, material in enumerate(current):
+        key = resource(material)
+        if (key[1] or key[2]) and credits[key]:
+            remapped.append(index)
+            credits[key] -= 1
+    return remapped
+
+
+def sync_unsubmitted_exploration_work(session, organization_id, task_id):
+    """Apply the latest published version to open work. The caller owns the transaction."""
+    # Serialize with publication and first-time claims. Never select draft content.
+    definition_id = session.scalar(select(TaskDefinition.id).where(
+        TaskDefinition.id == task_id, TaskDefinition.organization_id == organization_id).with_for_update())
+    if definition_id is None:
+        return 0
+    published = session.scalar(select(PublishedTaskContent)
+        .join(TaskVersion, TaskVersion.id == PublishedTaskContent.task_version_id)
+        .join(ReviewAdminTask, ReviewAdminTask.task_definition_id == TaskVersion.task_definition_id)
+        .where(TaskVersion.task_definition_id == task_id, TaskVersion.organization_id == organization_id,
+               PublishedTaskContent.organization_id == organization_id, ReviewAdminTask.status == "published")
+        .order_by(TaskVersion.version.desc()).limit(1))
+    if published is None or published.content.get("camp") != "exploration":
+        return 0
+    candidates = (select(Assignment)
+        .join(ExplorationWork, ExplorationWork.assignment_id == Assignment.id)
+        .where(ExplorationWork.organization_id == organization_id, ExplorationWork.task_id == task_id,
+               Assignment.organization_id == organization_id, Assignment.task_definition_id == task_id,
+               Assignment.status.in_([AssignmentStatus.IN_PROGRESS, AssignmentStatus.CANCELLED]),
+               Assignment.task_version_id != published.task_version_id)
+        .order_by(Assignment.id).with_for_update(of=Assignment, nowait=True).execution_options(populate_existing=True))
+    if not get_settings().exploration_manual_review_only:
+        # An active AI grader is bound to the rubric and pass threshold the learner claimed.
+        candidates = candidates.join(PublishedTaskContent,
+            PublishedTaskContent.task_version_id == Assignment.task_version_id).where(
+            PublishedTaskContent.content["reviewMode"].as_string().is_distinct_from("ai"))
+    # A submission can already hold the assignment while needing a reviewer or
+    # organization FK lock held by this publication. Never wait in reverse order.
+    try:
+        assignments = list(session.scalars(candidates))
+    except OperationalError as error:
+        if getattr(error.orig, "sqlstate", None) != "55P03":
+            raise
+        raise ApiError(409, "TASK_WORK_BUSY", "学员正在操作此任务，请稍后重新发布。") from error
+    if not assignments:
+        return 0
+    # These reads run after assignment locks are held. A concurrent submission or
+    # material read wins in full or observes the increased revision on its write.
+    ids = [assignment.id for assignment in assignments]
+    fixed = set(session.scalars(select(Submission.assignment_id).where(
+        Submission.assignment_id.in_(ids), Submission.current_version_no > 0)))
+    fixed.update(session.scalars(select(ExplorationSelfCheck.assignment_id).where(
+        ExplorationSelfCheck.assignment_id.in_(ids), ExplorationSelfCheck.answer != "",
+        ExplorationSelfCheck.details["requestHash"].as_string().is_not(None))))
+    fixed.update(session.scalars(select(AISelfCheck.assignment_id).where(AISelfCheck.assignment_id.in_(ids))))
+    works = {work.assignment_id: work for work in session.scalars(select(ExplorationWork)
+        .where(ExplorationWork.assignment_id.in_(ids)).execution_options(populate_existing=True))}
+    old_materials = {snapshot.task_version_id: snapshot.content.get("materials", []) for snapshot in
+                     session.scalars(select(PublishedTaskContent).where(PublishedTaskContent.task_version_id.in_(
+                         {assignment.task_version_id for assignment in assignments})))}
+    count = 0
+    for assignment in assignments:
+        work = works[assignment.id]
+        if assignment.id in fixed or work.completed_at is not None:
+            continue
+        work.opened_materials = _remap_material_reads(work.opened_materials, old_materials[assignment.task_version_id],
+                                                       published.content.get("materials", []))
+        assignment.task_version_id = published.task_version_id
+        assignment.revision += 1
+        count += 1
+    session.flush()
+    return count
 
 
 def context(session, actor, task_id, *, allow_locked=False, unlocked_ids=None):
@@ -296,6 +431,15 @@ def learner_material(material):
     return result
 
 
+def learner_assignment_status(session, actor, assignment, mode, submission):
+    if assignment is None:
+        return "active"
+    if mode == "assessment" and needs_legacy_ai_retest(session, actor, assignment, submission):
+        return "active"
+    return {AssignmentStatus.COMPLETED: "completed", AssignmentStatus.SUBMITTED: "pending",
+            AssignmentStatus.IN_REVIEW: "pending", AssignmentStatus.NEEDS_REVISION: "returned"}.get(assignment.status, "active")
+
+
 def task_view(session, actor, task_id, *, allow_locked=False, unlocked_ids=None, catalog_positions=None):
     unlocked_ids = unlocked_ids if unlocked_ids is not None else unlocked_task_ids(session, actor)
     entry, profile, work, assignment, version, snapshot = context(session, actor, task_id,
@@ -311,47 +455,52 @@ def task_view(session, actor, task_id, *, allow_locked=False, unlocked_ids=None,
         .order_by(Evaluation.created_at))) if assignment else []
     evaluation = decisions[-1] if decisions else None
     decisions_by_version = {decision.submission_version_id: decision for decision in decisions}
-    status = {"IN_PROGRESS": "active", "SUBMITTED": "pending", "IN_REVIEW": "pending",
-        "NEEDS_REVISION": "returned", "COMPLETED": "completed", "CANCELLED": "active"}.get(assignment.status.value, "active") if assignment else "active"
+    old_submission = versions[-1] if versions else None
+    status = learner_assignment_status(session, actor, assignment, mode, old_submission)
     if not unlocked:
         status = "locked"
     if assignment and assignment.status == AssignmentStatus.CANCELLED and profile.status != "published":
         status = "unavailable"
+    receipt_policy = get_settings().exploration_unlock_on_submission and mode == "assessment"
     history = []
-    ai_feedback_records = []
+    automatic_feedback = []
     for row in versions:
         decision = decisions_by_version.get(row.id)
         proof = (row.ai_use or {}).get("exploration_ai_evaluation") or {}
-        ai_completed = (proof.get("source") == "AI" and proof.get("kind") == "EXPLORATION_AI"
-            and proof.get("validated") is True and proof.get("passed") is True
-            and proof.get("assignmentId") == str(assignment.id)
-            and proof.get("taskVersionId") == str(version.id))
+        ai_completed = validated_ai_pass(row, assignment)
         history.append({"id": str(decision.review_id) if decision else str(row.id),
             "body": proof.get("originalInput", row.body) if ai_completed else row.body,
             "submittedAt": row.created_at.isoformat(),
-            "status": "COMPLETED" if ai_completed or decision and decision.decision == Decision.PASS
+            "status": "COMPLETED" if ai_completed or row.completion_source == "SUBMISSION" or decision and decision.decision == Decision.PASS
             else "NEEDS_REVISION" if decision else "SUBMITTED", "version": row.version_no,
-            **({"source": "AI"} if ai_completed else {})})
+            **({"source": "AI"} if ai_completed else {"source": "SUBMISSION"} if row.completion_source == "SUBMISSION" else {})})
+        if row.completion_source == "SUBMISSION":
+            automatic_feedback.append({"id": str(row.id), "text": SUBMISSION_COMPLETION_FEEDBACK,
+                "source": "SUBMISSION", "decision": "PASS", "reviewedAt": row.created_at.isoformat()})
         if ai_completed:
-            ai_feedback_records.append({"id": str(row.id), "text": proof["feedback"], "source": "AI",
+            automatic_feedback.append({"id": str(row.id), "text": proof["feedback"], "source": "AI",
                 "decision": "PASS", "reviewedAt": row.created_at.isoformat(),
                 "score": proof["score"], "maxScore": proof["maxScore"],
                 "dimensions": [{key: item[key] for key in ("id", "name", "score", "maxScore", "evidence", "feedback")}
                     for item in proof["dimensions"]]})
     feedback_records = [{"id": str(decision.review_id), "text": decision.feedback or "审核已通过，继续探索吧。",
         "decision": decision.decision.value, "reviewedAt": decision.created_at.isoformat()} for decision in decisions]
-    feedback_records.extend(ai_feedback_records)
+    feedback_records.extend(automatic_feedback)
     feedback_records.sort(key=lambda item: item["reviewedAt"])
     latest_feedback = feedback_records[-1] if feedback_records else None
+    if latest_feedback and latest_feedback.get("source") == "SUBMISSION" and status != "completed":
+        latest_feedback = None
     if work and work.completed_at and mode != "assessment":
         history.append({"id": str(assignment.id) + ":learning-completed", "body": "已完成培训签退并确认进入项目培训群。" if mode == "checkin" else "已完成学习。",
             "submittedAt": work.completed_at.isoformat(), "status": "CHECKIN_COMPLETED" if mode == "checkin" else "LEARNING_COMPLETED"})
     definition = session.get(TaskDefinition, task_id)
     owner = session.get(User, definition.created_by)
-    requirements = assessment_requirements(content, content.get("requirements") or default_requirements(mode,
+    publisher_name = owner.display_name if owner else ""
+    scoring_content = {**content, "reviewMode": "manual"} if get_settings().exploration_manual_review_only else content
+    requirements = assessment_requirements(scoring_content, content.get("requirements") or default_requirements(mode,
         seed=definition.stable_key.startswith("EXPLORATION-DYNAMIC-20261117-")))
     rubric = content.get("rubric") or []
-    if mode == "assessment" and content.get("reviewMode") == "ai" and not rubric:
+    if mode == "assessment" and scoring_content.get("reviewMode") == "ai" and not rubric:
         # The publisher can use a private answer document without manual rows.
         # Only its server-generated dimension labels/points enter this view.
         rubric = (content.get("aiRubricSnapshot") or {}).get("dimensions") or []
@@ -359,24 +508,36 @@ def task_view(session, actor, task_id, *, allow_locked=False, unlocked_ids=None,
     if mode == "assessment":
         criteria = ([row["name"] for row in rubric]
             or ["按本任务配置的标准完成 AI 评测，达标后自动完成。"]
-            if content.get("reviewMode") == "ai" else ["完成测试并提交结果，由审核人确认。"])
+            if scoring_content.get("reviewMode") == "ai" else ["完成测试并提交结果，由审核人确认。"])
+    answer = draft.body if draft else history[-1]["body"] if versions else ""
+    last_received = None
+    if assignment is not None and mode == "assessment" and content.get("reviewMode") == "ai":
+        last_received = session.scalar(accepted_assessment_checks(actor).where(
+            ExplorationSelfCheck.assignment_id == assignment.id).order_by(
+            ExplorationSelfCheck.created_at.desc(), ExplorationSelfCheck.id.desc()).limit(1))
+        if (last_received and draft is None and status != "completed"
+                and (not old_submission or last_received.created_at > old_submission.created_at)):
+            answer = last_received.answer
     result = dict(id=str(task_id), title=content["title"], description=content["summary"], category="", level="", minutes=0,
-        review="材料学习" if mode == "learning" else "培训签退" if mode == "checkin" else "AI 自测" if content.get("reviewMode") == "ai" else "人工审核",
-        experience=0, points=0, mentor=owner.display_name if owner else "", badges=[], requirements=requirements,
+        review="材料学习" if mode == "learning" else "培训签退" if mode == "checkin" else "AI 自测" if scoring_content.get("reviewMode") == "ai" else "人工审核",
+        experience=0, points=0, mentor=publisher_name, badges=[], requirements=requirements,
         status=status, versionId=str(version.id), assignmentId=str(assignment.id) if assignment else None,
         revision=assignment.revision if assignment else None, claimed=bool(assignment and assignment.status != AssignmentStatus.CANCELLED),
-        answer=draft.body if draft else history[-1]["body"] if versions else "", publishedAt=version.published_at.isoformat(),
-        criteria=criteria, reviewMode="NONE" if mode != "assessment" else "AI" if content.get("reviewMode") == "ai" else "HUMAN",
+        answer=answer, publishedAt=version.published_at.isoformat(),
+        criteria=criteria, submitToComplete=False,
+        assessmentProgressionOnSubmit=receipt_policy,
+        progressionSubmitted=bool(receipt_policy and (versions or last_received)),
+        reviewMode="NONE" if mode != "assessment" else "AI" if scoring_content.get("reviewMode") == "ai" else "HUMAN",
         passScore=content.get("passScore", 60), unlockTaskPoints=0, publishingDepartment="", rewardAllocations=[],
         materials=[learner_material(material) for material in content.get("materials", [])],
         taskFiles=[learner_material(material) for material in content.get("taskFiles", [])] if mode == "assessment" else [],
         rubric=[{key: item.get(key) for key in ("id", "name", "points")} | {"description": ""}
-            for item in rubric] if content.get("reviewMode") == "ai" else [],
+            for item in rubric] if scoring_content.get("reviewMode") == "ai" else [],
         feedback={**latest_feedback, "at": latest_feedback["reviewedAt"]} if latest_feedback else None,
         order=(catalog_positions if catalog_positions is not None else effective_catalog_positions(session, actor.organization_id, user_id=actor.id)).get(task_id, entry.position),
         pinnedLast=definition.stable_key == TRAINING_CHECKOUT_TASK_KEY,
         completionMode=mode, assessmentUrl=content.get("assessmentUrl") if mode == "assessment" else None,
-        openedMaterials=work.opened_materials if work else [], completedAt=work.completed_at.isoformat() if work and work.completed_at else None,
+        openedMaterials=work.opened_materials if work else [], completedAt=work.completed_at.isoformat() if work and work.completed_at and status == "completed" else None,
         checkinConfirmed=bool(work and work.checkin_confirmed), minimumAnswerLength=1 if mode == "assessment" else 0,
         submittedAt=versions[-1].created_at.isoformat() if versions else None, feedbackRecords=feedback_records,
         activityRecords=history, submissionHistory=history, submissionCount=len(versions))
@@ -399,60 +560,95 @@ def progress_for(session, actor):
     return row
 
 
-def settle_treasures(game, entries, completed):
-    """One settled draw per task, with slots reserved for both boundary tasks."""
-    ids = [str(entry.task_id) for entry in entries]
-    guaranteed = set(ids[:1] + ids[-1:])
-    for task_id, completed_at, title in completed:
-        if any(attempt["taskId"] == task_id for attempt in game["attempts"]):
+def settle_treasures(game, entries, completed, *, exam_ids):
+    """Draw four different treasures across eligible tasks, once per completed task."""
+    eligible = {str(entry.task_id) for entry in entries if entry.task_id not in exam_ids}
+    settled = {item["taskId"] for item in game["attempts"]}
+    awarded = {drop["treasureId"] for drop in game["drops"]}
+    remaining = [item for item in TREASURES if item not in awarded]
+    completed_eligible = [row for row in completed if row[0] in eligible]
+    for task_id, completed_at, title in completed_eligible:
+        if task_id in settled:
             continue
-        attempt = dict(taskId=task_id, completedAt=completed_at, guaranteed=task_id in guaranteed, outcome="empty", dropId=None)
-        reserved = len(guaranteed - {drop["taskId"] for drop in game["drops"]})
-        unsettled = set(ids) - guaranteed - {item["taskId"] for item in game["attempts"]}
-        remaining = [item for item in TREASURES if item not in {drop["treasureId"] for drop in game["drops"]}]
-        slots = max(0, 4 - len(game["drops"]) - reserved)
-        probability = min(1, slots / max(1, len(unsettled)))
-        if remaining and (task_id in guaranteed or secrets.randbelow(10**9) < int(probability * 10**9)):
-            drop = dict(id=str(uuid.uuid4()), treasureId=secrets.choice(remaining), taskId=task_id,
+        # Sample without replacement. As the remaining tasks run out, the
+        # remaining treasures are guaranteed to be drawn.
+        slots = len(eligible - settled)
+        draw = remaining and secrets.randbelow(slots) < len(remaining)
+        attempt = dict(taskId=task_id, completedAt=completed_at, guaranteed=False,
+            outcome="empty" if remaining else "collection-full", dropId=None)
+        if draw:
+            item = secrets.choice(remaining)
+            remaining.remove(item)
+            drop = dict(id=str(uuid.uuid4()), treasureId=item, taskId=task_id,
                 taskTitle=title, discoveredAt=completed_at, acknowledgedAt=None)
             game["drops"].append(drop)
             attempt.update(outcome="discovered", dropId=drop["id"])
-        elif not remaining:
-            attempt["outcome"] = "collection-full"
+        settled.add(task_id)
         game["attempts"].append(attempt)
-    # An administrator can legitimately shorten the catalog. Graduation stays
-    # achievable even for one-to-three courses, while preserving existing drops.
-    if ids and set(ids).issubset({task_id for task_id, _, _ in completed}):
-        remaining = [item for item in TREASURES if item not in {drop["treasureId"] for drop in game["drops"]}]
-        for treasure_id in remaining:
-            task_id, completed_at, title = completed[-1]
-            game["drops"].append(dict(id=str(uuid.uuid4()), treasureId=treasure_id, taskId=task_id,
+    if completed_eligible and eligible.issubset({row[0] for row in completed_eligible}):
+        # Also covers shortened catalogs and older draws that reserved a treasure
+        # for the final exam. Keep existing drops and never award one on the exam.
+        for item in remaining:
+            task_id, completed_at, title = secrets.choice(completed_eligible)
+            game["drops"].append(dict(id=str(uuid.uuid4()), treasureId=item, taskId=task_id,
                 taskTitle=title, discoveredAt=completed_at, acknowledgedAt=None, catchUp=True))
+
+
+def graduation_exam_ids(session, organization_id, entries):
+    # A published final task keeps its identity after a rename or a change of mode.
+    return set(session.scalars(select(TaskVersion.task_definition_id)
+        .join(PublishedTaskContent, PublishedTaskContent.task_version_id == TaskVersion.id)
+        .where(TaskVersion.organization_id == organization_id,
+            TaskVersion.task_definition_id.in_([entry.task_id for entry in entries]),
+            TaskVersion.title == "结业测试",
+            PublishedTaskContent.content["camp"].as_string() == "exploration")))
 
 
 def treasure_view(session, actor, *, settle=True):
     progress = progress_for(session, actor)
-    entries = catalog(session, actor)
+    entries = []
+    completed_ids = set()
     completed = []
-    for entry in entries:
+    for entry in _catalog_rows(session, actor.organization_id, user_id=actor.id):
         work = work_for(session, actor, entry.task_id)
         assignment = session.get(Assignment, work.assignment_id) if work else None
+        if assignment and assignment.status == AssignmentStatus.CANCELLED:
+            if session.get(ReviewAdminTask, entry.task_id).status != "published":
+                continue  # This archived card can no longer be played.
+        entries.append(entry)
         if not assignment or assignment.status != AssignmentStatus.COMPLETED:
             continue
-        decision = session.scalar(select(Evaluation).where(Evaluation.assignment_id == assignment.id,
-            Evaluation.decision == Decision.PASS).order_by(Evaluation.created_at).limit(1))
-        stamp = work.completed_at or (decision.created_at if decision else None)
+        pinned = session.get(PublishedTaskContent, assignment.task_version_id)
+        if not pinned:
+            continue
+        mode = pinned.content.get("completionMode") or "assessment"
+        submitted = latest_submitted_version(session, assignment) if mode == "assessment" else None
+        if learner_assignment_status(session, actor, assignment, mode, submitted) != "completed":
+            continue
+        completed_ids.add(entry.task_id)
+        # The timestamp orders treasure drops. Graduation only needs the card status.
+        stamp = work.completed_at or session.scalar(select(Evaluation.created_at).where(
+            Evaluation.assignment_id == assignment.id, Evaluation.decision == Decision.PASS
+        ).order_by(Evaluation.created_at.desc()).limit(1))
         if stamp:
             title = session.get(TaskVersion, assignment.task_version_id).title
             completed.append((str(entry.task_id), stamp.isoformat(), title))
     completed.sort(key=lambda item: (item[1], item[0]))
+    exam_ids = graduation_exam_ids(session, actor.organization_id, entries)
     game = copy.deepcopy(progress.treasures)
     if settle:
-        settle_treasures(game, entries, completed)
+        settle_treasures(game, entries, completed, exam_ids=exam_ids)
         progress.treasures = game
-    total, done = len(entries), len(completed)
+    total, done = len(entries), len(completed_ids)
     missing = total - done
-    block = "暂无已发布的探索任务。" if not total else f"还需完成 {missing} 项学习任务。" if missing else "还需集齐 4 件探索宝藏。" if len(game["drops"]) < 4 else None
+    if not total:
+        block = "暂无已发布的探索任务。"
+    elif not exam_ids:
+        block = "结业测试尚未发布。"
+    elif exam_ids - completed_ids:
+        block = "请完成结业测试和其余尚未完成的探索任务。" if missing > 1 else "请完成结业测试。"
+    else:
+        block = f"还需完成 {missing} 项学习任务。" if missing else None
     graduation = dict(status="LOCKED" if block else "AVAILABLE", code=None, unlockedAt=None,
         completedTasks=done, totalTasks=total, remainingTasks=missing, blockReason=block)
     code = session.scalar(select(CompletionCode).where(CompletionCode.user_id == actor.id,

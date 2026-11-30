@@ -62,6 +62,25 @@ def test_concurrent_initial_claims_create_one_owned_assignment(exploration):
             Assignment.task_definition_id == task_uuid)) == 1
 
 
+def test_concurrent_learner_write_blocks_partial_publication_and_allows_retry(exploration):
+    staff, learner, _ = exploration
+    task_id, first, content = publish(exploration, 'assessment')
+    claim = assert_ok(command(learner, read(learner, task_id), 'claim'))
+    draft = assert_ok(save(staff, task_id, first['revision'], {**content, 'completionMode': 'learning'}))
+    body = dict(expected_revision=draft['revision'], verified_material_urls=['https://example.com/learning'])
+    path = f'review-admin/tasks/{task_id}/publish'
+    key = str(uuid.uuid4())
+    with SessionLocal() as busy_learner:
+        busy_learner.scalar(select(Assignment.id).where(Assignment.id == uuid.UUID(claim['assignmentId'])).with_for_update())
+        conflict = post(staff, path, body, key)
+        assert conflict.status_code == 409 and conflict.json()['error']['code'] == 'TASK_WORK_BUSY'
+        assert read(learner, task_id)['versionId'] == first['versionId']
+    published = assert_ok(post(staff, path, body, key))
+    updated = read(learner, task_id)
+    assert updated['assignmentId'] == claim['assignmentId'] and updated['versionId'] == published['versionId']
+    assert updated['completionMode'] == 'learning'
+
+
 @pytest.mark.parametrize('operation', ['archive', 'delete'])
 def test_waiting_first_claim_cannot_overtake_archive_or_delete(exploration, monkeypatch, operation):
     if engine.dialect.name != 'postgresql':

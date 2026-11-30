@@ -195,7 +195,7 @@ def test_migration_check_rehearses_ai_through_exploration_release_range(
     assert report["upgrade_to_head"] == "PASS"
     assert report["downgrade_to_base"] == "PASS"
     assert report["base_revision"] == "0035_phone_password_login"
-    assert report["head_revision"] == "0064_profile_mall_points"
+    assert report["head_revision"] == "0065_submit_completion_source"
     assert report["business_facts_preserved"] is True
     # The five tables exist at head and are dropped below 0057. Querying them
     # at the old baseline would fail; omitting them at head would hide data.
@@ -208,7 +208,7 @@ def test_migration_check_rehearses_ai_through_exploration_release_range(
 def test_current_ops_contract_tracks_review_head_and_all_protected_fact_tables():
     from scripts.wp07_candidate import migration
 
-    assert ops.EXPECTED_MIGRATION_HEAD == migration()["head"] == "0064_profile_mall_points"
+    assert ops.EXPECTED_MIGRATION_HEAD == migration()["head"] == "0065_submit_completion_source"
     assert set(ops.EXPLORATION_TABLES) == set(EXPLORATION_FACT_TABLES)
     assert ops.PROFILE_TABLES == ("mall_point_exchanges",)
     assert set(ops.COURSE_WORKSPACE_TABLES) == set(COURSE_WORKSPACE_FACT_TABLES)
@@ -259,7 +259,7 @@ def test_current_ops_contract_tracks_review_head_and_all_protected_fact_tables()
 
 def test_schema_rollback_only_accepts_the_current_ai_head():
     facts = {
-        "migration_revision": "0064_profile_mall_points",
+        "migration_revision": "0065_submit_completion_source",
         "counts": {
             "outcomes": 1,
             "coaching_feedback": 0,
@@ -276,7 +276,7 @@ def test_schema_rollback_only_accepts_the_current_ai_head():
 
     for protected_fact in ops.ROLLBACK_OWNED_FACT_TABLES:
         populated = {
-            "migration_revision": "0064_profile_mall_points",
+            "migration_revision": "0065_submit_completion_source",
             "counts": {
                 "coaching_feedback": 0,
                 "ai_advisory_records": 0,
@@ -402,7 +402,7 @@ def test_application_rollback_requires_immutable_images_and_preserves_facts(
     candidate = "journey-c1-ops-api@sha256:" + "a" * 64
     rollback = "journey-c1-rollback-api@sha256:" + "b" * 64
     expected = {
-        "migration_revision": "0064_profile_mall_points",
+        "migration_revision": "0065_submit_completion_source",
         "counts": {"outcomes": 1},
     }
     probes: list[tuple[str, str, str, str]] = []

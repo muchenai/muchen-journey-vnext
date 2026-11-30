@@ -1,17 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
-import { JourneyDialogSurface } from "./JourneyDialogSurface";
-import { ExplorationSelfCheck } from "./ExplorationSelfCheck";
+import { ExplorationTaskPanel, ExplorationTaskProgress, explorationTaskNumber } from "./ExplorationTaskList";
 import { ExplorationLearningMaterial } from "./ExplorationLearningMaterial";
 import { ExplorationLearningActions, ExplorationAssessmentActions, ExplorationAssessmentEntry } from "./ExplorationLearningActions";
-import type { ExplorationSelfCheckRecord } from "@/lib/exploration-self-check";
 import type { ExplorationTreasures } from "@/lib/exploration-treasures";
 import { isVillageTaskClaimed, type VillageTask, type VillageTaskCommand } from "./useVillageTasks";
 import { canOpenExplorationTask, explorationStatusLabels, needsExplorationClaim } from "./explorationTaskState";
-import { useCanvasDialogBounds } from "./useCanvasDialogBounds";
 import "./explorationTaskHall.css";
+import "./explorationTaskDetail.css";
 
 export type ExplorationLayout = "cards" | "list" | "path";
 type StatusFilter = "all" | "locked" | "active" | "pending" | "returned" | "completed";
@@ -27,13 +24,7 @@ function failureMessage(value: unknown, fallback: string) {
   return fallback;
 }
 const noTreasures = (): ExplorationTreasures => ({ total: 4, count: 0, items: [], pendingDrops: [] });
-const isAiAssessment = (task: VillageTask) => task.reviewMode === "AI" && (task.completionMode ?? "assessment") === "assessment";
-type SelfCheckState = {
-  taskId: string;
-  versionId: string;
-  pending: boolean;
-  items?: ExplorationSelfCheckRecord[];
-};
+const completesOnSubmit = (task: VillageTask) => !!task.submitToComplete && !task.assessmentProgressionOnSubmit;
 function assessmentHref(value?: string) {
   try { const url = new URL(value || ""); return ["http:", "https:"].includes(url.protocol) ? url.href : null; }
   catch { return null; }
@@ -44,7 +35,6 @@ export function useExplorationTasks(enabled = true) {
   const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [selfCheckState, setSelfCheckState] = useState<SelfCheckState | null>(null);
   const [treasures, setTreasures] = useState<ExplorationTreasures>(noTreasures);
   const writing = useRef(false);
   const generation = useRef(0);
@@ -54,7 +44,6 @@ export function useExplorationTasks(enabled = true) {
   const learningQueue = useRef<Promise<unknown>>(Promise.resolve());
   const materialRequests = useRef(new Map<string, Promise<VillageTask | null>>());
   const refreshInFlight = useRef<Promise<VillageTask[] | undefined> | null>(null);
-  const selfCheckRequests = useRef(new Map<string, { key: string; revision: VillageTask["revision"] }>());
   const refresh = useCallback(() => {
     if (!enabled || writing.current) return Promise.resolve(undefined);
     if (refreshInFlight.current) return refreshInFlight.current;
@@ -107,11 +96,9 @@ export function useExplorationTasks(enabled = true) {
       setError("探索营任务接取后不能取消。");
       return null;
     }
-    if (writing.current || !canOpenExplorationTask(task)) return null;
-    if (command === "submit" && isAiAssessment(task)) {
-      setError("本任务使用 AI 评测，请达到通过线后自动完成任务。");
-      return null;
-    }
+    if (!enabled || writing.current || !canOpenExplorationTask(task)) return null;
+    const current = currentTasks.current.find(row => row.id === task.id) ?? task;
+    if (command === "submit" && (current.versionId !== task.versionId || !["active", "returned"].includes(current.status) || needsExplorationClaim(current))) return null;
     beginWriting();
     try {
       const key = crypto.randomUUID();
@@ -124,59 +111,6 @@ export function useExplorationTasks(enabled = true) {
       return updated;
     } catch (error) { setError(error instanceof Error ? error.message : "操作未完成，请重试。"); return null; }
     finally { finishWriting(); }
-  }
-  async function runSelfCheck(task: VillageTask, answer: string) {
-    const current = currentTasks.current.find(row => row.id === task.id) ?? task;
-    if (!enabled || writing.current || !isAiAssessment(task) || !isAiAssessment(current)
-        || current.versionId !== task.versionId || !canOpenExplorationTask(current)
-        || !["active", "returned"].includes(current.status)) return null;
-    const identity = JSON.stringify([task.id, task.versionId, answer]);
-    const request = selfCheckRequests.current.get(identity) ?? { key: crypto.randomUUID(), revision: task.revision };
-    selfCheckRequests.current.set(identity, request);
-    setSelfCheckState(previous => ({
-      taskId: task.id, versionId: task.versionId, pending: true,
-      ...(previous?.taskId === task.id && previous.versionId === task.versionId ? { items: previous.items } : {}),
-    }));
-    beginWriting();
-    try {
-      const response = await fetch("/api/learner/exploration", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ command: "selfCheck", taskId: task.id, versionId: task.versionId, revision: request.revision, key: request.key, answer }) });
-      const result = await response.json();
-      if (!response.ok) {
-        // A rejected request can be retried with a fresh catalog revision. Network
-        // failures and 5xx responses may follow a side effect, so retain that key.
-        if (response.status >= 400 && response.status < 500) selfCheckRequests.current.delete(identity);
-        throw new Error(failureMessage(result.error, "自测未完成，请查看历史记录后重试。"));
-      }
-      const updated = result as { record: ExplorationSelfCheckRecord; items: ExplorationSelfCheckRecord[]; task: VillageTask };
-      if (updated.task?.id !== task.id || !updated.record?.id || !Array.isArray(updated.items)) throw new Error("暂未确认自测结果，请读取历史记录核对后重试。");
-      // Keep an unconfirmed request's key so a network retry only retrieves its result.
-      // An explicit completed/failed attempt may start a new check and retain history.
-      if (updated.record.status !== "RUNNING" && !["PENDING", "UNCERTAIN"].includes(updated.record.commentStatus ?? "")) selfCheckRequests.current.delete(identity);
-      setSelfCheckState({ taskId: task.id, versionId: task.versionId, pending: true, items: updated.items });
-      replaceTask(updated.task);
-      if (updated.task.status === "completed") {
-        try {
-          const catalogResponse = await fetch("/api/learner/exploration", { cache: "no-store" });
-          const catalog = await catalogResponse.json();
-          if (!catalogResponse.ok || !Array.isArray(catalog.items)) throw new Error("任务目录暂未更新");
-          // Keep the authoritative completed task even if a replica's catalog is stale.
-          const freshTasks = catalog.items as VillageTask[];
-          currentTasks.current = freshTasks.some(row => row.id === updated.task.id)
-            ? freshTasks.map(row => row.id === updated.task.id ? updated.task : row)
-            : [...freshTasks, updated.task];
-          setTasks(currentTasks.current);
-          if (catalog.treasures) setTreasures(catalog.treasures);
-        } catch {
-          setError("评测结果已保存，任务目录暂未刷新，请重新读取任务状态。");
-        }
-      }
-      return updated;
-    } catch (error) { setError(error instanceof Error ? error.message : "自测未完成，请查看历史记录后重试。"); return null; }
-    finally {
-      setSelfCheckState(previous => previous?.taskId === task.id && previous.versionId === task.versionId
-        ? { ...previous, pending: false } : previous);
-      finishWriting();
-    }
   }
   async function acknowledgeTreasure(id: string) {
     if (!enabled || writing.current) return false;
@@ -242,7 +176,7 @@ export function useExplorationTasks(enabled = true) {
     return operation;
   }
   const completeLearning = (task: VillageTask, checkinConfirmed = false) => learningCommand(task, "completeLearning", { checkinConfirmed });
-  return { tasks, loading, error, busy, selfCheckState, refresh, mutate, runSelfCheck, readMaterial, completeLearning, treasures, acknowledgeTreasure, unlockGraduation };
+  return { tasks, loading, error, busy, refresh, mutate, readMaterial, completeLearning, treasures, acknowledgeTreasure, unlockGraduation };
 }
 
 function TaskSymbol({ index = 0 }: { index?: number }) {
@@ -255,45 +189,12 @@ function TaskStatus({ task }: { task: VillageTask }) {
 function actionLabel(task: VillageTask) {
   if (task.status === "locked") return "等待上一任务提交";
   if (task.status === "unavailable") return "暂不可用";
-  return task.status === "available" ? "查看并接取" : task.status === "active" ? "继续任务" : task.status === "returned" ? isAiAssessment(task) ? "修改并重测" : "修改并重交" : task.status === "pending" ? "查看提交" : "查看成果";
+  return task.status === "available" ? "查看并接取" : task.status === "active" ? "继续任务" : task.status === "returned" ? "修改并重交" : task.status === "pending" ? "查看提交" : "查看成果";
 }
 
-export function ExplorationAiAssessmentActions({ task, answer, busy, selfCheckPending, selfCheckRecords, savedMessage, hasNext, actionsContainer, onAnswer, onAction, onRun, onContinue }: {
-  task: VillageTask;
-  answer: string;
-  busy: boolean;
-  selfCheckPending?: boolean;
-  selfCheckRecords?: ExplorationSelfCheckRecord[];
-  savedMessage: string;
-  hasNext: boolean;
-  actionsContainer?: HTMLElement | null;
-  onAnswer: (answer: string) => void;
-  onAction: (command: VillageTaskCommand) => Promise<boolean>;
-  onRun: () => Promise<{ record: ExplorationSelfCheckRecord; items: ExplorationSelfCheckRecord[] } | null>;
-  onContinue: () => void;
-}) {
-  const editable = task.status === "active" || task.status === "returned";
-  const completed = task.status === "completed";
-  const renderActions = (actions: ReactNode) => actionsContainer ? createPortal(actions, actionsContainer) : actions;
-  if (needsExplorationClaim(task)) return <div className="ex-claim-section"><p>先开始任务并阅读材料，完成作答后运行 AI 评测。达到通过线后自动完成任务。</p>{renderActions(<button type="button" className="module-primary" disabled={busy} onClick={() => void onAction("claim")}>{busy ? "正在准备…" : "开始任务 →"}</button>)}</div>;
-  return <div className="ex-ai-assessment-actions">
-    <label className="module-field">任务成果或飞书文档链接<textarea rows={5} maxLength={8000} value={answer}
-      disabled={busy || !editable} onChange={event => onAnswer(event.target.value)}
-      placeholder="填写你的作答，或粘贴飞书结果文档链接；链接旁可以补充说明。完成后运行 AI 评测。" /></label>
-    <ExplorationSelfCheck key={`${task.id}:${task.versionId}`} task={task} answer={answer} busy={busy} pending={selfCheckPending} records={selfCheckRecords} onRun={onRun} />
-    {completed && <p className="ex-self-check-hint" role="status">任务已完成，评测及完成记录已保存，可以继续下一板块。</p>}
-    {renderActions(<>
-      {savedMessage && <p className="village-draft-feedback" role="status">✓ {savedMessage}</p>}
-      <div className="village-task-actions">
-        {editable && <button type="button" className="module-secondary" disabled={busy} onClick={() => { if (!busy && editable) void onAction("draft"); }}>保存草稿</button>}
-        {completed && <button type="button" className="module-primary" disabled={busy} onClick={onContinue}>{hasNext ? "进入下一板块 →" : "返回任务目录，查看毕业码 →"}</button>}
-      </div>
-    </>)}
-  </div>;
-}
-
-export function ExplorationTaskHall({ searchQuery = "", initialTaskId, initialVariant = "cards", initialTab = "all", scope, onScopeChange, onTaskCountChange, onClearSearch,
-  detailOnly = false, sharedExploration, onTaskClose, onTaskBlocked, openFeedback = false, suspended = false, continuationReady = true, onTransitionBusyChange }: {
+export function ExplorationTaskHall({ identity, searchQuery = "", initialTaskId, initialVariant = "cards", initialTab = "all", scope, onScopeChange, onTaskCountChange, onClearSearch,
+  detailOnly = false, panelDecoration, sharedExploration, onTaskClose, onTaskBlocked, onNextTask, openFeedback = false, suspended = false, continuationReady = true, onTransitionBusyChange }: {
+  identity?: string;
   searchQuery?: string;
   initialTaskId?: string;
   initialVariant?: ExplorationLayout;
@@ -303,9 +204,11 @@ export function ExplorationTaskHall({ searchQuery = "", initialTaskId, initialVa
   onTaskCountChange?: (count: number) => void;
   onClearSearch?: () => void;
   detailOnly?: boolean;
+  panelDecoration?: ReactNode;
   sharedExploration?: ReturnType<typeof useExplorationTasks>;
   onTaskClose?: () => void;
   onTaskBlocked?: () => void;
+  onNextTask?: (id: string) => void;
   openFeedback?: boolean;
   suspended?: boolean;
   continuationReady?: boolean;
@@ -330,21 +233,37 @@ export function ExplorationTaskHall({ searchQuery = "", initialTaskId, initialVa
     return () => { onTransitionBusyChange?.(false); };
   }, [advancing, onTransitionBusyChange]);
   const taskBusy = exploration.busy || advancing || suspended;
-  const canCloseTask = !suspended && !advancing && (!exploration.busy || exploration.selfCheckState?.pending === true);
+  const canCloseTask = !taskBusy;
   const dialog = useRef<HTMLDialogElement>(null);
   const feedback = useRef<HTMLElement>(null);
   const [actionsContainer, setActionsContainer] = useState<HTMLDivElement | null>(null);
-  const selectedTask = tasks.find(task => task.id === selectedId);
+  const selectedIndex = tasks.findIndex(task => task.id === selectedId);
+  const selectedTask = tasks[selectedIndex];
   const selected = selectedTask && canOpenExplorationTask(selectedTask) ? selectedTask : null;
   const feedbackAvailable = !!selected?.feedback;
-  const dialogReady = useCanvasDialogBounds(dialog, !!selected && !suspended);
+  const dialogReady = !!selected && !suspended;
   const selectedMode = selected?.completionMode ?? "assessment";
-  const selectedAi = !!selected && isAiAssessment(selected);
-  const selectedSelfCheck = selected && exploration.selfCheckState?.taskId === selected.id
-    && exploration.selfCheckState.versionId === selected.versionId ? exploration.selfCheckState : null;
-  const selectedFeedbackAi = selected?.feedback?.source === "AI" || (!selected?.feedback?.source && selectedAi);
-  const selectedAssessmentHref = assessmentHref(selected?.assessmentUrl);
+  const requirementText = new Set(selected?.requirements?.map(item => item.trim()));
+  if (selected?.description?.trim()) requirementText.add(selected.description.trim());
+  const additionalCriteria = selected?.criteria?.filter(item => !requirementText.has(item.trim())) ?? [];
+  const selectedAssessmentHref = selectedMode === "assessment" ? assessmentHref(selected?.assessmentUrl) : null;
   const taskFileCount = selectedMode === "assessment" ? selected?.taskFiles?.length ?? 0 : 0;
+  const publishedRequirement = selected?.description?.trim() ? selected.description : "";
+  const requirementSteps = selected?.requirements?.length ? selected.requirements : selected ? [
+    selectedMode === "learning" ? "阅读本板块材料与说明，完成学习后确认并进入下一板块。"
+      : selectedMode === "checkin" ? "完成签退并进入项目培训群后，勾选确认。"
+      : completesOnSubmit(selected) ? "填写作答内容或飞书文档链接，提交后即完成本任务。"
+      : taskFileCount ? "完成任务文件中的题目，并提交任务成果或结果文档链接供审核。"
+      : "完成测试，并提交测试结果或结果文档链接供审核。",
+  ] : [];
+  const hasUnreadMaterial = selected?.materials?.some((_, index) => !selected.openedMaterials?.includes(index));
+  const jumpSection = selected && selected.status !== "completed" && selectedMode !== "assessment" && hasUnreadMaterial
+    ? "ex-detail-learning" : selected && taskFileCount && needsExplorationClaim(selected) ? "ex-detail-files" : "ex-detail-submit";
+  function jumpToTask() {
+    const section = dialog.current?.querySelector<HTMLElement>(`#${jumpSection}`);
+    section?.focus({ preventScroll: true });
+    section?.scrollIntoView({ block: "start" });
+  }
   const selectedIdRef = useRef(selectedId);
   useLayoutEffect(() => { selectedIdRef.current = selectedId; }, [selectedId]);
   const orderedTasks = [...tasks].sort((left, right) => (left.order ?? Number.MAX_SAFE_INTEGER) - (right.order ?? Number.MAX_SAFE_INTEGER));
@@ -354,7 +273,7 @@ export function ExplorationTaskHall({ searchQuery = "", initialTaskId, initialVa
   const inProgress = tasks.filter(task => ["active", "returned"].includes(task.status));
   const pending = tasks.filter(task => task.status === "pending").length;
   const progress = tasks.length ? Math.round(completed / tasks.length * 100) : 0;
-  const nextTask = inProgress[0] ?? tasks.find(task => task.status === "available") ?? tasks.find(canOpenExplorationTask);
+  const nextTask = inProgress.find(task => !task.progressionSubmitted) ?? tasks.find(task => task.status === "available") ?? inProgress[0] ?? tasks.find(canOpenExplorationTask);
   const allCompleted = tasks.length > 0 && completed === tasks.length;
   const search = `${searchQuery} ${query}`.trim().toLowerCase();
   const visible = tasks.filter(task => (currentTab !== "mine" || isVillageTaskClaimed(task)) && (filter === "all" || task.status === filter) && (!search || `${task.title} ${task.description}`.toLowerCase().includes(search)));
@@ -385,8 +304,13 @@ export function ExplorationTaskHall({ searchQuery = "", initialTaskId, initialVa
     if ((!selected || suspended || !dialogReady) && element?.open) element.close();
   }, [selected?.id, suspended, dialogReady]);
   useEffect(() => {
-    const body = dialog.current?.querySelector<HTMLElement>(".ex-detail-scroll");
-    if (body) body.scrollTop = 0;
+    const page = dialog.current;
+    if (!page) return;
+    page.scrollTop = 0;
+    const panel = page.querySelector<HTMLElement>(".ex-detail-scroll");
+    if (panel) panel.scrollTop = 0;
+    const intro = page.querySelector<HTMLElement>(".extd-intro");
+    if (intro) intro.scrollTop = 0;
   }, [selected?.id]);
   useEffect(() => {
     if (!openFeedback || !dialogReady || selected?.id !== initialTaskId || !feedbackAvailable) return;
@@ -410,10 +334,23 @@ export function ExplorationTaskHall({ searchQuery = "", initialTaskId, initialVa
     if (next && !canOpenExplorationTask(next)) { setNotice("需要提交上一任务"); return; }
     if (next) {
       selectedIdRef.current = next.id; setSelectedId(next.id); setNotice(""); setSavedTaskId(null);
-      const body = dialog.current?.querySelector<HTMLElement>(".ex-detail-scroll");
-      if (body) body.scrollTop = 0;
+      onNextTask?.(next.id);
     } else closeTask();
-  }, [tasks, suspended, closeTask]);
+  }, [tasks, suspended, closeTask, onNextTask]);
+  async function continueAfterReceipt(task: VillageTask) {
+    if (!task.assessmentProgressionOnSubmit || !task.progressionSubmitted || !followingTask || canOpenExplorationTask(followingTask)) {
+      continueAfter(task);
+      return;
+    }
+    if (taskBusy) return;
+    setAdvancing(true);
+    try {
+      const catalog = await exploration.refresh();
+      if (selectedIdRef.current !== task.id) return;
+      if (catalog) continueAfter(task, catalog);
+      else setNotice("作答已收到，暂时无法读取下一板块，请重试。");
+    } finally { setAdvancing(false); }
+  }
   useEffect(() => {
     if (!continuation) return;
     const obsolete = selectedIdRef.current !== continuation.task.id || selected?.id !== continuation.task.id || selected.versionId !== continuation.task.versionId;
@@ -447,12 +384,19 @@ export function ExplorationTaskHall({ searchQuery = "", initialTaskId, initialVa
     try {
       const updated = await exploration.mutate(task, command, answers[task.id] ?? task.answer ?? "");
       if (!updated) return false;
-      if (command === "claim") setNotice(isAiAssessment(task) ? "任务已接取。阅读材料并作答，AI 评测达标后自动完成。" : "任务已接取。阅读材料后，完成任务并提交审核。");
+      if (command === "claim") setNotice(completesOnSubmit(task) ? "任务已接取。阅读材料并填写成果，提交后即完成。" : "任务已接取。阅读材料后，完成任务并提交审核。");
       if (command === "draft") { setNotice("草稿保存成功"); setSavedTaskId(task.id); }
-      if (command === "submit") { setNotice("提交成功。审核结果会在任务详情中显示。"); setSavedTaskId(null); }
+      if (command === "submit") { setNotice(updated.status === "completed" ? "成果已提交，任务已完成。" : "提交成功。审核结果会在任务详情中显示。"); setSavedTaskId(null); }
       if (command === "submit") await exploration.refresh();
       return true;
     } finally { setAdvancing(false); }
+  }
+  const answer = selected ? answers[selected.id] ?? selected.answer ?? "" : "";
+  const savedMessage = selected && savedTaskId === selected.id ? "草稿保存成功" : "";
+  function updateAnswer(value: string) {
+    if (!selected) return;
+    setAnswers(previous => ({ ...previous, [selected.id]: value }));
+    setSavedTaskId(null);
   }
 
   return <section className={detailOnly ? "exploration-task-dialog-host" : "exploration-task-hall"} aria-label={detailOnly ? "探索任务操作" : "探索营任务大厅"} data-layout={layout}>
@@ -461,20 +405,20 @@ export function ExplorationTaskHall({ searchQuery = "", initialTaskId, initialVa
 
     <section className="ex-welcome-grid" aria-label="探索营学习概览">
       <div className="ex-hero"><div className="ex-hero-copy"><span className="ex-eyebrow">EXPLORE · LEARN · BELONG</span><h2>每一次探索，<br />都让你更靠近沐晨。</h2><p>选择一份任务，阅读材料、留下思考，<br />让理解成为行动的起点。</p><button className="ex-primary" type="button" disabled={!nextTask || exploration.loading} onClick={() => nextTask && openTask(nextTask)}>{allCompleted ? "回顾我的探索" : inProgress.length ? "继续我的探索" : "开始第一份任务"}<span aria-hidden="true">↗</span></button></div><div className="ex-orbit" aria-hidden="true"><i /><i /><i /><span className="ex-orbit-star">✦</span><div className="ex-orbit-core"><span>MUCHEN</span><strong>JOURNEY</strong><small>你的下一种可能</small></div><span className="ex-orbit-dot" /><span className="ex-orbit-label">A BRIGHTER YOU</span></div></div>
-      <div className="ex-progress-card"><div className="ex-progress-heading"><span>我的探索进度</span><strong>{completed}<small> / {tasks.length}</small></strong></div><div className="ex-progress-track" role="progressbar" aria-label="探索任务完成进度" aria-valuenow={completed} aria-valuemin={0} aria-valuemax={tasks.length || 1}><span style={{ width: `${progress}%` }} /></div><p>学习板块学完即完成；AI 任务评测达标后完成，人工审核任务审核通过后完成。</p><div className="ex-progress-numbers"><div><strong>{inProgress.length}</strong><span>进行中</span></div><div><strong>{pending}</strong><span>待审核</span></div><div><strong>{completed}</strong><span>已完成</span></div></div><div className="ex-process"><span>打开学习</span><i>→</i><span>完成板块</span><i>→</i><span>解锁毕业码</span></div></div>
+      <div className="ex-progress-card"><div className="ex-progress-heading"><span>我的探索进度</span><strong>{completed}<small> / {tasks.length}</small></strong></div><div className="ex-progress-track" role="progressbar" aria-label="探索任务完成进度" aria-valuenow={completed} aria-valuemin={0} aria-valuemax={tasks.length || 1}><span style={{ width: `${progress}%` }} /></div><p>阅读任务学完即可完成。作答提交后可继续下一关，人工审核通过后本关计为完成。</p><div className="ex-progress-numbers"><div><strong>{inProgress.length}</strong><span>进行中</span></div><div><strong>{pending}</strong><span>待审核</span></div><div><strong>{completed}</strong><span>已完成</span></div></div><div className="ex-process"><span>打开学习</span><i>→</i><span>完成任务及结业测试</span><i>→</i><span>解锁毕业码</span></div></div>
     </section>
 
     <section className="ex-catalog" aria-labelledby="ex-catalog-title">
-      <div className="ex-catalog-heading"><div className="ex-tabs" role="tablist" aria-label="探索任务范围"><button type="button" role="tab" aria-selected={currentTab === "all"} onClick={() => changeTab("all")}>全部任务 <span>{tasks.length}</span></button><button type="button" role="tab" aria-selected={currentTab === "mine"} onClick={() => changeTab("mine")}>我的任务 <span>{mine.length}</span></button></div><button type="button" className="ex-text-button" onClick={() => void exploration.refresh()} disabled={exploration.busy}>刷新任务 <span aria-hidden="true">↻</span></button></div>
+      <div className="ex-catalog-heading"><div className="ex-tabs" role="tablist" aria-label="探索任务范围"><button type="button" role="tab" aria-selected={currentTab === "all"} onClick={() => changeTab("all")}>全部任务 <span>{tasks.length}</span></button><button type="button" role="tab" aria-selected={currentTab === "mine"} onClick={() => changeTab("mine")}>我的任务 <span>{mine.length}</span></button></div><button type="button" className="eotl-refresh" onClick={() => void exploration.refresh()} disabled={exploration.busy}>刷新任务</button></div>
       <div className="ex-filter-row"><div className="ex-status-filters" role="group" aria-label="探索任务状态筛选">{([['all', '全部状态'], ['locked', '待解锁'], ['active', '进行中'], ['pending', '待审核'], ['returned', '待修改'], ['completed', '已完成']] as const).map(([value, label]) => <button type="button" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}</div><label className="ex-search"><span aria-hidden="true">⌕</span><input type="search" aria-label="搜索探索任务" value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索任务名称或介绍" /></label></div>
       <div className="ex-list-heading"><h2 id="ex-catalog-title">{currentTab === "mine" ? "继续你的学习旅程" : layout === "path" ? "探索顺序，由你决定" : layout === "list" ? "把每一份理解，写进清单" : "为你的第一程，准备好了"}</h2><span>{visible.length} 个任务{layout === "path" ? " · 按顺序解锁任务" : " · 按后台排序排列"}</span></div>
 
       {exploration.error && <div className="ex-error" role="alert"><span>{exploration.error}</span><button type="button" onClick={() => void exploration.refresh()}>重新读取</button></div>}
       {exploration.loading ? <div className="ex-empty" role="status"><span className="ex-loading-ring" /><h3>正在准备你的探索任务…</h3><p>很快就能开始新的学习。</p></div> : !visible.length ? <div className="ex-empty"><TaskSymbol /><h3>{tasks.length ? "暂时没有符合条件的任务" : "新的探索，正在准备中"}</h3><p>{tasks.length ? "试试其他状态，或调整搜索关键词。" : "任务发布后，会在这里与你见面。"}</p>{tasks.length > 0 && <button className="ex-secondary" type="button" onClick={() => { setFilter("all"); setQuery(""); changeTab("all"); onClearSearch?.(); }}>查看全部任务</button>}</div> : <div className={`ex-task-collection ex-task-collection-${layout}`}>
         {visible.map((task, index) => <article className="ex-task-card" key={task.id} data-status={task.status}>
-          <div className="ex-card-top"><span className="ex-task-order">{String(tasks.indexOf(task) + 1).padStart(2, "0")}</span><TaskStatus task={task} /></div>
+          <div className="ex-card-top"><span className="ex-task-order">{explorationTaskNumber(task, tasks.indexOf(task) + 1)}</span><TaskStatus task={task} /></div>
           <div className="ex-card-content"><TaskSymbol index={index} /><div className="ex-card-copy"><h3><button type="button" disabled={!canOpenExplorationTask(task)} onClick={() => openTask(task)}>{task.title}</button></h3><p>{task.description}</p></div></div>
-          <div className="ex-card-meta"><span>{task.review || "人工审核"}</span><span>{task.materials?.length || 0} 份学习材料</span></div>
+          <div className="ex-card-meta"><span>{completesOnSubmit(task) ? "提交即完成" : task.review || "人工审核"}</span><span>{task.materials?.length || 0} 份学习材料</span></div>
           <div className="ex-card-footer"><span>{task.status === "completed" ? "这一站，已留下你的足迹" : task.status === "pending" ? "你的成果已送达审核人" : task.status === "returned" ? "收到反馈，准备更好的答案" : task.mentor ? `${task.mentor} · 任务发布人` : "每一步探索，都算数"}</span><button type="button" className="ex-task-action" disabled={!canOpenExplorationTask(task)} onClick={() => openTask(task)}>{actionLabel(task)} <span aria-hidden="true">→</span></button></div>
         </article>)}
       </div>}
@@ -482,25 +426,74 @@ export function ExplorationTaskHall({ searchQuery = "", initialTaskId, initialVa
     </section>
 
     </>}
-    <dialog ref={dialog} className="exploration-task-modal" aria-labelledby="ex-task-detail-title" onCancel={event => { if (!canCloseTask) event.preventDefault(); else closeTask(); }} onClick={event => { if (event.target === event.currentTarget) closeTask(); }}>
-      <div className="module-dialog journey-dialog exploration-task-dialog"><JourneyDialogSurface>
-      <header className="ex-detail-header"><div className="ex-detail-heading"><span className="ex-eyebrow">探索营 / 任务详情</span><button type="button" aria-label="关闭探索任务详情" disabled={!canCloseTask} onClick={closeTask}>关闭 ×</button></div>{selected && <><div className="ex-detail-topline"><TaskStatus task={selected} /></div><h2 id="ex-task-detail-title">{selected.title}</h2></>}</header>
-      <div className="ex-detail-scroll" role="region" aria-label="任务详情内容，可向下滚动" tabIndex={0}>{selected && <>
-        <p className="ex-detail-description">{selected.description}</p><div className="ex-detail-meta"><span>{selectedMode === "learning" ? "学习完成后直接记录" : selectedMode === "checkin" ? "完成签退及入群后确认" : selected.review || "人工审核"}</span><span>{selected.materials?.length || 0} 份学习材料</span></div>
-        {selectedMode === "assessment" && (selected.assessmentUrl || !taskFileCount) && (selectedAi
-          ? <div className="ex-assessment-entry"><div><span>培训测试 · AI 评测</span><h3>完成作答，评测达标后自动完成</h3><p>{selectedAssessmentHref ? "测试将在新页面打开。完成后返回这里，填写成果或飞书文档链接，运行 AI 评测。" : "请根据任务要求完成作答，AI 将按本任务的评分维度和参考答案评测。"}</p></div>{selectedAssessmentHref && <a className="module-primary" href={selectedAssessmentHref} target="_blank" rel="noopener noreferrer" onClick={needsExplorationClaim(selected) ? () => { void act(selected, "claim"); } : undefined}>进入测试 ↗</a>}</div>
-          : <ExplorationAssessmentEntry url={selected.assessmentUrl} onStart={needsExplorationClaim(selected) ? () => { void act(selected, "claim"); } : undefined} />)}
-        <section className="ex-detail-section"><h3><span>01</span>{selectedMode === "checkin" ? "签退与入群材料" : "学习材料"} · {selected.materials?.length || 0} 份</h3><p>{selectedMode === "learning" ? "打开每份材料后，完成下方确认即可进入下一板块，无需提交学习心得。" : selectedMode === "checkin" ? "请按任务说明完成签退及入群，二维码图片会直接显示在下方。" : selectedAi ? "先查看学习材料，完成任务作答后运行 AI 评测，达到通过线后自动完成。" : taskFileCount ? "先查看学习材料，再打开下方任务文件完成作答，提交任务成果供审核。" : "查看下列材料，完成测试后提交测试结果。"}</p><ul className="ex-materials">{selected.materials?.map((material, index) => <ExplorationLearningMaterial key={`${selected.id}:${selected.versionId}:${index}:${material.name}`} taskId={selected.id} index={index} material={material} opened={selected.openedMaterials?.includes(index)} onOpened={selectedMode !== "assessment" && selected.status !== "completed" ? () => exploration.readMaterial(selected, index) : undefined} />)}{!selected.materials?.length && <li><p>{selectedMode === "checkin" ? "本任务暂未配置二维码，请根据任务说明完成签退及入群；管理员补充图片后会在这里显示。" : "本板块暂未配置附件，请阅读下方任务说明。"}</p></li>}</ul></section>
-        {taskFileCount > 0 && <section className="ex-detail-section ex-task-files-section"><h3><span>02</span>任务文件 · {taskFileCount} 份</h3><p>这里是管理员发布的题目或作答要求。打开或下载文件，完成后在下方填写任务成果或结果文档链接，{selectedAi ? "运行 AI 评测。" : "提交审核。"}</p>{needsExplorationClaim(selected) ? <div className="ex-claim-section"><button type="button" className="module-primary" disabled={taskBusy} onClick={() => void act(selected, "claim")}>{taskBusy ? "正在准备…" : "开始任务，查看任务文件 →"}</button></div> : <ul className="ex-materials">{selected.taskFiles?.map((material, index) => <ExplorationLearningMaterial key={`${selected.id}:${selected.versionId}:task:${index}:${material.name}`} taskId={selected.id} index={index} material={material} group="task" />)}</ul>}</section>}
-        <section className="ex-detail-section"><h3><span>{taskFileCount ? "03" : "02"}</span>任务要求</h3><ol>{selected.requirements?.length ? selected.requirements.map((item, index) => <li key={index}>{item}</li>) : <li>{selectedMode === "learning" ? "阅读本板块材料与说明，完成学习后确认并进入下一板块。" : selectedMode === "checkin" ? "完成签退并进入项目培训群后，勾选确认。" : selectedAi ? "完成任务作答，填写成果或飞书文档链接。AI 按本任务标准评分，达到通过线后自动完成。" : taskFileCount ? "完成任务文件中的题目，并提交任务成果或结果文档链接供审核。" : "完成测试，并提交测试结果或结果文档链接供审核。"}</li>}</ol>{selected.criteria?.length > 0 && <div className="ex-criteria"><strong>完成标准</strong>{selected.criteria.map((item, index) => <p key={index}>✓ {item}</p>)}</div>}</section>
-        {selected.feedback && <section ref={feedback} className="ex-review-feedback" tabIndex={-1} aria-label={selectedFeedbackAi ? "AI 评测反馈" : "人工审核反馈"} data-decision={selected.feedback.decision}><strong>{["PASS", "APPROVE"].includes(selected.feedback.decision) ? selectedFeedbackAi ? "AI 评测通过 · 这一步完成了" : "审核通过 · 这一步完成了" : selectedFeedbackAi ? "AI 评测反馈 · 修改后可重新评测" : "审核反馈 · 期待你的进一步完善"}</strong><p>{selected.feedback.text}</p><time>{new Date(selected.feedback.at).toLocaleString("zh-CN")}</time></section>}
-        <section className="ex-detail-section ex-submit-section"><h3><span>{taskFileCount ? "04" : "03"}</span>{selectedMode === "learning" ? "完成本板块学习" : selectedMode === "checkin" ? "确认签退与入群" : selectedAi ? "任务成果与 AI 评测" : taskFileCount ? selected.status === "completed" ? "你的任务成果" : "提交任务成果" : selected.status === "completed" ? "你的测试结果" : "提交测试结果"}</h3>{selectedMode === "assessment" ? selectedAi
-          ? <ExplorationAiAssessmentActions key={selected.id} task={selected} answer={answers[selected.id] ?? selected.answer ?? ""} busy={taskBusy} selfCheckPending={selectedSelfCheck?.pending} selfCheckRecords={selectedSelfCheck?.items} savedMessage={savedTaskId === selected.id ? "草稿保存成功" : ""} actionsContainer={actionsContainer} hasNext={!!followingTask} onContinue={() => continueAfter(selected)} onAnswer={answer => { setAnswers(previous => ({ ...previous, [selected.id]: answer })); setSavedTaskId(null); }} onRun={() => exploration.runSelfCheck(selected, answers[selected.id] ?? selected.answer ?? "")} onAction={command => act(selected, command)} />
-          : <ExplorationAssessmentActions key={`${selected.id}:${selected.status}`} task={selected} answer={answers[selected.id] ?? selected.answer ?? ""} busy={taskBusy} savedMessage={savedTaskId === selected.id ? "草稿保存成功" : ""} actionsContainer={actionsContainer} hasNext={!!followingTask} onContinue={() => continueAfter(selected)} onAnswer={answer => { setAnswers(previous => ({ ...previous, [selected.id]: answer })); setSavedTaskId(null); }} beforeActions={null} onAction={command => act(selected, command)} />
-          : <ExplorationLearningActions key={`${selected.id}:${selectedMode}`} task={selected} busy={taskBusy} actionsContainer={actionsContainer} hasNext={!!followingTask} onComplete={confirmed => finishLearning(selected, confirmed)} onContinue={() => continueAfter(selected)} />}</section>
-      </>}</div>
-      <footer className="ex-detail-footer"><div ref={setActionsContainer} className="ex-detail-actions" />{notice && notice !== "草稿保存成功" && <p className="ex-detail-notice" role="status">{notice}</p>}{exploration.error && <p className="ex-detail-error" role="alert">{exploration.error}</p>}</footer>
-      </JourneyDialogSurface></div>
+    <dialog ref={dialog} className="exploration-task-modal exploration-task-dialog exploration-task-page"
+      aria-labelledby="ex-task-detail-title" onCancel={event => { if (!canCloseTask) event.preventDefault(); else closeTask(); }}>
+      {selected && <div className="extd-shell">
+        <aside className="extd-intro">
+          <button type="button" className="extd-back" aria-label="返回任务列表" disabled={!canCloseTask} onClick={closeTask}>
+            <img src="/assets/project29/59316.svg" alt="" />返回任务列表
+          </button>
+          <div className="extd-intro-body">
+            <p className="extd-greeting">你好，{identity || "新同学"} · 你的成长航线</p>
+            <h1 className="extd-title" id="ex-task-detail-title"><span className="extd-station">本站 - {explorationTaskNumber(selected, selectedIndex + 1)}</span>{selected.title}</h1>
+            <p className="extd-intro-requirement">{publishedRequirement || requirementSteps.join("\n")}</p>
+            <button type="button" className="extd-continue" aria-controls={jumpSection} onClick={jumpToTask}>
+              {selected.status === "completed" ? "查看完成记录" : selected.status === "pending" || selected.progressionSubmitted ? "查看提交记录" : "继续任务"}<span aria-hidden="true">→</span>
+            </button>
+            <ExplorationTaskProgress completed={completed} total={tasks.length} />
+          </div>
+        </aside>
+        <ExplorationTaskPanel className="extd-panel" labelledBy="ex-task-detail-title" decoration={panelDecoration}>
+          <div className="extd-content ex-detail-scroll" role="region" aria-label="任务详情内容，可向下滚动" tabIndex={0}>
+            <section className="ex-detail-section" aria-labelledby="ex-detail-requirements-title">
+              <h2 id="ex-detail-requirements-title"><span aria-hidden="true">01</span>任务要求</h2>
+              {publishedRequirement
+                ? <p className="extd-requirement-text">{publishedRequirement}</p>
+                : <ol>{requirementSteps.map((item, index) => <li key={index}>{item}</li>)}</ol>}
+              {additionalCriteria.length > 0 && <div className="ex-criteria"><strong>完成标准</strong>
+                {additionalCriteria.map((item, index) => <p key={index}>✓ {item}</p>)}</div>}
+            </section>
+            <section className="ex-detail-section" id="ex-detail-learning" aria-labelledby="ex-detail-materials-title" tabIndex={-1}>
+              <h2 id="ex-detail-materials-title"><span aria-hidden="true">02</span>学习材料 <small>{selected.materials?.length ?? 0} 份</small></h2>
+              {selected.materials?.length ? <ul className="ex-materials">
+                {selected.materials.map((material, index) => <ExplorationLearningMaterial key={`${selected.id}:${selected.versionId}:${index}:${material.name}`}
+                  taskId={selected.id} index={index} material={material} opened={selected.openedMaterials?.includes(index)}
+                  onOpened={selectedMode !== "assessment" && selected.status !== "completed" ? () => exploration.readMaterial(selected, index) : undefined} />)}
+              </ul> : <p className="extd-empty">{selectedMode === "checkin" ? "本任务暂未配置二维码，请按任务要求完成签退及入群。" : "本任务暂无学习材料。"}</p>}
+            </section>
+            <section className="ex-detail-section ex-task-files-section" id="ex-detail-files" aria-labelledby="ex-detail-files-title" tabIndex={-1}>
+              <h2 id="ex-detail-files-title"><span aria-hidden="true">03</span>任务文件 <small>{taskFileCount} 份</small></h2>
+              {taskFileCount > 0 ? needsExplorationClaim(selected)
+                ? <div className="ex-claim-section"><button type="button" className="module-primary" disabled={taskBusy}
+                    onClick={() => void act(selected, "claim")}>{taskBusy ? "正在准备…" : "开始任务，查看任务文件 →"}</button></div>
+                : <ul className="ex-materials">{selected.taskFiles?.map((material, index) =>
+                    <ExplorationLearningMaterial key={`${selected.id}:${selected.versionId}:task:${index}:${material.name}`}
+                      taskId={selected.id} index={index} material={material} group="task" />)}</ul>
+                : !selectedAssessmentHref && <p className="extd-empty">本任务暂无任务文件。</p>}
+              {selectedMode === "assessment" && selectedAssessmentHref && <ExplorationAssessmentEntry url={selected.assessmentUrl} onStart={needsExplorationClaim(selected) ? () => { void act(selected, "claim"); } : undefined} />}
+            </section>
+            <section className="ex-detail-section ex-submit-section" id="ex-detail-submit" aria-labelledby="ex-detail-submit-title" tabIndex={-1}>
+              <h2 id="ex-detail-submit-title"><span aria-hidden="true">04</span>提交任务</h2>
+              <div className="ex-detail-meta"><TaskStatus task={selected} /><span>
+                {selectedMode === "learning" ? "阅读学习" : selectedMode === "checkin" ? "培训签退" : completesOnSubmit(selected) ? "提交即完成" : selected.review || "人工审核"}
+              </span></div>
+              {selected.feedback && <section ref={feedback} className="ex-review-feedback" tabIndex={-1} aria-label={selected.feedback.source === "SUBMISSION" ? "成果提交记录" : "任务反馈"} data-decision={selected.feedback.decision}><strong>{selected.feedback.source === "SUBMISSION" ? selected.assessmentProgressionOnSubmit && selected.status !== "completed" ? "历史成果已提交" : "成果已提交 · 任务已完成" : ["PASS", "APPROVE"].includes(selected.feedback.decision) ? "审核通过 · 这一步完成了" : "审核反馈 · 期待你的进一步完善"}</strong><p>{selected.feedback.text}</p><time>{new Date(selected.feedback.at).toLocaleString("zh-CN")}</time></section>}
+              {selectedMode === "assessment" ? <ExplorationAssessmentActions key={`${selected.id}:${selected.status}`} task={selected} answer={answer}
+                    busy={taskBusy} savedMessage={savedMessage} actionsContainer={actionsContainer} hasNext={!!followingTask}
+                    onContinue={() => void continueAfterReceipt(selected)} onAnswer={updateAnswer}
+                    beforeActions={null} onAction={command => act(selected, command)} />
+                : <ExplorationLearningActions key={`${selected.id}:${selectedMode}`} task={selected} busy={taskBusy}
+                    actionsContainer={actionsContainer} hasNext={!!followingTask}
+                    onComplete={confirmed => finishLearning(selected, confirmed)} onContinue={() => continueAfter(selected)} />}
+            </section>
+          </div>
+          <footer className="ex-detail-footer">
+            {notice && notice !== "草稿保存成功" && <p className="ex-detail-notice" role="status">{notice}</p>}
+            {exploration.error && <p className="ex-detail-error" role="alert">{exploration.error}</p>}
+            <div ref={setActionsContainer} className="extd-actions ex-detail-actions" />
+          </footer>
+        </ExplorationTaskPanel>
+      </div>}
     </dialog>
   </section>;
 }

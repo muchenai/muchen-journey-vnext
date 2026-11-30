@@ -19,10 +19,8 @@ import { ExplorationTaskList } from "./ExplorationTaskList";
 import { canOpenExplorationTask } from "./explorationTaskState";
 import { ExplorationTreasureExperience } from "./ExplorationTreasureExperience";
 import { useExplorationTreasurePresentation } from "./useExplorationTreasurePresentation";
-import { SelfCheckHistory } from "./SelfCheckHistory";
 import { TaskFeedbackDialog } from "./TaskFeedbackDialog";
 import { useWorkspaceRecovery } from "./useWorkspaceRecovery";
-import { runAiSelfCheck, type AISelfCheckRecord } from "../actions";
 import { JourneyProvider, useJourney, useTaskStatus, type JourneyContextValue } from "./journey-context";
 import { ProjectResourceLoader } from "./EntryLoader";
 import { logoutSession, recordOpenedLearningMaterial, confirmIdentity, exchangeInvite, saveSubmissionDraft, startAssignment, startEvidenceRevision, cancelEvidenceRevision, submitAssignment, loginWithPassword, registerWithPassword, resetPhonePassword, requestPhoneCode, migrateCompletionCode } from "../actions";
@@ -56,12 +54,21 @@ function ExperienceScreen() {
  });
  useEffect(() => { if (!configurableExploration || new URL(window.location.href).searchParams.get("treasures") !== "1") return; const timer = window.setTimeout(() => setTreasureCollectionOpen(true), 0); return () => window.clearTimeout(timer); }, [configurableExploration]);
  useEffect(() => { if (!explorationTaskId) return; const timer = window.setTimeout(() => { setPublishedTaskId(explorationTaskId); setPublishedFeedbackOpen(explorationOpenFeedback); }, 0); return () => window.clearTimeout(timer); }, [explorationTaskId, explorationOpenFeedback]);
+ const showPublishedTask = (id: string) => {
+   setPublishedFeedbackOpen(false);
+   setPublishedTaskId(id);
+   setScreen("tasks");
+   const url = new URL(window.location.href);
+   url.searchParams.set("view", "tasks");
+   url.searchParams.set("task", id);
+   url.searchParams.delete("feedback");
+   window.history.replaceState(window.history.state, "", url);
+ };
  const openPublishedTask = (id: string) => {
    const selected = exploration.tasks.find(task => task.id === id);
    if (!selected) return;
    if (!canOpenExplorationTask(selected)) { setNotice("需要提交上一任务"); return; }
-   setPublishedFeedbackOpen(false);
-   setPublishedTaskId(id);
+   showPublishedTask(id);
  };
  const closePublishedTask = () => {
    setPublishedTaskId(null);
@@ -74,24 +81,17 @@ function ExperienceScreen() {
  const viewportRef = useRef<HTMLElement>(null);
  const [notice, setNotice] = useState(initialNotice ?? "");
  const [burst, setBurst] = useState<{ x: number; y: number; key: number } | null>(null);
- const { record, updateRecord, selfCheckBusy, selfCheckRecovering, selfCheckInFlight, beginSelfCheck, finishSelfCheck,
-   workspaceMessage } = useWorkspaceRecovery(experience, screen === "view" || screen === "detail");
+ const { record, updateRecord, workspaceMessage } = useWorkspaceRecovery(experience, screen === "view" || screen === "detail");
  const [choice, setChoice] = useState("");
- const [checked, setChecked] = useState(false);
- const [historyOpen, setHistoryOpen] = useState(false);
  const [feedbackAssignmentId, setFeedbackAssignmentId] = useState<string | null>(null);
  const selectedFeedback = experience?.reviewFeedback?.find(item => item.assignmentId === feedbackAssignmentId);
- const [historyRecords, setHistoryRecords] = useState<AISelfCheckRecord[]>([]);
- const [historyError, setHistoryError] = useState("");
  const [submitting, setSubmitting] = useState(false);
  const submissionInFlight = useRef(false);
  const [revisionBusy, setRevisionBusy] = useState(false);
  const revisionInFlight = useRef(false);
  const canSubmit = Boolean(experience?.allowedCommands.some(command => command.startsWith("submit")));
  const submissionStatus = experience?.status;
- const submitLabel = selfCheckBusy ? "待 AI 自查完成后即可提交"
-   : selfCheckRecovering && canSubmit ? "正在恢复自查状态…"
-   : submitting ? "正在提交…"
+ const submitLabel = submitting ? "正在提交…"
    : ["SUBMITTED", "IN_REVIEW"].includes(submissionStatus ?? "") ? "已提交，等待审核"
    : submissionStatus === "NEEDS_REVISION" ? "待修改，请点击重新修改"
    : submissionStatus === "COMPLETED" ? "审核已通过"
@@ -105,10 +105,6 @@ function ExperienceScreen() {
  const materialCompleted = (item: { key: string; completed: boolean }) => item.completed || Boolean(savedMaterials[completionKey(item.key)]);
  const openedMaterials: Record<string, boolean> = Object.fromEntries(experience?.materials.map((item, index) => [`${executionTasks[taskIndex]?.id}-material-${index + 1}`, materialCompleted(item)]) ?? []);
  const task = executionTasks[taskIndex];
- const updateExecutionRecord = (value: string) => {
-   updateRecord(value);
-   setChecked(false);
- };
  useEffect(() => { if (!notice) return; const timer = window.setTimeout(() => setNotice(""), 3000); return () => window.clearTimeout(timer); }, [notice]);
  useEffect(() => {
    if (screen === "login") return;
@@ -217,7 +213,7 @@ function ExperienceScreen() {
  }
  if (action === "revise-proof" || action === "cancel-revision") {
    const command = action === "revise-proof" ? "start_evidence_revision" : "cancel_evidence_revision";
-   if (!experience?.allowedCommands.includes(command) || revisionInFlight.current || submissionInFlight.current || selfCheckInFlight.current) return;
+   if (!experience?.allowedCommands.includes(command) || revisionInFlight.current || submissionInFlight.current) return;
    if (action === "cancel-revision" && !window.confirm("取消本次修改？未提交的修改将被放弃，任务恢复到修改前的审核结果，历史提交会保留。")) return;
    revisionInFlight.current = true;
    setRevisionBusy(true);
@@ -237,7 +233,7 @@ function ExperienceScreen() {
    return;
  }
  if (action === "review-proof") {
-   if (submissionInFlight.current || selfCheckInFlight.current || revisionInFlight.current || !canSubmit) return;
+   if (submissionInFlight.current || revisionInFlight.current || !canSubmit) return;
    if (effectiveCharacterCount(record) < 40 || effectiveCharacterCount(record) > 8000) { setNotice("请填写 40–8000 个有效字符的学习记录或答案链接"); return; }
    if (taskStatus(taskIndex) === "locked") { setNotice("需要提交上一任务"); return; }
    const data = assignmentForm("submit");
@@ -296,44 +292,6 @@ function ExperienceScreen() {
    }
    return;
  }
- if (action === "execution-check") {
-   if (!experience || selfCheckInFlight.current || submissionInFlight.current || revisionInFlight.current) return;
-   if (!record.trim() || record.length > 2000) { setNotice("请输入一个有效飞书文档链接。"); return; }
-   beginSelfCheck();
-   setNotice("正在读取飞书文档并进行 AI 自查，请稍候…");
-   try {
-     const result = await runAiSelfCheck(experience.assignmentId, record.trim(), canSubmit ? experience.revision : undefined, crypto.randomUUID());
-     setHistoryError(result.error ?? "");
-     setHistoryRecords(result.records ?? []);
-     if (result.record) {
-       setChecked(result.record.status === "COMPLETED");
-     }
-     setHistoryOpen(true);
-   } catch {
-     setHistoryError("暂未确认自查结果，请查看历史记录，避免重复操作。");
-     setHistoryOpen(true);
-   } finally {
-     finishSelfCheck();
-     setNotice("");
-   }
-   return;
- }
- if (action === "execution-history") {
-   if (!experience) return;
-   setHistoryRecords([]);
-   setHistoryError("");
-   try {
-     const response = await fetch(`/api/learner/tasks/${experience.assignmentId}/self-checks`, { cache: "no-store" });
-     const result = await response.json() as { records?: AISelfCheckRecord[]; error?: string };
-     setHistoryRecords(result.records ?? []);
-     setHistoryError(result.error ?? "");
-   } catch {
-     setHistoryError("历史记录读取失败，请检查网络后重试。");
-   }
-   button.focus();
-   setHistoryOpen(true);
-   return;
- }
  if (text.includes("返回登录")) window.location.assign("/join");
  else if (text.includes("返回主页面")) navigate("dashboard");
  else if (text.includes("返回任务列表")) window.location.assign(configurableExploration ? "/app?view=tasks" : "/app?view=legacy-tasks");
@@ -347,7 +305,6 @@ function ExperienceScreen() {
  else if (text.includes("点击提交")) navigate("view");
  else if (text.includes("打开材料")) setNotice("设计稿未提供材料正文，请接入实际材料链接后阅读。");
  else if (text.includes("保存草稿")) { const data = assignmentForm("draft"); if (data) { const result = await saveSubmissionDraft({}, data); setNotice(result.error ?? "草稿已保存"); } }
- else if (text.includes("开始 AI 自查")) setNotice("请登录后在自己的任务中使用 AI 自查。");
  else if (["方向很多", "有判断", "遇到不确定", "知道很多"].some(word => text.includes(word))) {
    const value = button.dataset.nodeId || "";
    setChoice(value);
@@ -388,7 +345,7 @@ function ExperienceScreen() {
    </div>{selectedFeedback && <TaskFeedbackDialog feedback={selectedFeedback} title={executionTasks[selectedFeedback.position-1]?.title ?? selectedFeedback.title} onClose={()=>setFeedbackAssignmentId(null)} />}
    {burst && <ClickBurst key={burst.key} x={burst.x} y={burst.y} onFinish={()=>setBurst(null)} />}</>}
  /></div>;
- return <>{moduleContent}{configurableExploration && <div className="restored-exploration-dialog-root"><ExplorationTaskHall detailOnly sharedExploration={exploration} initialTaskId={publishedTaskId ?? undefined} openFeedback={publishedFeedbackOpen && publishedTaskId === explorationTaskId} suspended={treasurePresentation.blocking} continuationReady={!taskTransitionBusy} onTransitionBusyChange={setTaskTransitionBusy} onTaskClose={closePublishedTask} onTaskBlocked={()=>setNotice("需要提交上一任务")} /><ExplorationTreasureExperience treasures={exploration.treasures} collectionOpen={treasureCollectionOpen} onCollectionClose={()=>setTreasureCollectionOpen(false)} presentedDrop={treasurePresentation.drop} onDropSettled={treasurePresentation.dismiss} busy={treasureBusy} onAcknowledge={exploration.acknowledgeTreasure} onUnlockGraduation={exploration.unlockGraduation} /></div>}{!isModuleScreen && <main ref={viewportRef} className="design-viewport relative min-h-dvh overflow-hidden bg-[#02091c]" data-screen={screen} onClick={click} onPointerMove={event => {
+ return <>{moduleContent}{configurableExploration && <div className="restored-exploration-dialog-root"><ExplorationTaskHall detailOnly panelDecoration={<><GradientStroke variant="panel" /><PanelFX /></>} identity={learnerName} onNextTask={showPublishedTask} sharedExploration={exploration} initialTaskId={publishedTaskId ?? undefined} openFeedback={publishedFeedbackOpen && publishedTaskId === explorationTaskId} suspended={treasurePresentation.blocking} continuationReady={!taskTransitionBusy} onTransitionBusyChange={setTaskTransitionBusy} onTaskClose={closePublishedTask} onTaskBlocked={()=>setNotice("需要提交上一任务")} /><ExplorationTreasureExperience treasures={exploration.treasures} collectionOpen={treasureCollectionOpen} onCollectionClose={()=>setTreasureCollectionOpen(false)} presentedDrop={treasurePresentation.drop} onDropSettled={treasurePresentation.dismiss} busy={treasureBusy} onAcknowledge={exploration.acknowledgeTreasure} onUnlockGraduation={exploration.unlockGraduation} /></div>}{!isModuleScreen && <main ref={viewportRef} className="design-viewport relative min-h-dvh overflow-hidden bg-[#02091c]" data-screen={screen} onClick={click} onPointerMove={event => {
    energizePanels(event.currentTarget, event.clientX, event.clientY);
    if (screen === "dashboard" && event.pointerType === "mouse") magnetizeControl(event.currentTarget, event.target, event.clientX, event.clientY);
  }} onPointerLeave={event => {
@@ -399,9 +356,8 @@ function ExperienceScreen() {
  {screen === "welcome" && <Welcome />}
  {screen === "tasks" && (configurableExploration ? <ExplorationTaskList tasks={exploration.tasks} treasures={exploration.treasures} identity={learnerName} loading={exploration.loading} error={exploration.error} onBack={()=>navigate("dashboard")} onOpenTask={openPublishedTask} onOpenGraduation={()=>setTreasureCollectionOpen(true)} onRefresh={()=>void exploration.refresh()} panelDecoration={<><GradientStroke variant="panel" /><PanelFX /></>} backDecoration={<GradientStroke variant="back" />} /> : <Tasks />)}
  {screen === "detail" && (executing ? <ExecutionDetail task={task} openedMaterials={[Boolean(openedMaterials[`${task.id}-material-1`]), Boolean(openedMaterials[`${task.id}-material-2`])]} panelDecoration={<><GradientStroke variant="panel" /><PanelFX /></>} backDecoration={<GradientStroke variant="back" />} /> : <Detail />)}
- {screen === "view" && <ExecutionView selfCheckRecovering={selfCheckRecovering} selfCheckBusy={selfCheckBusy} task={task} record={record} setRecord={updateExecutionRecord} readOnly={!canSubmit} revisionBusy={revisionBusy} canRevise={!submitting && experience?.allowedCommands.includes("start_evidence_revision")} canCancelRevision={!submitting && experience?.allowedCommands.includes("cancel_evidence_revision")} submitting={submitting} submitDisabled={selfCheckRecovering || selfCheckBusy || submitting || revisionBusy || !canSubmit} submitLabel={submitLabel} panelDecoration={<><GradientStroke variant="panel" /><PanelFX /></>} backDecoration={<GradientStroke variant="back" />} />}
+ {screen === "view" && <ExecutionView task={task} record={record} setRecord={updateRecord} readOnly={!canSubmit} revisionBusy={revisionBusy} canRevise={!submitting && experience?.allowedCommands.includes("start_evidence_revision")} canCancelRevision={!submitting && experience?.allowedCommands.includes("cancel_evidence_revision")} submitting={submitting} submitDisabled={submitting || revisionBusy || !canSubmit} submitLabel={submitLabel} panelDecoration={<><GradientStroke variant="panel" /><PanelFX /></>} backDecoration={<GradientStroke variant="back" />} />}
  </div>
- {historyOpen && task && <SelfCheckHistory task={task} records={historyRecords} error={historyError} onClose={() => setHistoryOpen(false)} />}
  {selectedFeedback && <TaskFeedbackDialog feedback={selectedFeedback} title={executionTasks[selectedFeedback.position - 1]?.title ?? selectedFeedback.title} onClose={() => setFeedbackAssignmentId(null)} />}
  {burst && <ClickBurst key={burst.key} x={burst.x} y={burst.y} onFinish={() => setBurst(null)} />}
  {(notice || ((screen === "view" || screen === "detail") && workspaceMessage)) && <div role="status" className="fixed bottom-6 left-1/2 z-50 max-w-[90vw] -translate-x-1/2 rounded-xl border border-cyan-300 bg-[#041a35]/95 px-6 py-3 text-center text-sm text-cyan-100 shadow-lg">{notice || workspaceMessage}</div>}

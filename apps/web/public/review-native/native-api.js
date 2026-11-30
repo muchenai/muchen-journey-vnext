@@ -221,6 +221,7 @@ export function createJourneyService({ store }) {
       },
     },
     evaluations: { run: async (task, answer) => {
+      if (task.camp === 'exploration') throw new Error('探索营任务采用人工审核。');
       const result = await request({ command: 'sandbox', task: taskWrite(task), payload: { answer } });
       if (result.validated === true && typeof result.score === 'number') {
         return {advisory: false, score: result.score, passed: result.passed,

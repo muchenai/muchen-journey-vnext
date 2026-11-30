@@ -1,5 +1,6 @@
 """Rehearse course workspace and profile upgrades in an isolated populated database."""
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -13,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from facts_guard import snapshot
 from grant_runtime import grant_read_access
-from journey_api.fixtures import LEARNER_ID, OPERATOR_ID, ORGANIZATION_ID
+from journey_api.fixtures import ASSIGNMENT_ID, LEARNER_ID, OPERATOR_ID, ORGANIZATION_ID
 from scripts.wp06_ops import COURSE_WORKSPACE_TABLES as TABLES
 
 SOURCE = "0060_migrated_ai_ownership"
@@ -126,7 +127,7 @@ with engine.begin() as conn:
     """), {**params, "grant_id": uuid.uuid4()})
 before_profile = facts()
 for attempt in range(2):
-    alembic("upgrade", "head")
+    alembic("upgrade", profile_head)
     with engine.connect() as conn:
         assert conn.scalar(text("SELECT version_num FROM alembic_version")) == profile_head
     after = facts()
@@ -153,3 +154,38 @@ with engine.connect() as conn:
 assert facts() == populated, "REFUSED_DOWNGRADE_CHANGED_EXISTING_RECORD"
 print("0063 -> 0064: all existing business fingerprints preserved, empty ledger replay passed, "
       "runtime ledger access is read-only, populated ledger downgrade refused.", flush=True)
+
+# Use the historical insertion shape so this answer exists before the new column.
+params.update(submission=uuid.uuid4(), version=uuid.uuid4(), assignment=ASSIGNMENT_ID,
+              ai_use=json.dumps(dict(used=False, purpose=None, model_version=None, prompt_version=None,
+                                     output_is_advisory_only=True)))
+with engine.begin() as conn:
+    conn.execute(text("""
+        INSERT INTO submissions (id, organization_id, assignment_id, current_version_no)
+        VALUES (:submission, :org, :assignment, 1)
+    """), params)
+    conn.execute(text("""
+        INSERT INTO submission_versions (id, submission_id, version_no, body, ai_use, created_by)
+        VALUES (:version, :submission, 1, 'An answer submitted before the update', CAST(:ai_use AS jsonb), :learner)
+    """), params)
+old_facts = facts()
+completion_head = "0065_submit_completion_source"
+alembic("upgrade", "head")
+with engine.connect() as conn:
+    assert conn.scalar(text("SELECT version_num FROM alembic_version")) == completion_head
+    assert conn.execute(text("SELECT completion_source FROM submission_versions WHERE id=:version"), params).one() == (None,)
+assert facts() == old_facts, "EXPLORATION_UPGRADE_CHANGED_EXISTING_RECORD"
+alembic("downgrade", profile_head)
+assert facts() == old_facts
+alembic("upgrade", completion_head)
+with engine.begin() as conn:
+    conn.execute(text("""
+        INSERT INTO submission_versions (id, submission_id, version_no, body, ai_use, created_by, completion_source)
+        VALUES (:marked, :submission, 2, 'A submitted revision', CAST(:ai_use AS jsonb), :learner, 'SUBMISSION')
+    """), {**params, "marked": uuid.uuid4()})
+populated = facts()
+guard = subprocess.run(["alembic", "downgrade", profile_head], capture_output=True, text=True)
+assert guard.returncode != 0 and "Cannot remove recorded submission completion sources." in guard.stderr
+assert facts() == populated
+print("0064 -> 0065: old answers and wallet ledger retained, nullable column replay passed, "
+      "recorded completion provenance prevents a destructive downgrade.", flush=True)

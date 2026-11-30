@@ -597,6 +597,8 @@ test('task completion hands a newly dropped treasure priority before continuatio
   tree = flow.render();
   let hall = find(tree, node => node.type === flow.ExplorationTaskHall);
   assert.equal(hall.props.initialTaskId, first.id);
+  assert.equal(hall.props.identity, '真实学员');
+  assert.equal(new URL(flow.href).searchParams.get('task'), first.id);
   assert.equal(hall.props.suspended, false);
   assert.equal(hall.props.continuationReady, true);
 

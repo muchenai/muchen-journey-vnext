@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { validateTask, applyDifficultyPreset, rewardBreakdown } from '../public/review-native/core.js';
+import { taskSummaryServerIssue } from '../public/review-native/task-field-limits.js';
 import { taskView, taskWrite } from '../public/review-native/native-model.js';
 import { copyAsNewTask, editableContent, isTaskUpdate } from '../public/review-native/task-workflow.js';
 import { EXPLORATION_MATERIAL_MAX_BYTES, localMaterialUrl, materialImagePreviewUrl, uploadExplorationMaterial } from '../public/review-native/exploration-material-files.js';
@@ -41,7 +42,11 @@ test('exploration publication validates order, links, material count and current
   assert.equal(validAssessmentUrl(''), true);
   assert.equal(validAssessmentUrl('https://example.com/test'), true);
   assert.ok(validateTask({...task('learning'), title: '字'.repeat(61)}).includes('任务标题不能超过 60 字'));
-  assert.ok(validateTask({...task('learning'), summary: '字'.repeat(401)}).includes('任务简述不能超过 400 字'));
+  assert.ok(validateTask({...task('learning'), summary: '字'.repeat(401)}).includes('任务要求不能超过 400 字'));
+  assert.ok(validateTask({...task('learning'), summary: ''}).includes('任务要求至少需要 10 个字，当前 0 个字'));
+  assert.deepEqual(taskSummaryServerIssue(task('learning'), '请填写任务简述。'), {field: 'summary', message: '请填写任务要求。', index: undefined});
+  assert.equal(taskSummaryServerIssue({camp: 'novice'}, '请填写任务简述。').message, '请填写任务简述。');
+  assert.equal(taskSummaryServerIssue(task('learning'), '请填写任务标题。'), null);
   assert.ok(validateTask({...task('learning'), materials: Array.from({length: 21}, (_, id) => ({id, name: '学习材料', type: 'link', url: 'https://example.com'}))}).includes('每个任务最多添加 20 份材料'));
 });
 

@@ -141,7 +141,7 @@ test("an unclaimed assessment portals its single start action and keeps the clai
     onAction: async command => { commands.push(command); return true; },
   });
   const body = h.render();
-  assert.match(text(body), /完成测试后，可以填写结果并提交审核/);
+  assert.match(text(body), /完成测试后，可以提交测试结果/);
   assert.equal(buttons(body).length, 0);
   assert.equal(h.portals.length, 1);
   h.portals[0].children.props.onClick();
@@ -162,7 +162,7 @@ test("claimed assessments forward the footer and validation limits, and pending/
     assert.equal(buttons(body).length, 0);
     assert.equal(h.portals.length, ["pending", "completed"].includes(status) ? 1 : 0);
     if (h.portals.length) {
-      assert.match(text(body), status === "pending" ? /测试结果已提交/ : /测试审核已通过/);
+      assert.match(text(body), status === "pending" ? /测试结果已提交/ : /本关已完成/);
       h.portals[0].children.props.onClick();
       assert.equal(continuations, 1);
     }
@@ -170,6 +170,17 @@ test("claimed assessments forward the footer and validation limits, and pending/
 });
 
 const formProps = { task, answer: task.answer, busy: false, savedMessage: "草稿已保存", beforeActions: "自测反馈", minLength: 7, actionsContainer: footer, onAnswer() {}, onAction: async () => true };
+
+test("a returned human submission retains progression and can be revised without passing the task", () => {
+  const returned = { ...assessmentProps.task, status: "returned", assessmentProgressionOnSubmit: true, progressionSubmitted: true };
+  const h = assessmentHarness({ ...assessmentProps, task: returned });
+  const body = h.render();
+  assert.match(text(body), /成果已退回，可修改后重新提交。下一板块已解锁/);
+  assert.doesNotMatch(text(body), /审核已通过/);
+  assert.equal(h.portals[0].children.props.children, "进入下一板块 →");
+  h.render({ task: { ...returned, progressionSubmitted: false } });
+  assert.equal(h.portals.length, 0);
+});
 
 test("exploration manual forms hide cancellation inline and in the footer while retaining save and submit", () => {
   for (const actionsContainer of [undefined, null, footer]) {

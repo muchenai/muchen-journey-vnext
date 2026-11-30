@@ -19,39 +19,6 @@
 .ex-materials .ex-material-image-fallback>a{display:inline-flex;justify-content:flex-start;color:#8bdce9;font-size:11px}
 @media(max-width:550px){.ex-material-image-heading{flex-direction:column;gap:4px}.ex-materials .ex-material-image-heading>a{align-self:flex-start}.ex-material-image{padding:5px;margin-top:9px}}
 :is(.module-hub,.restored-exploration-dialog-root) .exploration-task-dialog h2{text-align:left}
-.ex-self-check{margin:18px 0 8px;padding:16px;border:1px solid #3d62825e;border-radius:7px;background:linear-gradient(120deg,#18364c80,#17284280);text-align:left}
-.ex-self-check-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.ex-self-check-heading>strong{font-size:12px;font-weight:500;color:#d2e9f3}
-.ex-self-check-heading>span,.ex-self-check-record-mode{font-size:10px;color:#83b0c6}
-:is(.module-hub,.restored-exploration-dialog-root) .exploration-task-dialog .ex-self-check-intro{margin:7px 0 13px;font-size:11px;color:#8eaac2;line-height:1.8}
-.ex-self-check-actions{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
-:is(.module-hub,.restored-exploration-dialog-root) .exploration-task-dialog .ex-self-check-run{border-color:#728dd279;background:#33457960;color:#b9ccff}
-:is(.module-hub,.restored-exploration-dialog-root) .exploration-task-dialog .ex-self-check-history-toggle{padding:4px 0;border:0;background:none;color:#91c5da;font-size:11px;cursor:pointer}
-.ex-self-check-history-toggle>span{margin-left:4px}
-:is(.module-hub,.restored-exploration-dialog-root) .exploration-task-dialog .ex-self-check-hint{margin:10px 0 0;font-size:11px;line-height:1.8;color:#84a2bd}
-.ex-self-check-latest{margin-top:15px;padding:13px 14px;border-left:2px solid #69adb8;border-radius:0 5px 5px 0;background:#143e4d50}
-.ex-self-check-result-heading,.ex-self-check-history-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.ex-self-check-result-heading>strong,.ex-self-check-history-heading>strong{font-weight:500;font-size:11px;color:#b9dce4}
-.ex-self-check-result-heading>time,.ex-self-check-record time{color:#82a4bb;font-size:10px}
-:is(.module-hub,.restored-exploration-dialog-root) .exploration-task-dialog .ex-self-check-result{margin:9px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;color:#b3cbdc;font-size:11px;line-height:1.9}
-:is(.module-hub,.restored-exploration-dialog-root) .exploration-task-dialog .ex-self-check-changed{margin:9px 0 0;color:#d6ba8e;font-size:11px;line-height:1.8}
-:is(.module-hub,.restored-exploration-dialog-root) .exploration-task-dialog .ex-self-check-error{margin:10px 0;color:#f3b4b9;font-size:11px;line-height:1.8}
-.ex-self-check-history{margin-top:15px;padding-top:13px;border-top:1px solid #35516b80}
-:is(.module-hub,.restored-exploration-dialog-root) .exploration-task-dialog :is(.ex-self-check-history-heading,.ex-self-check-history-error)>button{padding:3px 0;background:none;border:0;font-size:10px;color:#8cc6da;cursor:pointer}
-.ex-self-check-records{display:flex;flex-direction:column;gap:8px;margin-top:10px}
-.ex-self-check-record{padding:10px 12px;background:#0b1d2e66;border:1px solid #35516b80;border-radius:5px}
-.ex-self-check-record>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;color:#b9d2e2;font-size:11px;list-style:none}
-.ex-self-check-record>summary::-webkit-details-marker{display:none}
-.ex-self-check-record>summary:before{content:"›";color:#75b8d0;font-size:15px;line-height:1;transition:transform .15s}
-.ex-self-check-record[open]>summary:before{transform:rotate(90deg)}
-.ex-self-check-record>summary>strong{flex:1;font-weight:500}
-:is(.module-hub,.restored-exploration-dialog-root) .exploration-task-dialog .ex-self-check-record-mode{margin:10px 0 0;font-size:10px;color:#83b0c6}
-.ex-self-check-snapshot{margin-top:10px;border-top:1px solid #2e4d6666;padding-top:9px;color:#81bdd2;font-size:11px}
-.ex-self-check-comment-status>a{display:inline-block;margin-top:8px;font-size:11px;color:#8cc6da;text-underline-offset:3px}
-.ex-self-check-snapshot>summary{cursor:pointer}
-:is(.module-hub,.restored-exploration-dialog-root) .exploration-task-dialog .ex-self-check-snapshot>p{margin:8px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;color:#92adc4;font-size:11px;line-height:1.8}
-.ex-self-check summary:focus-visible{outline:2px solid #85e8f1;outline-offset:3px;border-radius:2px}
-@media(max-width:550px){.ex-self-check{padding:12px}.ex-self-check-record>summary{flex-wrap:wrap;gap:6px}.ex-self-check-record>summary>time{width:100%;padding-left:14px}}
 .ex-material-video{display:block;width:100%;max-width:100%;height:auto;margin:12px 0 0;border:1px solid #365775;border-radius:7px;background:#07111f}
 .ex-material-read-state{display:flex;align-items:center;gap:10px;margin-top:9px;color:#6f91ac;font-size:10px}
 .ex-material-read-state[data-opened=true]{color:#7cc5ac}

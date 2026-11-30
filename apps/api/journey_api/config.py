@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     phone_otp_ttl_minutes: int = 5
     phone_otp_resend_cooldown_seconds: int = 60
     password_login_enabled: bool = False
+    exploration_manual_review_only: bool = False
+    exploration_unlock_on_submission: bool = False
     ai_self_check_enabled: bool = False
     # Verify the current human owner before the one-shot title comment.
     ai_comment_mention_owner: bool = False

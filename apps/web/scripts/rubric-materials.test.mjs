@@ -31,7 +31,8 @@ test('restored scoring attachment metadata is checked before publishing', () => 
 });
 
 test('AI publishing rejects invalid scoring dimensions and attachment metadata', () => {
-  const task = {camp: 'exploration', title: '评分测试任务', summary: '请阅读材料并完成本次测试任务。',
+  const task = {camp: 'novice', difficulty: '入门', publishingDepartment: '开发部',
+    badges: [{id: 'product', weight: 100}], title: '评分测试任务', summary: '请阅读材料并完成本次测试任务。',
     order: 1, completionMode: 'assessment', materials: [{name: '材料', type: 'link', url: 'https://example.com/read'}],
     taskFiles: [{name: '题目', type: 'link', url: 'https://example.com/task'}], reviewMode: 'ai', passScore: 60,
     rubric: [{id: 'a', name: '正确性', points: 100, description: '标准答案为 B。'}], rubricAttachments: []};

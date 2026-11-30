@@ -140,7 +140,7 @@ def test_super_manages_other_publishers_task_without_changing_authorship(explora
         assert [v.reviewed_by for v in versions] == [author, manager_id]
         if data['camp'] == 'exploration':
             assignment = session.get(Assignment, uuid.UUID(work['assignmentId']))
-            assert assignment.task_version_id == versions[0].id
+            assert assignment.task_version_id == versions[-1].id
 
 
 def test_super_can_delete_another_authors_legacy_exploration_task(exploration):

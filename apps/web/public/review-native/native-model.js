@@ -12,11 +12,11 @@ export function reviewFeedbackError(decision, value) {
   return '';
 }
 export function taskView(task) {
-  return { ...task, ...(task.camp==='exploration'?{completionMode:explorationCompletionMode(task),assessmentUrl:task.assessmentUrl||'',taskFiles:task.taskFiles||[]}:{}), title: learnerTaskTitle(task.stableKey, task.title), badges: (task.badges || []).map(b => ({ ...b, id: toBadge[b.id] || b.id })), questions: task.questions || [], rubric: task.rubric || [], rubricAttachments: task.rubricAttachments || [], materials: task.materials || [], participants: task.participants ?? 0, completions: task.completions ?? 0 };
+  return { ...task, ...(task.camp==='exploration'?{reviewMode:'manual',completionMode:explorationCompletionMode(task),assessmentUrl:task.assessmentUrl||'',taskFiles:task.taskFiles||[]}:{}), title: learnerTaskTitle(task.stableKey, task.title), badges: (task.badges || []).map(b => ({ ...b, id: toBadge[b.id] || b.id })), questions: task.questions || [], rubric: task.rubric || [], rubricAttachments: task.rubricAttachments || [], materials: task.materials || [], participants: task.participants ?? 0, completions: task.completions ?? 0 };
 }
 export function taskWrite(task) {
   const assessment = explorationCompletionMode(task) === 'assessment';
-  return { ...task, ...(task.camp==='exploration'?{completionMode:explorationCompletionMode(task),assessmentUrl:assessment?String(task.assessmentUrl||'').trim():'',taskFiles:assessment?(task.taskFiles||[]):[]}:{}), passScore: task.passScore ?? 60, revision: task.revision || 0, badges: (task.badges || []).map(b => ({ ...b, id: fromBadge[b.id] || b.id })) };
+  return { ...task, ...(task.camp==='exploration'?{reviewMode:'manual',completionMode:explorationCompletionMode(task),assessmentUrl:assessment?String(task.assessmentUrl||'').trim():'',taskFiles:assessment?(task.taskFiles||[]):[]}:{}), passScore: task.passScore ?? 60, revision: task.revision || 0, badges: (task.badges || []).map(b => ({ ...b, id: fromBadge[b.id] || b.id })) };
 }
 export function reviewView(item, task) {
   return { id: item.id, taskId: item.task_id, taskStableKey: task?.stableKey, studentId: item.learner_id, studentName: item.learner_name,
@@ -62,7 +62,7 @@ export function detailView(base, detail, task, origin) {
       assessmentUrl: detail.task_assessment_url || '',
       rubric: (detail.rubric?.dimensions || []).map(d => ({ name: d.title, description: d.evidence_expected, points: d.max_points })),
     },
-    hasAi: !!detail.document_ai_checks?.length,
+    hasAi: (detail.document_ai_checks || []).some(check => check.status !== 'NOT_FOUND'),
     ai: { advisory: true, score: null, dimensions: [], comment: aiComment(detail.document_ai_checks) },
   };
 }

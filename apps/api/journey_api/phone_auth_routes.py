@@ -624,15 +624,26 @@ def get_completion_code(
         return envelope(request, {"status": "NOT_REQUIRED", "code": None})
     # Dynamic exploration issues its code only after the explicit graduation
     # action. Existing codes and their redemption lifetime remain authoritative.
-    from journey_api.exploration_models import ExplorationProgress
-    progress = session.get(ExplorationProgress, (actor.organization_id, actor.learner_record_id))
+    from journey_api.exploration_models import ExplorationWork
     existing_code = session.scalar(select(CompletionCode).where(CompletionCode.user_id == actor.learner_record_id,
         CompletionCode.organization_id == actor.organization_id))
-    if progress and existing_code:
+    if existing_code:
         if existing_code.used_at:
             return envelope(request, {"status": "MIGRATED", "code": None})
         return envelope(request, {"status": "READY", "code": decrypt_completion_code(existing_code.code_ciphertext),
             "expires_at": existing_code.expires_at})
+    from journey_api.auth import get_learner_actor
+    from journey_api.exploration_service import catalog, treasure_view
+
+    learner = get_learner_actor(actor)
+    if catalog(session, learner) or session.scalar(select(ExplorationWork.assignment_id).where(
+            ExplorationWork.organization_id == learner.organization_id,
+            ExplorationWork.user_id == learner.id).limit(1)):
+        # This legacy reader cannot issue a new code for a dynamic learner.
+        # The explicit unlock action checks the same graduation projection.
+        graduation = treasure_view(session, learner, settle=False)["graduation"]
+        return envelope(request, {"status": "LOCKED", "completed": graduation["completedTasks"],
+            "total": graduation["totalTasks"], "code": None})
     enrollment = session.scalar(
         select(Enrollment)
         .where(

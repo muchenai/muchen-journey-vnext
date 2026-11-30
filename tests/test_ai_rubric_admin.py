@@ -53,7 +53,9 @@ def sandbox_harness(monkeypatch, response):
             calls.append((system, evidence))
             return response
     monkeypatch.setattr(routes, "require_publisher", lambda *args: None)
-    monkeypatch.setattr(config, "get_settings", lambda: SimpleNamespace(ai_self_check_enabled=True, ai_model="configured"))
+    settings = config.get_settings().model_copy(update={"ai_self_check_enabled": True,
+        "ai_model": "configured", "exploration_manual_review_only": False})
+    monkeypatch.setattr(config, "get_settings", lambda: settings)
     monkeypatch.setattr(clients, "get_reviewer", lambda: Reviewer())
     request = SimpleNamespace(state=SimpleNamespace(request_id="sandbox-test"))
     return calls, request

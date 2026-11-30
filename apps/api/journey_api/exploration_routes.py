@@ -10,11 +10,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from journey_api.auth import Actor, get_actor, get_learner_actor, require_role
+from journey_api.config import get_settings
 from journey_api.db import get_db
 from journey_api.errors import ApiError
 from journey_api.exploration_models import ExplorationMaterial, ExplorationSelfCheck, ExplorationWork
 from journey_api.exploration_service import (MAX_MATERIAL_BYTES, catalog, claim, context, material_metadata,
-    effective_catalog_positions, lock_catalog, progress_for, task_view, treasure_view, unlocked_task_ids, unlock_graduation)
+    effective_catalog_positions, lock_catalog, progress_for, task_view,
+    treasure_view, unlocked_task_ids, unlock_graduation)
 from journey_api.idempotency import find_replay, store_result
 from journey_api.models import Assignment, AssignmentStatus, Enrollment, EnrollmentStatus, Role, User
 from journey_api.review_admin_access import require_publisher
@@ -102,7 +104,7 @@ def read_exploration(request: Request, command: str = "learnerSnapshot", taskId:
         result = {"treasures": treasure_view(session, actor)}
     elif task_id and command in {"task", "learnerTask"}:
         result = task_view(session, actor, task_id)
-    elif task_id and command == "selfCheckHistory":
+    elif task_id and command == "selfCheckHistory" and not get_settings().exploration_manual_review_only:
         result = self_check_history(session, actor, task_id)
     elif task_id and command == "material" and index is not None:
         result = material_metadata(session, actor, task_id, index, group)
@@ -120,6 +122,10 @@ def write_exploration(body: ExplorationCommand, request: Request,
     # Apply the current rule before replay: a historical successful cancellation
     # must not reappear as a successful response after cancellation is disabled.
     reject_cancel(body.command)
+    if body.command == "selfCheck" and get_settings().exploration_manual_review_only:
+        raise ApiError(410, "SELF_CHECK_REMOVED", "此任务已改为提交任务成果，请刷新后提交。")
+    if body.command == "unlockGraduation":
+        lock_catalog(session, actor)
     key = body.key or body.idempotencyKey or idempotency_key
     if not key:
         raise ApiError(400, "INVALID_REQUEST", "请提供本次操作的请求标识。")
@@ -130,6 +136,12 @@ def write_exploration(body: ExplorationCommand, request: Request,
             current = {"treasures": treasure_view(session, actor), "idempotency_replay": True}
             session.commit()
             return envelope(request, current)
+        if body.taskId:
+            work = session.get(ExplorationWork, (actor.organization_id, actor.id, body.taskId))
+            assignment = session.get(Assignment, work.assignment_id) if work else None
+            version_changed = assignment is not None and replay.get("versionId") != str(assignment.task_version_id)
+            if version_changed or body.command == "submit" or (get_settings().exploration_manual_review_only and replay.get("reviewMode") == "AI") or replay.get("submitToComplete"):
+                return envelope(request, {**task_view(session, actor, body.taskId), "idempotency_replay": True})
         return envelope(request, replay)
     if body.command == "selfCheck":
         # The attempt row is durable before model/network work, unlike a final
@@ -180,7 +192,13 @@ def task_command(session, actor, body, request, key):
         work, assignment = claim(session, actor, task_id, body.versionId)
     if not assignment:
         raise ApiError(409, "INVALID_STATE_TRANSITION", "请先领取探索任务。")
+    if body.command in {"draft", "submit"}:
+        # Match the submission service lock order.
+        session.scalar(select(Enrollment.id).where(
+            Enrollment.id == assignment.enrollment_id).with_for_update())
     session.refresh(assignment, with_for_update=True)
+    if assignment.task_version_id != body.versionId:
+        raise ApiError(409, "VERSION_CONFLICT", "任务版本已更新，请刷新后重试。")
     if already_claimed and body.command != "claim" and body.revision != assignment.revision:
         raise ApiError(409, "VERSION_CONFLICT", "任务状态已更新，请重新打开后操作。")
     if body.command == "claim":
@@ -212,11 +230,13 @@ def task_command(session, actor, body, request, key):
     elif body.command in {"draft", "submit"}:
         if mode != "assessment":
             raise ApiError(409, "INVALID_STATE_TRANSITION", "当前任务无需提交文字作业。")
-        if body.command == "submit" and published.content.get("reviewMode") == "ai":
-            raise ApiError(409, "AI_ASSESSMENT_REQUIRED", "本任务按 AI 评分标准自动评测，请完成 AI 自测，达到通过分数后直接完成任务。")
         from journey_api.schemas import SaveSubmissionDraftCommand, SubmissionCommand
         from journey_api.submission_routes import save_submission_draft, submit_assignment
         request.state.defer_exploration_commit = True
+        if assignment.status == AssignmentStatus.COMPLETED:
+            from journey_api.exploration_service import latest_submitted_version, needs_legacy_ai_retest, reopen_legacy_work
+            if needs_legacy_ai_retest(session, actor, assignment, latest_submitted_version(session, assignment)):
+                reopen_legacy_work(session, actor, assignment)
         if body.command == "draft":
             save_submission_draft(assignment.id, SaveSubmissionDraftCommand(expected_revision=assignment.revision, body=body.answer),
                 request, idempotency_key=key, actor=actor, session=session)

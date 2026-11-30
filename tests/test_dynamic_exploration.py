@@ -111,7 +111,6 @@ def finish_for_unlock(learner, task_id):
     return assert_ok(command(learner, task, 'completeLearning', checkinConfirmed=task['completionMode'] == 'checkin'))
 
 
-@pytest.mark.parametrize('exploration', ['FEISHU'], indirect=True)
 def test_reading_complete_idempotency_and_novice_isolation(exploration):
     _, learner, _ = exploration
     task_id, _, _ = publish(exploration)
@@ -127,9 +126,14 @@ def test_reading_complete_idempotency_and_novice_isolation(exploration):
         results = list(pool.map(lambda _: assert_ok(post(learner, 'me/exploration', body, key)), range(2)))
     assert results[0]['status'] == results[1]['status'] == 'completed'
     assert results[0]['revision'] == results[1]['revision']
-    listing = assert_ok(learner[0].get('/api/v1/me/novice/tasks'))
+    from test_course_workspace import identity
+    from journey_api.models import Role
+    denied = learner[0].get('/api/v1/me/novice/tasks')
+    assert denied.status_code == 403 and denied.json()['error']['code'] == 'COMPANY_ACCOUNT_REQUIRED'
+    corporate, _ = identity(ORGANIZATION_ID, Role.LEARNER, '新手村学员')
+    listing = assert_ok(corporate.get('/api/v1/me/novice/tasks'))
     assert task_id not in {item['id'] for item in listing['items']}
-    assert learner[0].get('/api/v1/me/novice/tasks/' + task_id).status_code == 404
+    assert corporate.get('/api/v1/me/novice/tasks/' + task_id).status_code == 404
     assert command(learner, task, 'readMaterial', index=0).status_code == 409
 
 
@@ -144,6 +148,17 @@ def test_checkin_requires_explicit_confirmation_and_keeps_no_fake_review(explora
         assert session.scalar(select(Review.id).where(Review.assignment_id == uuid.UUID(task['assignmentId']))) is None
 
 
+def decide_submission(staff, task, decision):
+    with SessionLocal() as session:
+        review_id = session.scalar(select(Review.id).where(Review.assignment_id == uuid.UUID(task['assignmentId']))
+            .order_by(Review.assigned_at.desc()).limit(1))
+    detail = assert_ok(staff[0].get('/api/v1/review-admin/reviews/' + str(review_id)))
+    lease = assert_ok(post(staff, f'review-admin/reviews/{review_id}/claim', dict(action='acquire', expected_revision=detail['revision'])))
+    assert_ok(post(staff, f'review-admin/reviews/{review_id}/decision', dict(expected_revision=lease['revision'],
+        claim_token=lease['token'], decision=decision, feedback='请补充结果说明和实际完成情况，便于核对。',
+        reasons=['依据或论证不足'] if decision == 'REQUEST_REVISION' else [])))
+
+
 def test_assessment_real_review_return_and_resubmit(exploration):
     staff, learner, _ = exploration
     task_id, _, _ = publish(exploration, 'assessment', assessmentUrl='https://example.com/test')
@@ -152,14 +167,7 @@ def test_assessment_real_review_return_and_resubmit(exploration):
     for decision in ('REQUEST_REVISION', 'APPROVE'):
         task = assert_ok(command(learner, task, 'submit', answer='测试已完成，结果链接 https://example.com/result'))
         assert task['status'] == 'pending'
-        with SessionLocal() as session:
-            review_id = session.scalar(select(Review.id).where(Review.assignment_id == uuid.UUID(task['assignmentId']))
-                .order_by(Review.assigned_at.desc()).limit(1))
-        detail = assert_ok(staff[0].get('/api/v1/review-admin/reviews/' + str(review_id)))
-        lease = assert_ok(post(staff, f'review-admin/reviews/{review_id}/claim', dict(action='acquire', expected_revision=detail['revision'])))
-        assert_ok(post(staff, f'review-admin/reviews/{review_id}/decision', dict(expected_revision=lease['revision'],
-            claim_token=lease['token'], decision=decision, feedback='请补充结果说明和实际完成情况，便于核对。',
-            reasons=['依据或论证不足'] if decision == 'REQUEST_REVISION' else [])))
+        decide_submission(staff, task, decision)
         task = read(learner, task_id)
         assert task['status'] == ('returned' if decision == 'REQUEST_REVISION' else 'completed')
     assert task['submissionCount'] == 2
@@ -169,7 +177,7 @@ def test_assessment_real_review_return_and_resubmit(exploration):
     assert treasures['count'] <= 4
 
 
-def test_version_is_pinned_and_restore_uses_published_order(exploration):
+def test_unpublished_draft_is_hidden_and_restore_uses_published_order(exploration):
     staff, learner, _ = exploration
     task_id, live, content = publish(exploration)
     claimed = assert_ok(command(learner, read(learner, task_id), 'claim'))
@@ -208,13 +216,15 @@ def test_large_material_real_upload_range_and_unpublished_acl(exploration):
 @pytest.mark.parametrize('count', [1, 2, 3, 8])
 def test_treasures_unique_once_and_short_catalog_can_graduate(count):
     entries = [SimpleNamespace(task_id=str(index)) for index in range(count)]
+    entries.append(SimpleNamespace(task_id='exam'))
     completed = [(str(index), f'2026-11-17T10:00:{index:02}', '课程') for index in reversed(range(count))]
+    completed.append(('exam', '2026-11-17T11:00:00', '结业测试'))
     game = dict(attempts=[], drops=[], ruleVersion=2)
-    settle_treasures(game, entries, completed)
+    settle_treasures(game, entries, completed, exam_ids={'exam'})
     original = list(game['drops'])
     assert {drop['treasureId'] for drop in original} == {'compass','crystal','starmap','key'}
-    assert {'0', str(count - 1)}.issubset({drop['taskId'] for drop in original})
-    settle_treasures(game, entries, completed)
+    assert len(original) == 4 and all(drop['taskId'] != 'exam' for drop in original)
+    settle_treasures(game, entries, completed, exam_ids={'exam'})
     assert game['drops'] == original and len(game['attempts']) == count
 
 
@@ -238,23 +248,159 @@ def test_real_ai_failure_is_saved_without_completing_task(exploration, monkeypat
     assert history['items'][0]['id'] == checked['record']['id']
 
 
+def test_retired_ai_assessment_accepts_human_submission_without_any_self_check(exploration, monkeypatch):
+    from journey_api.config import get_settings
+    from journey_api.review_admin_models import PublishedTaskContent
+    from test_exploration_ai_completion import RUBRIC
+
+    staff, learner, _ = exploration
+    task_id, live, _ = publish(exploration, "assessment", reviewMode="ai", rubric=RUBRIC)
+    original = assert_ok(command(learner, read(learner, task_id), "claim"))
+    assert original["reviewMode"] == "AI"
+    with SessionLocal() as session:
+        published = session.get(PublishedTaskContent, uuid.UUID(live["versionId"])).content
+
+    monkeypatch.setattr(get_settings(), "exploration_manual_review_only", True)
+    monkeypatch.setattr(get_settings(), "exploration_unlock_on_submission", True)
+    task = read(learner, task_id)
+    assert task["assignmentId"] == original["assignmentId"] and task["versionId"] == original["versionId"]
+    assert task["reviewMode"] == "HUMAN" and all("AI" not in item for item in task["requirements"])
+    assert command(learner, task, "selfCheck", answer="任务已完成").status_code == 410
+    assert post(learner, f"me/assignments/{task['assignmentId']}/ai-self-checks",
+                {"document_url": "https://example.feishu.cn/docx/ArchivedLearningTask"}).status_code == 410
+    pending = assert_ok(command(learner, task, "submit", answer="已经完成测试。"))
+    assert pending["status"] == "pending"
+    decide_submission(staff, pending, "APPROVE")
+    assert read(learner, task_id)["status"] == "completed"
+    with SessionLocal() as session:
+        assert session.get(PublishedTaskContent, uuid.UUID(live["versionId"])).content == published
+
+
+def test_prior_ai_answer_can_be_submitted_for_human_review_after_cutover(exploration, monkeypatch):
+    from journey_api.config import get_settings
+    from test_exploration_ai_completion import attempt
+
+    staff, learner, _ = exploration
+    case = attempt(exploration, score=20)
+    task_id = case["task"]["id"]
+    monkeypatch.setattr(get_settings(), "exploration_manual_review_only", True)
+    monkeypatch.setattr(get_settings(), "exploration_unlock_on_submission", True)
+    task = read(learner, task_id)
+    assert task["status"] == "active" and task["reviewMode"] == "HUMAN"
+    assert task["answer"] == case["answer"] and task["submissionCount"] == 0
+    pending = assert_ok(command(learner, task, "submit", answer=task["answer"]))
+    assert pending["status"] == "pending" and pending["submissionCount"] == 1
+    decide_submission(staff, pending, "APPROVE")
+    assert read(learner, task_id)["status"] == "completed"
+
+
+def test_pending_review_survives_manual_review_cutover_and_preserves_submission(exploration, monkeypatch):
+    from journey_api.config import get_settings
+    staff, learner, _ = exploration
+    task_id, live, _ = publish(exploration, "assessment", title="结业测试")
+    claimed = assert_ok(command(learner, read(learner, task_id), "claim"))
+    pending = assert_ok(command(learner, claimed, "submit", answer="我已在切换前提交本次测验。"))
+    assert pending["status"] == "pending"
+    monkeypatch.setattr(get_settings(), "exploration_manual_review_only", True)
+    monkeypatch.setattr(get_settings(), "exploration_unlock_on_submission", True)
+    after = read(learner, task_id)
+    assert after["status"] == "pending" and after["reviewMode"] == "HUMAN"
+    assert after["submissionHistory"] == pending["submissionHistory"] and after["versionId"] == live["versionId"]
+    decide_submission(staff, after, "APPROVE")
+    snapshot = assert_ok(learner[0].get('/api/v1/me/exploration'))
+    assert snapshot["items"][0]["status"] == "completed"
+    assert snapshot["treasures"]["graduation"]["completedTasks"] == 1
+
+
+
+def test_prior_graded_exam_remains_passed_without_new_review(exploration, monkeypatch):
+    from journey_api import review_admin_routes
+    from journey_api.ai_rubric_materials import prepare_ai_rubric
+    from test_exploration_ai_completion import attempt, finish
+
+    def historical_snapshot(content, *, allow_incomplete=False):
+        data = {**content, "reviewMode": "ai", "title": "结业测试"}
+        return {**data, "aiRubricSnapshot": prepare_ai_rubric(data)}
+
+    with monkeypatch.context() as old_version:
+        old_version.setattr(review_admin_routes, "canonicalize_ai_rubric", historical_snapshot)
+        case = attempt(exploration)
+        # Seed an authentic, database-validated historical pass using the old
+        # offline completion fixture; the retired learner endpoint stays closed.
+        assert finish(case)["source"] == "AI"
+    from journey_api.config import get_settings
+    monkeypatch.setattr(get_settings(), "exploration_manual_review_only", True)
+    learner = case["learner"]
+    assert read(learner, case["task"]["id"])["status"] == "completed"
+    view = assert_ok(learner[0].get('/api/v1/me/exploration', params={'command': 'treasures'}))['treasures']
+    assert view['graduation']['status'] == 'NOT_REQUIRED' and view['graduation']['completedTasks'] == 1
+    assert view['count'] == 0  # The only task is the exam, so no treasure can drop.
+
+
+@pytest.mark.parametrize('previously_assessed', [True, False], ids=['republished-as-reading', 'reading-from-first-publication'])
+def test_graduation_counts_the_same_completed_cards_as_the_learner_list(exploration, previously_assessed):
+    from journey_api.models import ExternalIdentity
+    from test_exploration_sequence import republish
+
+    _, learner, _ = exploration
+    with SessionLocal.begin() as session:
+        session.scalars(select(ExternalIdentity).where(
+            ExternalIdentity.organization_id == ORGANIZATION_ID,
+            ExternalIdentity.provider == 'NICKNAME_PHONE')).one().provider = 'PHONE_PASSWORD'
+
+    for number in range(1, 7):
+        task_id, _, _ = publish(exploration, title=f'探索关卡 {number}')
+        finish_for_unlock(learner, task_id)
+    mode = 'assessment' if previously_assessed else 'learning'
+    exam_id, live, content = publish(exploration, mode, title='结业测试')
+    if previously_assessed:
+        republish(exploration, exam_id, live, content, completionMode='learning', assessmentUrl='')
+
+    def check_cards(expected_done, expected_total, status):
+        snapshot = assert_ok(learner[0].get('/api/v1/me/exploration'))
+        graduation = snapshot['treasures']['graduation']
+        assert sum(task['status'] == 'completed' for task in snapshot['items']) == graduation['completedTasks'] == expected_done
+        assert len(snapshot['items']) == graduation['totalTasks'] == expected_total
+        assert graduation['status'] == status
+        assert snapshot['treasures']['count'] == 4
+
+    check_cards(6, 7, 'LOCKED')
+    assert post(learner, 'me/exploration', {'command': 'unlockGraduation'}).status_code == 409
+    exam = finish_for_unlock(learner, exam_id)
+    assert exam['status'] == 'completed' and exam['submissionCount'] == 0
+    check_cards(7, 7, 'AVAILABLE')
+
+    earlier, _, _ = publish(exploration, title='新加入的前置阅读', order=1)
+    check_cards(7, 8, 'LOCKED')
+    assert post(learner, 'me/exploration', {'command': 'unlockGraduation'}).status_code == 409
+    finish_for_unlock(learner, earlier)
+    check_cards(8, 8, 'AVAILABLE')
+    assert assert_ok(post(learner, 'me/exploration', {'command': 'unlockGraduation'}))['treasures']['graduation']['status'] == 'READY'
+
+
 @pytest.mark.parametrize('phone', [True, False])
 def test_graduation_real_code_identity_and_preserved_legacy_state(exploration, monkeypatch, phone):
     from journey_api.auth import Actor
     from journey_api.exploration_service import treasure_view, unlock_graduation
     from journey_api.exploration_models import ExplorationProgress
     from journey_api.models import CompletionCode, Enrollment, ExternalIdentity, Role
-    _, learner, author = exploration
+    staff, learner, author = exploration
     task_id, _, _ = publish(exploration)
-    task = assert_ok(command(learner, read(learner, task_id), 'readMaterial', index=0))
-    task = assert_ok(command(learner, task, 'completeLearning'))
+    task = finish_for_unlock(learner, task_id)
+    exam_id, _, _ = publish(exploration, 'assessment', title='结业测试')
+    pending = finish_for_unlock(learner, exam_id)
+    blocked = assert_ok(learner[0].get('/api/v1/me/exploration', params={'command': 'treasures'}))['treasures']
+    assert blocked['graduation']['status'] == 'LOCKED' and blocked['graduation']['completedTasks'] == 1
+    decide_submission(staff, pending, 'REQUEST_REVISION')
+    assert post(learner, 'me/exploration', {'command': 'unlockGraduation'}).status_code == 409
+    resubmitted = finish_for_unlock(learner, exam_id)
+    decide_submission(staff, resubmitted, 'APPROVE')
     with SessionLocal.begin() as session:
         assignment = session.get(Assignment, uuid.UUID(task['assignmentId']))
         user_id = session.get(Enrollment, assignment.enrollment_id).learner_id
         actor = Actor(id=user_id, organization_id=ORGANIZATION_ID, roles=frozenset({Role.LEARNER}), display_name='学员')
         identity = session.scalar(select(ExternalIdentity).where(ExternalIdentity.user_id == user_id))
         identity.provider = 'PHONE_PASSWORD' if phone else 'FEISHU'
-        monkeypatch.setattr('journey_api.exploration_service.catalog', lambda *_: [session.get(ExplorationCatalogTask, uuid.UUID(task_id))])
         result = unlock_graduation(session, actor)['graduation']
         assert result['status'] == ('READY' if phone else 'NOT_REQUIRED')
         code = session.scalar(select(CompletionCode).where(CompletionCode.user_id == user_id))
@@ -291,7 +437,9 @@ def test_explicit_seed_is_rerunnable_and_preserves_admin_edits(exploration):
         assert profile.content['title'] == '管理员已经更改的课程标题'
 
 
-def test_reference_requirements_and_criteria_are_exact_without_rewriting_snapshots(exploration):
+def test_reference_requirements_and_criteria_are_exact_without_rewriting_snapshots(exploration, monkeypatch):
+    from journey_api.config import get_settings
+    monkeypatch.setattr(get_settings(), "exploration_manual_review_only", True)
     from journey_api.models import TaskDefinition
     from journey_api.review_admin_models import PublishedTaskContent
     _, learner, _ = exploration
@@ -321,7 +469,7 @@ def test_reference_requirements_and_criteria_are_exact_without_rewriting_snapsho
         finish_for_unlock(learner, task_id)
     task_id, _, _ = publish(exploration, 'assessment', reviewMode='ai', rubric=[dict(
         id='result', name='结果说明', points=100, description='核对测试结果与任务要求。')])
-    assert read(learner, task_id)['criteria'] == ['结果说明']
+    assert read(learner, task_id)['criteria'] == ['完成测试并提交结果，由审核人确认。']
 
 
 def test_editing_legacy_seed_preserves_same_mode_and_resets_changed_mode_requirements(exploration):

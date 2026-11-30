@@ -27,12 +27,12 @@ function post(body, origin = 'http://localhost:3000') {
     method: 'POST', headers: { origin, host: 'localhost:3000', 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
 }
-test('exploration reads real learner catalog, task and self-check history', async () => {
+test('exploration reads the learner catalog, task and treasures', async () => {
   const route = loadRoute('app/api/learner/exploration/route.ts');
-  for (const query of ['', `?task=${taskId}`, `?task=${taskId}&selfChecks=1`, '?treasures=1']) {
+  for (const query of ['', `?task=${taskId}`, '?treasures=1']) {
     assert.equal((await route.GET(new Request(`http://localhost:3000/api/learner/exploration${query}`))).status, 200);
   }
-  assert.deepEqual(route.calls.map(call => new URL(call[0], 'http://api').searchParams.get('command')), ['learnerSnapshot', 'learnerTask', 'selfCheckHistory', 'treasures']);
+  assert.deepEqual(route.calls.map(call => new URL(call[0], 'http://api').searchParams.get('command')), ['learnerSnapshot', 'learnerTask', 'treasures']);
   assert.ok(route.calls.every(call => call[1] === 'LEARNER'));
 });
 test('exploration writes retain reference commands and forward scoped idempotency', async () => {
@@ -59,6 +59,14 @@ test('exploration rejects invalid origins, commands and identifiers before backe
   assert.equal((await route.POST(post({ command: 'publishTask', taskId, key }))).status, 400);
   assert.equal((await route.POST(post({ command: 'claim', taskId, key: 'bad' }))).status, 400);
   assert.equal((await route.GET(new Request('http://localhost:3000/api/learner/exploration?task=bad'))).status, 400);
+  assert.equal(route.calls.length, 0);
+});
+test('retired self-check commands cannot start an evaluation or change a draft', async () => {
+  const route = loadRoute('app/api/learner/exploration/route.ts');
+  const response = await route.POST(post({ command: 'selfCheck', taskId, key, answer: 'draft' }));
+  assert.equal(response.status, 410);
+  const history = await route.GET(new Request(`http://localhost:3000/api/learner/exploration?task=${taskId}&selfChecks=1`));
+  assert.equal(history.status, 410);
   assert.equal(route.calls.length, 0);
 });
 test('exploration cancellation is rejected locally without forwarding a backend write', async () => {

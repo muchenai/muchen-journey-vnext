@@ -2,7 +2,7 @@ import { useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { VillageTask, VillageTaskCommand } from "./useVillageTasks";
 
-export function VillageTaskForm({ task, answer, busy, savedMessage = "", beforeActions, minLength = 40, inputLabel = "成果说明或作品链接", placeholder = "写下你的分析过程、结果与作品链接（至少 40 字）…", actionsContainer, allowCancel = true, onAnswer, onAction }: {
+export function VillageTaskForm({ task, answer, busy, savedMessage = "", beforeActions, minLength = 40, inputLabel = "成果说明或作品链接", hideInputLabel = false, placeholder = "写下你的分析过程、结果与作品链接（至少 40 字）…", actionsContainer, allowCancel = true, completeOnSubmit = false, onAnswer, onAction }: {
   task: VillageTask;
   answer: string;
   busy: boolean;
@@ -10,9 +10,11 @@ export function VillageTaskForm({ task, answer, busy, savedMessage = "", beforeA
   beforeActions?: ReactNode;
   minLength?: number;
   inputLabel?: string;
+  hideInputLabel?: boolean;
   placeholder?: string;
   actionsContainer?: HTMLElement | null;
   allowCancel?: boolean;
+  completeOnSubmit?: boolean;
   onAnswer: (answer: string) => void;
   onAction: (command: VillageTaskCommand) => Promise<boolean>;
 }) {
@@ -37,7 +39,7 @@ export function VillageTaskForm({ task, answer, busy, savedMessage = "", beforeA
       {allowCancel && task.status === "active" && <button type="button" className="module-secondary" disabled={busy || cancelling} onClick={() => setConfirmCancel(true)}>取消接取</button>}
       {editable && <button type="button" className="module-secondary" disabled={busy || cancelling} onClick={() => { if (!busy && !cancelling) void onAction("draft"); }}>保存草稿</button>}
       <button type="submit" form={actionsContainer ? formId : undefined} className="module-primary" disabled={busy || !editable || cancelling}>
-        {busy ? "正在保存…" : task.status === "pending" ? "已提交，等待审核" : task.status === "completed" ? "已完成" : task.status === "returned" ? "重新提交审核" : task.status === "unavailable" ? "暂不可用" : "提交审核"}
+        {busy ? "正在保存…" : task.status === "pending" ? "已提交，等待审核" : task.status === "completed" ? "已完成" : task.status === "unavailable" ? "暂不可用" : completeOnSubmit ? "提交并完成" : task.status === "returned" ? "重新提交审核" : "提交审核"}
       </button>
     </div>
   </>;
@@ -45,7 +47,7 @@ export function VillageTaskForm({ task, answer, busy, savedMessage = "", beforeA
     event.preventDefault();
     if (editable && !busy && !cancelling) void onAction("submit");
   }}>
-    <label className="module-field">{inputLabel}
+    <label className="module-field">{hideInputLabel ? <span className="sr-only">{inputLabel}</span> : inputLabel}
       <textarea required minLength={minLength} maxLength={8000} rows={5}
         disabled={busy || !editable || cancelling}
         value={answer} onChange={event => onAnswer(event.target.value)}

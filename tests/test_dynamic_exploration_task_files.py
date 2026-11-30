@@ -49,32 +49,39 @@ def test_uploaded_task_file_is_independent_and_review_uses_pinned_evidence(explo
     assert learner[0].head(path).headers['content-length'] == str(len(raw))
     task = assert_ok(command(learner, task, 'claim'))
     assert task['openedMaterials'] == []
+    my_draft = '尚未提交，保留已写的作答草稿。'
+    task = assert_ok(command(learner, task, 'draft', answer=my_draft))
     new_file = upload(staff, 'revised-questions.docx', b'New questions')
     updated = {**content, 'taskFiles': [new_file]}
     draft = assert_ok(save(staff, task_id, live['revision'], updated))
+    assert read(learner, task_id)['taskFiles'] == task['taskFiles']
     assert_ok(post(staff, f'review-admin/tasks/{task_id}/publish', {
         'expected_revision': draft['revision'], 'reviewed_by': str(author),
         'verified_material_urls': ['https://example.com/learning']}))
-    pinned = read(learner, task_id)
-    assert pinned['versionId'] == task['versionId'] and pinned['taskFiles'] == task['taskFiles']
-    assert learner[0].get(path).content == raw
-    assert learner[0].get('/api/v1/me/exploration/materials/' + new_file['id']).status_code == 404
+    revised = read(learner, task_id)
+    assert revised['assignmentId'] == task['assignmentId'] and revised['versionId'] != task['versionId']
+    assert revised['answer'] == my_draft
+    assert revised['taskFiles'][0]['id'] == new_file['id']
+    new_path = '/api/v1/me/exploration/materials/' + new_file['id']
+    assert learner[0].get(path).status_code == 404
+    assert learner[0].get(new_path).content == b'New questions'
+    task = assert_ok(command(learner, revised, 'submit', answer='已按照新版题目文件完成测试，提交答案供审核。'))
     draft = assert_ok(save(staff, task_id, draft['revision'], {**updated, 'completionMode': 'learning'}))
     assert_ok(post(staff, f'review-admin/tasks/{task_id}/publish', {
         'expected_revision': draft['revision'], 'reviewed_by': str(author),
         'verified_material_urls': ['https://example.com/learning']}))
-    task = assert_ok(command(learner, pinned, 'submit', answer='已按照题目文件完成测试，提交答案供审核。'))
+    assert read(learner, task_id)['versionId'] == revised['versionId']
     with SessionLocal() as session:
         review_id = session.scalar(select(Review.id).where(Review.assignment_id == uuid.UUID(task['assignmentId'])))
     detail = assert_ok(staff[0].get('/api/v1/review-admin/reviews/' + str(review_id)))
-    assert detail['task_task_files'][0]['id'] == old_file['id']
+    assert detail['task_task_files'][0]['id'] == new_file['id']
     assert detail['task_assessment_url'] == ''
     assert detail['task_completion_mode'] == 'assessment'
     assert any(item['source_label'] == '任务题目文件' for item in detail['task_learning_materials'])
     archived = assert_ok(post(staff, f'review-admin/tasks/{task_id}/archive',
         {'expected_revision': draft['revision'], 'archived': True}))
-    assert read(learner, task_id)['taskFiles'] == pinned['taskFiles']
-    assert learner[0].get(path).content == raw
+    assert read(learner, task_id)['taskFiles'] == revised['taskFiles']
+    assert learner[0].get(new_path).content == b'New questions'
     assert archived['status'] == 'archived'
 
 
