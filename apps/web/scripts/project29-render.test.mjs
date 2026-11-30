@@ -31,7 +31,6 @@ function load(filename) {
 const {default:App,Login}=load(path.join(root,'app/project29/App.tsx'));
 const {JourneyProvider}=load(path.join(root,'app/project29/journey-context.tsx'));
 const {TaskCards,ExecutionView,executionTasks}=load(path.join(root,'app/project29/ExecutionPages.tsx'));
-const {SelfCheckHistory}=load(path.join(root,'app/project29/SelfCheckHistory.tsx'));
 const {ReviewNotificationPanel}=load(path.join(root,'app/project29/ReviewNotificationBell.tsx'));
 const {VillageTaskCard,VillageTaskRewards}=load(path.join(root,'app/project29/VillageTaskCard.tsx'));
 const {FavoriteKnowledge}=load(path.join(root,'app/project29/FavoriteKnowledge.tsx'));
@@ -341,13 +340,9 @@ test('graduation card uses actual server code and does not invent completion',()
 });
 test('submitted evidence stays read-only and existing revision actions remain',()=>{
   const html=inside(React.createElement(ExecutionView,{task:executionTasks[0],record:'真实证据',setRecord(){},readOnly:true,canRevise:true,submitDisabled:true,submitLabel:'已提交，等待审核'}));
+  assert.doesNotMatch(html,/开始 AI 自查|历史AI自查|execution-check|execution-history/);
   assert.match(html,/readOnly=""/i);assert.match(html,/重新修改/);assert.match(html,/已提交，等待审核/);
 });
-test('new history design receives real records including failures and prior results',()=>{
-  const html=inside(React.createElement(SelfCheckHistory,{task:executionTasks[0],onClose(){},error:'本次读取失败',records:[{id:'check1',createdAt:'2026-10-26T00:00:00Z',body:'https://example.com/doc',result:'之前真实自查结果',status:'COMPLETED'}]}));
-  assert.match(html,/self-check-dialog/);assert.match(html,/之前真实自查结果/);assert.match(html,/本次读取失败/);
-});
-
 export { render, data };
 
 test('Feishu client first render retains the original selected Feishu entry without phone controls',()=>{

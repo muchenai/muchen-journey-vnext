@@ -1,5 +1,5 @@
 import {isMaterialLink} from './material-validation.js';
-import {validateTaskFieldLimits as fieldLimits, issueMessage} from './task-field-limits.js';
+import {validateTaskFieldLimits as fieldLimits, issueMessage, taskSummaryLabel} from './task-field-limits.js';
 import {isTaskCategory as isPublishingDepartment} from './publishing-departments.js';
 import { EXPLORATION_COMPLETION_MODES, requiresTaskAssessment, explorationTaskResourceErrors } from './exploration-completion.js';
 import {rubricDimensionErrors} from './rubric-policy.js?v=20261118-document-rubric';
@@ -66,7 +66,7 @@ const RULES_VERSION = 'difficulty-v2';
 /** Earlier publications use difficulty presets. New custom rewards determine their difficulty. */
 export function applyDifficultyPreset(task = {}) {
   if (getReviewCamp({}, task) === 'exploration') {
-    return { ...task, publishingDepartment: undefined, difficulty: '', badges: [], minutes: 0, xp: 0, taskPoints: 0, unlockTaskPoints: 0 };
+    return { ...task, reviewMode: 'manual', publishingDepartment: undefined, difficulty: '', badges: [], minutes: 0, xp: 0, taskPoints: 0, unlockTaskPoints: 0 };
   }
   if (task.rewardRulesVersion === 4) {
     if (!Number.isInteger(task.xp) || task.xp < 0 || task.xp > 1000000) return { ...task };
@@ -185,7 +185,7 @@ export function validateBadgeWeights(badges, issue = issueMessage) {
 export function validateTask(task = {}, issue = issueMessage) {
   const errors = fieldLimits(task, issue);
   if (text(task.title).length < 3) errors.push(issue('title', '任务标题至少需要 3 个字'));
-  if (text(task.summary).length < 10) errors.push(issue('summary', `任务简述至少需要 10 个字，当前 ${text(task.summary).length} 个字`));
+  if (text(task.summary).length < 10) errors.push(issue('summary', `${taskSummaryLabel(task)}至少需要 10 个字，当前 ${text(task.summary).length} 个字`));
   const exploration = getReviewCamp({}, task) === 'exploration';
   const assessment = requiresTaskAssessment(task);
   if(exploration&&task.completionMode!=null&&!EXPLORATION_COMPLETION_MODES.some(mode=>mode.id===task.completionMode))errors.push(issue('completionMode', '请选择有效的任务完成方式'));
@@ -209,8 +209,8 @@ export function validateTask(task = {}, issue = issueMessage) {
     if (material.type === 'link' && !isMaterialLink(material.url)) errors.push(issue('materials', `材料 ${index + 1} 需填写有效的 HTTPS 链接，不能包含账号或密码`, index));
   });
   errors.push(...explorationTaskResourceErrors(task, issue));
-  if (assessment&&!['manual', 'ai'].includes(task.reviewMode)) errors.push(issue('reviewMode', '请选择人工审核或 AI 自测'));
-  if (assessment&&task.reviewMode === 'ai') {
+  if (!exploration&&!['manual', 'ai'].includes(task.reviewMode)) errors.push(issue('reviewMode', '请选择人工审核或 AI 自测'));
+  if (!exploration&&task.reviewMode === 'ai') {
     errors.push(...rubricDimensionErrors(task, issue));
     if (!isNumeric(task.passScore) || Number(task.passScore) < 0 || Number(task.passScore) > 100) errors.push(issue('passScore', '通过分数需在 0～100 分之间'));
     else if (Math.abs(Number(task.passScore) * 100 - Math.round(Number(task.passScore) * 100)) > 0.0000001) errors.push(issue('passScore', '通过分数最多保留两位小数'));

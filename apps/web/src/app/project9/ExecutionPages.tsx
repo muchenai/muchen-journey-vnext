@@ -410,7 +410,7 @@ export function ExecutionView({ selfCheckRecovering = false, selfCheckBusy = fal
             <div className="absolute h-[681.334px] left-0 right-0 top-[21.35px]" data-node-id="2038:3546" data-name="Container">
               <div className="absolute contents left-[19.4px] top-[15.05px]" data-node-id="2038:3547">
                 <p className="[word-break:break-word] absolute font-['Source_Han_Sans_SC'] font-black leading-[26.4px] left-[19.4px] not-italic text-[#bfeaf4] text-[16px] top-[15.05px] whitespace-nowrap" data-node-id="2038:3548">
-                  第二步：填写您的学习记录的云文档连接、可结合AI自查进行修改
+                  第二步：填写学习记录的云文档链接
                 </p>
                 <div className="absolute bg-[rgba(3,21,42,0.45)] border-[#3a9fc6] border-[1.25px] border-solid content-stretch flex flex-col h-[382px] items-start left-[19.4px] min-h-[150px] overflow-clip p-[14px] rounded-[8px] top-[51.05px] w-[1076px]" data-node-id="2038:3549" data-name="Text Area">
                   <div className="grid-cols-[max-content] grid-rows-[max-content] inline-grid leading-[0] place-items-start relative shrink-0" data-node-id="2038:3550">
@@ -419,13 +419,6 @@ export function ExecutionView({ selfCheckRecovering = false, selfCheckBusy = fal
                 </div>
                 <div className="absolute contents left-[56.4px] top-[377.05px]" data-node-id="2038:3552">
                   <p className="[word-break:break-word] absolute font-['Source_Han_Sans_SC'] font-black leading-[21.45px] left-[56.4px] not-italic text-[#b42318] text-[13px] top-[377.05px] whitespace-nowrap" data-node-id="2038:3553">请输入有效飞书链接</p>
-                </div>
-                <div className="absolute contents left-[830.4px] top-[366.05px]" data-node-id="2038:3554">
-                  <button type="button" className="absolute bg-[#2854d7] border-[1.287px] border-[rgba(0,0,0,0)] border-solid content-stretch flex h-[49.428px] items-center justify-center left-[830.4px] min-h-[49.42789077758789px] px-[18.535px] py-[10.297px] rounded-[10.297px] top-[366.05px] w-[240px]" disabled={selfCheckRecovering || selfCheckBusy || submitting || revisionBusy} aria-busy={selfCheckBusy} data-action="execution-check" data-node-id="2038:3555" data-name="Button">
-                    <p className="[word-break:break-word] font-['Source_Han_Sans_SC'] font-black leading-[27.185px] not-italic relative shrink-0 text-[16.476px] text-center text-white whitespace-nowrap" data-node-id="2038:3556">
-                      {selfCheckRecovering ? "正在恢复自查状态…" : selfCheckBusy ? "AI 自查中…" : "✦ 开始 AI 自查 →"}
-                    </p>
-                  </button>
                 </div>
                 <p className="[word-break:break-word] absolute font-['Source_Han_Sans_SC'] font-black leading-[26.4px] left-[942.4px] not-italic text-[#ededed] text-[16px] top-[72.05px] whitespace-nowrap" data-action="execution-history" role="button" tabIndex={0} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.currentTarget.click(); } }} data-node-id="2038:3557">
                   历史AI自查记录↗

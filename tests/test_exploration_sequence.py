@@ -212,6 +212,53 @@ def test_generic_assignment_submission_cannot_bypass_non_test_completion(explora
     assert statuses(learner)[second] == 'locked'
 
 
+@pytest.mark.parametrize("original_review_mode", ["manual", "ai"])
+def test_unsubmitted_assessment_switches_to_published_reading_rules(exploration, monkeypatch, original_review_mode):
+    from journey_api.config import get_settings
+    from test_exploration_ai_completion import RUBRIC
+
+    _, learner, _ = exploration
+    task_id, live, content = publish(exploration, "assessment", reviewMode=original_review_mode,
+        rubric=RUBRIC if original_review_mode == "ai" else [])
+    initial = read(learner, task_id)
+    claim_body = dict(command='claim', taskId=task_id, versionId=initial['versionId'], revision=initial['revision'])
+    claim_key = str(uuid.uuid4())
+    claimed = assert_ok(post(learner, 'me/exploration', claim_body, claim_key))
+    monkeypatch.setattr(get_settings(), "exploration_manual_review_only", True)
+    next_id, _, _ = publish(exploration)
+    updated, _ = republish(exploration, task_id, live, content, order=1, completionMode='learning')
+    current = read(learner, task_id)
+    assert current['assignmentId'] == claimed['assignmentId'] and current['versionId'] == updated['versionId']
+    assert current['completionMode'] == 'learning' and not current['taskFiles'] and not current['assessmentUrl']
+    assert next(item for item in listing(learner) if item['id'] == task_id)['versionId'] == current['versionId']
+    replay = assert_ok(post(learner, 'me/exploration', claim_body, claim_key))
+    assert (replay['versionId'], replay['assignmentId'], replay['revision']) == (
+        current['versionId'], current['assignmentId'], current['revision'])
+    stale_submit = command(learner, claimed, 'submit', answer='旧页面尚未提交的答卷')
+    assert stale_submit.status_code == 409 and stale_submit.json()['error']['code'] == 'VERSION_CONFLICT'
+    assert command(learner, current, 'completeLearning').status_code == 409
+    assert statuses(learner)[next_id] == 'locked'
+    assert finish_for_unlock(learner, task_id)['status'] == 'completed'
+    assert statuses(learner)[next_id] == 'active'
+
+
+def test_republished_materials_keep_only_completed_reads_for_the_same_resource(exploration):
+    _, learner, _ = exploration
+    first = dict(id='first', type='link', name='第一份', url='https://example.com/a')
+    second = dict(id='second', type='link', name='第二份', url='https://example.com/b')
+    task_id, live, content = publish(exploration, 'learning', materials=[first, second])
+    task = read(learner, task_id)
+    for index in range(2):
+        task = assert_ok(command(learner, task, 'readMaterial', index=index))
+    replacement = {**second, 'url': 'https://example.com/new'}
+    republish(exploration, task_id, live, content, materials=[replacement, first])
+    current = read(learner, task_id)
+    assert current['openedMaterials'] == [1]
+    assert command(learner, current, 'completeLearning').status_code == 409
+    current = assert_ok(command(learner, current, 'readMaterial', index=0))
+    assert assert_ok(command(learner, current, 'completeLearning'))['status'] == 'completed'
+
+
 @pytest.mark.parametrize('mode', ['learning', 'assessment'])
 def test_unlock_milestone_uses_the_learners_fixed_version_after_republication(exploration, mode):
     _, learner, _ = exploration

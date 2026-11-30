@@ -24,7 +24,7 @@ Activation = workspace.CourseWorkspaceActivation
 def inputs():
     candidate = json.loads((ROOT / "deploy/course-workspace-release/baseline.json").read_text())
     candidate.update(candidate="a" * 40, package_run_id="5555")
-    previous = {"candidate": Activation.base_api, "package_run_id": "45867910596",
+    previous = {"candidate": Activation.base_api, "package_run_id": "45991294566",
                 "base_candidate": workspace.PRIOR_API, "base_web_candidate": workspace.PRIOR_WEB,
                 "migrations": {"to": Activation.source_schema}, "database": candidate["database"],
                 "images": {"api": API_IMAGE, "web": WEB_IMAGE, **candidate["images"]}}
@@ -33,7 +33,7 @@ def inputs():
     raw["secrets/api.env"] = raw["secrets/web.env"] = ("APP_RELEASE=" + Activation.base_api + "\n").encode()
     prepared = {"manifest": previous, "hashes": {key: release.digest(data) for key, data in raw.items()}}
     receipt = {"release": Activation.base_api, "status": "PASS", "schema": Activation.source_schema,
-               "package_run_id": "45867910596", "previous_api_release": workspace.PRIOR_API,
+               "package_run_id": "45991294566", "previous_api_release": workspace.PRIOR_API,
                "previous_web_release": workspace.PRIOR_WEB, "existing_business_rows_preserved": True,
                "old_assignments_unchanged": True, "database_schema_changed": True, "other_containers_unchanged": True}
     return candidate, prepared, receipt, raw
@@ -57,8 +57,12 @@ def test_course_activation_uses_previous_loaded_image_ids_and_hashes():
     assert app.base.name == Activation.base_api + "-course-workspace"
     assert app.new.name == "a" * 40 + "-course-workspace"
     assert not app.seeds_curriculum
-    assert app.source_schema == "0063_admin_video_storage" and app.target_schema == "0064_profile_mall_points"
-    assert set(app.new_tables) == set(load("wp06", "scripts/wp06_ops.py").PROFILE_TABLES)
+    assert app.source_schema == "0064_profile_mall_points" and app.target_schema == "0065_submit_completion_source"
+    assert app.new_tables == ()
+    assert app.api_env_overrides == {"EXPLORATION_UNLOCK_ON_SUBMISSION": "true", "EXPLORATION_MANUAL_REVIEW_ONLY": "true",
+                                     "EXPLORATION_SUBMIT_TO_COMPLETE": "false"}
+    existing = {"submission_versions": [7, "old answers"], "mall_point_exchanges": [4, "old ledger"]}
+    assert app.existing_facts(existing) == existing
 
 
 @pytest.mark.parametrize("changed", ["receipt", "schema", "images", "configuration", "path", "role", "package", "database"])

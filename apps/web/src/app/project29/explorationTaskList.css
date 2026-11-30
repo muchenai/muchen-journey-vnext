@@ -22,13 +22,29 @@
 .eotl-progress strong{color:#eafdff;font-size:46px;font-weight:700}
 .eotl-progress>p>span{font-size:16px;line-height:26.4px;color:#75a6c4}
 .eotl-progress>small{position:absolute;left:0;right:0;top:93px;color:#86c9e5;font-size:12px;line-height:19.8px;letter-spacing:1.8px}
-.eotl-panel{position:absolute;isolation:isolate;left:654px;top:86px;display:flex;flex-direction:column;width:1180px;height:852.6px;padding:24px;border:1.6px solid transparent;border-radius:16px;box-shadow:0 0 39.9px rgba(0,112,191,.66);overflow:visible}
+.exploration-panel-surface{isolation:isolate;border:1.6px solid transparent;border-radius:16px;box-shadow:0 0 39.9px rgba(0,112,191,.66)}
+.eotl-panel{position:absolute;left:654px;top:86px;display:flex;flex-direction:column;width:1180px;height:852.6px;padding:24px;overflow:visible}
 .eotl-panel-tint,.eotl-panel-inset{position:absolute;inset:0;pointer-events:none;border-radius:14.4px}
 .eotl-panel-inset{box-shadow:inset 16px 3px 44.8px 0 rgba(114,133,255,.36)}
 .eotl-panel-heading{position:relative;display:flex;align-items:flex-end;justify-content:space-between;flex:none;min-height:77.391px;padding-bottom:14px;border-bottom:1px solid #41a4d640}
 .eotl-panel-heading>div>span{color:#59e6f4;font-size:11px;line-height:26.4px;letter-spacing:1.98px}
 .eotl-panel-heading h2{font-size:25px;line-height:36px;font-weight:700;color:#e9f9ff}
-.eotl-refresh{padding:3px 0 3px 12px;border:0;background:none;color:#8ed5eb;font:400 12px/24px "Source Han Sans SC",sans-serif;cursor:pointer}
+.eotl-panel-heading .eotl-refresh,.ex-catalog-heading .eotl-refresh {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  min-height:36px;
+  padding:5px 16px;
+  border:1px solid #477e9d;
+  border-radius:6px;
+  background:#12304c;
+  color:#c8f2ff;
+  font:500 14px/22px "Source Han Sans SC","Microsoft YaHei",sans-serif;
+  cursor:pointer;
+}
+.eotl-refresh:not(:disabled):hover{border-color:#7eddea;background:#19425d}
+.eotl-refresh:not(:disabled):active{background:#0c2338}
+.eotl-refresh:disabled{opacity:.55;cursor:default}
 .eotl-task-scroll{position:relative;flex:1;min-height:0;padding-top:22px;padding-right:2px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#376d9a transparent}
 .eotl-task-scroll .journey-task-card{text-align:left;cursor:pointer;width:100%}
 .eotl-task-scroll .journey-task-available{border-color:#48eaff;box-shadow:0 0 18px #2edfff1a,inset 0 0 28px #23b0f11a}

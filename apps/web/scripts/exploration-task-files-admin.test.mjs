@@ -25,9 +25,13 @@ test('publish issues identify the field and row without parsing the displayed me
     taskFiles:[link('', 'http://example.com')],rubric:[{id:'d',name:'',points:0,description:''}]});
   const issues=validateTask(draft,taskIssue);
   assert.deepEqual(issues.map(problem=>problem.message),validateTask(draft));
-  for(const field of ['title','summary','passScore'])assert.ok(issues.some(problem=>problem.field===field));
-  for(const field of ['taskFiles','rubric.name','rubric.points','rubric.description'])
-    assert.ok(issues.some(problem=>problem.field===field && problem.index===0));
+  for(const field of ['title','summary'])assert.ok(issues.some(problem=>problem.field===field));
+  assert.ok(issues.some(problem=>problem.field==='taskFiles' && problem.index===0));
+  assert.ok(issues.every(problem=>problem.field!=='passScore' && !problem.field.startsWith('rubric')));
+  const noviceIssues=validateTask({...draft,camp:'novice'},taskIssue);
+  assert.ok(noviceIssues.some(problem=>problem.field==='passScore'));
+  for(const field of ['rubric.name','rubric.points','rubric.description'])
+    assert.ok(noviceIssues.some(problem=>problem.field===field && problem.index===0));
 });
 
 test('No modes keep learning materials and serialize no inactive task resources without mutating local edits',()=>{

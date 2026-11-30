@@ -12,6 +12,9 @@ def fingerprint_query(table):
         # A changed purpose, completion flag or storage format remains visible.
         defaults = "jsonb_build_object('purpose', 'exploration', 'complete', true, 'chunked', false)"
         value = f"CASE WHEN to_jsonb(t) @> {defaults} THEN to_jsonb(t) - 'purpose' - 'complete' - 'chunked' ELSE to_jsonb(t) END"
+    elif table == "submission_versions":
+        # The nullable provenance field is absent at 0064. Preserve every non-null value in the comparison.
+        value = "CASE WHEN to_jsonb(t)->>'completion_source' IS NULL THEN to_jsonb(t) - 'completion_source' ELSE to_jsonb(t) END"
     return text(f'SELECT count(*), md5(COALESCE(string_agg(md5(({value})::text), \'\' ORDER BY md5(({value})::text)), \'\')) FROM "{table}" t')
 
 

@@ -531,8 +531,9 @@ def publish_task_version(
         session.add(PublishedTaskContent(task_version_id=version.id,
             organization_id=actor.organization_id, content=profile.content))
         if profile.content.get("camp") == "exploration":
-            from journey_api.exploration_service import publish_catalog
+            from journey_api.exploration_service import publish_catalog, sync_unsubmitted_exploration_work
             publish_catalog(session, definition, profile)
+            sync_unsubmitted_exploration_work(session, actor.organization_id, definition.id)
     definition.status = TaskDefinitionStatus.PUBLISHED
     definition.revision += 1
     result = {"id": str(version.id), "task_definition_id": str(definition.id)}

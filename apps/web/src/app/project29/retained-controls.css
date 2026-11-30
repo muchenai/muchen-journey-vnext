@@ -1,8 +1,6 @@
 .execution-revision-action { position: absolute; top: 449px; right: 12px; z-index: 2; padding: 3px 12px; min-height: 0; border: 1px solid #3a9fc6; border-radius: 6px; background: #0d233a; color: #bfeaf4; font: 14px/1.5 "Source Han Sans SC", sans-serif; cursor: pointer; }
 .execution-revision-action:disabled { cursor: wait; }
 
-[data-action="execution-history"] { cursor: pointer; z-index: 2; }
-[data-action="execution-history"]:focus-visible { outline: 2px solid #70fbff; outline-offset: 4px; }
 .self-check-history {
   position: fixed; inset: 0; margin: auto; box-sizing: border-box;
   width: 680px; max-width: calc(100vw - 32px); max-height: calc(100dvh - 40px);

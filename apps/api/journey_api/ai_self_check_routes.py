@@ -197,6 +197,8 @@ def reuse_authorized_local_test_document(
 def self_check(assignment_id: uuid.UUID, command: SelfCheckCommand, request: Request,
                actor: Actor = Depends(get_assignment_learner_actor), session: Session = Depends(get_db),
                documents: FeishuDocuments = Depends(get_documents), reviewer: AIReviewer = Depends(get_reviewer)):
+    if get_settings().exploration_manual_review_only:
+        raise ApiError(410, "SELF_CHECK_REMOVED", "探索营已移除 AI 自测，请提交任务成果。")
     if not get_settings().ai_self_check_enabled:
         raise ApiError(503, "AI_SELF_CHECK_DISABLED", "AI 自查尚未启用，请联系管理员。")
     assignment, _ = lock_active_learner_assignment(session, actor, assignment_id, allow_completed_material_review=True)

@@ -11,7 +11,7 @@ import { DashboardMain } from "./DashboardMain";
 import { SelfCheckHistoryDialog } from "./SelfCheckHistoryDialog";
 import { TaskFeedbackDialog } from "./TaskFeedbackDialog";
 import { useWorkspaceRecovery } from "./useWorkspaceRecovery";
-import { runAiSelfCheck, type AISelfCheckRecord } from "../actions";
+import type { AISelfCheckRecord } from "../actions";
 import { JourneyProvider, useJourney, useTaskStatus, type JourneyContextValue } from "./journey-context";
 import { ProjectResourceLoader } from "./ProjectResourceLoader";
 import { recordOpenedLearningMaterial, confirmIdentity, exchangeInvite, saveSubmissionDraft, startAssignment, startEvidenceRevision, cancelEvidenceRevision, submitAssignment, loginWithPassword, registerWithPassword, resetPhonePassword, requestPhoneCode, migrateCompletionCode } from "../actions";
@@ -33,10 +33,9 @@ function ExperienceScreen() {
  const viewportRef = useRef<HTMLElement>(null);
  const [notice, setNotice] = useState(initialNotice ?? "");
  const [burst, setBurst] = useState<{ x: number; y: number; key: number } | null>(null);
- const { record, updateRecord, selfCheckBusy, selfCheckRecovering, selfCheckInFlight, beginSelfCheck, finishSelfCheck,
+ const { record, updateRecord, selfCheckBusy, selfCheckRecovering, selfCheckInFlight,
    workspaceMessage } = useWorkspaceRecovery(experience, screen === "view" || screen === "detail");
  const [choice, setChoice] = useState("");
- const [checked, setChecked] = useState(false);
  const [historyOpen, setHistoryOpen] = useState(false);
  const [feedbackAssignmentId, setFeedbackAssignmentId] = useState<string | null>(null);
  const selectedFeedback = experience?.reviewFeedback?.find(item => item.assignmentId === feedbackAssignmentId);
@@ -66,7 +65,6 @@ function ExperienceScreen() {
  const task = executionTasks[taskIndex];
  const updateExecutionRecord = (value: string) => {
    updateRecord(value);
-   setChecked(false);
  };
  useLayoutEffect(() => {
    const resize = () => { setScale(Math.min(window.innerWidth / 1920, window.innerHeight / 1080)); };
@@ -235,28 +233,6 @@ function ExperienceScreen() {
    }
    return;
  }
- if (action === "execution-check") {
-   if (!experience || selfCheckInFlight.current || submissionInFlight.current || revisionInFlight.current) return;
-   if (!record.trim() || record.length > 2000) { setNotice("请输入一个有效飞书文档链接。"); return; }
-   beginSelfCheck();
-   setNotice("正在读取飞书文档并进行 AI 自查，请稍候…");
-   try {
-     const result = await runAiSelfCheck(experience.assignmentId, record.trim(), canSubmit ? experience.revision : undefined, crypto.randomUUID());
-     setHistoryError(result.error ?? "");
-     setHistoryRecords(result.records ?? []);
-     if (result.record) {
-       setChecked(result.record.status === "COMPLETED");
-     }
-     setHistoryOpen(true);
-   } catch {
-     setHistoryError("暂未确认自查结果，请查看历史记录，避免重复操作。");
-     setHistoryOpen(true);
-   } finally {
-     finishSelfCheck();
-     setNotice("");
-   }
-   return;
- }
  if (action === "execution-history") {
    if (!experience) return;
    setHistoryRecords([]);
@@ -286,7 +262,6 @@ function ExperienceScreen() {
  else if (text.includes("点击提交")) navigate("view");
  else if (text.includes("打开材料")) setNotice("设计稿未提供材料正文，请接入实际材料链接后阅读。");
  else if (text.includes("保存草稿")) { const data = assignmentForm("draft"); if (data) { const result = await saveSubmissionDraft({}, data); setNotice(result.error ?? "草稿已保存"); } }
- else if (text.includes("开始 AI 自查")) setNotice("请登录后在自己的任务中使用 AI 自查。");
  else if (["方向很多", "有判断", "遇到不确定", "知道很多"].some(word => text.includes(word))) {
    const value = button.dataset.nodeId || "";
    setChoice(value);

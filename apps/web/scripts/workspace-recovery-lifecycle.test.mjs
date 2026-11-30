@@ -6,7 +6,7 @@ import ts from "typescript";
 
 // Run the actual hook with controlled React effects, storage and network responses.
 // This simulates page unmount/remount without issuing AI calls or writing real data.
-function mount({ storage, records, draft = "" }) {
+function mount({ storage, draft = "" }) {
   const cells = [], effects = [], timers = new Map(), saves = [];
   let cursor = 0, dirty = true, output, timerId = 0;
   const same = (a, b) => a && b && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
@@ -38,7 +38,7 @@ function mount({ storage, records, draft = "" }) {
   };
   const context = vm.createContext({ window, localStorage: storage, FormData, AbortController, Date, JSON,
     crypto: { randomUUID: () => "test-draft-key" },
-    fetch: async () => ({ ok: true, json: async () => ({ records: records.value }) }),
+    fetch: async () => { throw new Error("Draft editing must not poll the retired assessment service"); },
   });
   const load = file => {
     const compiled = ts.transpileModule(readFileSync(new URL(file, import.meta.url), "utf8"), {
@@ -90,46 +90,9 @@ const storage = () => {
   return { getItem: key => entries.get(key) ?? null, setItem: (key, value) => entries.set(key, value) };
 };
 const answer = "https://test.feishu.cn/docx/answerdocument123";
-const row = status => ({ id: "check", body: answer, status, createdAt: new Date().toISOString(), result: "evaluation" });
-
-test("leaving during self-check restores the link and busy state; server completion enables submit", async () => {
-  const local = storage(), server = { value: [] };
-  const first = mount({ storage: local, records: server });
-  await first.flush();
-  first.value.updateRecord(answer);
-  first.value.beginSelfCheck();
-  first.unmount();
-  server.value = [row("RUNNING")];
-  const returned = mount({ storage: local, records: server });
-  await returned.flush();
-  assert.equal(returned.value.record, answer);
-  assert.equal(returned.value.selfCheckBusy, true);
-  assert.equal(returned.value.selfCheckInFlight.current, true);
-  server.value = [row("COMPLETED")];
-  await returned.timer(3000);
-  assert.equal(returned.value.selfCheckBusy, false);
-  assert.equal(returned.value.selfCheckInFlight.current, false);
-  assert.match(returned.value.workspaceMessage, /已完成/);
-  assert.equal(returned.value.record, answer);
-  returned.unmount();
-});
-
-test("server history restores an older lost link and a failed check releases submit", async () => {
-  const server = { value: [row("RUNNING")] };
-  const page = mount({ storage: storage(), records: server });
-  await page.flush();
-  assert.equal(page.value.record, answer);
-  server.value = [{ ...row("FAILED"), result: "AI 暂时不可用，请重试。" }];
-  await page.timer(3000);
-  assert.equal(page.value.selfCheckBusy, false);
-  assert.match(page.value.workspaceMessage, /请重试/);
-  assert.equal(page.value.record, answer);
-  page.unmount();
-});
-
-test("ordinary edits autosave and an intentionally cleared link does not resurrect from history", async () => {
-  const local = storage(), server = { value: [] };
-  const page = mount({ storage: local, records: server });
+test("ordinary edits autosave and an intentionally cleared link stays empty after remount", async () => {
+  const local = storage();
+  const page = mount({ storage: local });
   await page.flush();
   page.value.updateRecord(answer);
   await page.flush();
@@ -137,30 +100,29 @@ test("ordinary edits autosave and an intentionally cleared link does not resurre
   assert.deepEqual(page.saves, [answer]);
   page.value.updateRecord("");
   page.unmount();
-  server.value = [row("COMPLETED")];
-  const returned = mount({ storage: local, records: server, draft: answer });
+  const returned = mount({ storage: local, draft: answer });
   await returned.flush();
   assert.equal(returned.value.record, "");
   returned.unmount();
 });
 
-test("historical evaluations never fill or autosave a fresh empty task", async () => {
-  for (const status of ["COMPLETED", "FAILED", "UNCERTAIN"]) {
-    const page = mount({ storage: storage(), records: { value: [row(status)] } });
-    await page.flush();
-    assert.equal(page.value.record, "");
-    assert.equal(page.value.selfCheckBusy, false);
-    await page.timer(3000);
-    assert.equal(page.value.record, "");
-    assert.deepEqual(page.saves, []);
-    page.unmount();
-  }
-});
-
-test("a learner's saved draft survives even when history contains a different link", async () => {
+test("a learner's saved server draft loads on a fresh device", async () => {
   const draft = "https://test.feishu.cn/docx/currentlearnerdraft";
-  const page = mount({ storage: storage(), draft, records: { value: [row("COMPLETED")] } });
+  const page = mount({ storage: storage(), draft });
   await page.flush();
   assert.equal(page.value.record, draft);
+  page.unmount();
+});
+
+test("existing drafts with a pending self-check marker remain editable after removal", async () => {
+  const local = storage();
+  local.setItem("journey:workspace:v1:task-a:1:3", JSON.stringify({ body: answer, pendingSince: Date.now() }));
+  const page = mount({ storage: local });
+  await page.flush();
+  assert.equal(page.value.record, answer);
+  page.value.updateRecord("修订后的作答");
+  await page.flush();
+  await page.timer(1200);
+  assert.deepEqual(page.saves, ["修订后的作答"]);
   page.unmount();
 });

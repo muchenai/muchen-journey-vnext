@@ -1,8 +1,6 @@
 """Allow the production runtime to read its wallet ledger while exchange is local-only."""
 import os
 
-TABLES = ("mall_point_exchanges",)
-
 
 def grant_read_access(connection):
     from sqlalchemy import text
@@ -20,5 +18,5 @@ if __name__ == "__main__":
 
     with create_engine(os.environ["DATABASE_URL"]).begin() as connection:
         assert connection.scalar(text("SELECT current_database()")) == "journey_next_canary_20260901_c72fea5"
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0064_profile_mall_points"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0065_submit_completion_source"
         grant_read_access(connection)

@@ -5,17 +5,18 @@ import re
 from dynamic_release import Activation, SECRET_FILES, PACKAGE_FILES
 from dynamic_release import event, execute
 from canary_schema_upgrade import COPY_FILES, ENV_FILES, ROOT, Upgrade, read_file, require
-from grant_runtime import TABLES
 
 
-PRIOR_API = PRIOR_WEB = "cf5615788d5d44608c9b9e317ee2b0761a8075b0"
+PRIOR_API = PRIOR_WEB = "947a3a40ecb91ecfd8c19e51ceeeefc192d431a0"
 
 
 class CourseWorkspaceActivation(Activation):
-    base_api = base_web = "947a3a40ecb91ecfd8c19e51ceeeefc192d431a0"
-    source_schema = "0063_admin_video_storage"
-    target_schema = "0064_profile_mall_points"
-    new_tables = TABLES
+    base_api = base_web = "00cba4234b7131b21b6c04c1d27982564151ab7c"
+    source_schema = "0064_profile_mall_points"
+    target_schema = "0065_submit_completion_source"
+    new_tables = ()
+    api_env_overrides = {"EXPLORATION_UNLOCK_ON_SUBMISSION": "true", "EXPLORATION_MANUAL_REVIEW_ONLY": "true",
+                         "EXPLORATION_SUBMIT_TO_COMPLETE": "false"}
     seeds_curriculum = False
     in_flight_sql = (
         "select (" + Activation.in_flight_sql + ") + (select count(*) from exploration_self_checks "
@@ -41,7 +42,7 @@ class CourseWorkspaceActivation(Activation):
         prepared = json.loads(read_file(self.base / "schema-upgrade-prepared.json"))
         previous = prepared["manifest"]
         require(receipt.get("status") == "PASS" and receipt.get("release") == self.base_api
-                and receipt.get("schema") == self.source_schema and receipt.get("package_run_id") == "45867910596"
+                and receipt.get("schema") == self.source_schema and receipt.get("package_run_id") == "45991294566"
                 and receipt.get("previous_api_release") == PRIOR_API and receipt.get("previous_web_release") == PRIOR_WEB
                 and receipt.get("existing_business_rows_preserved") is True and receipt.get("old_assignments_unchanged") is True
                 and receipt.get("database_schema_changed") is True
@@ -64,12 +65,16 @@ class CourseWorkspaceActivation(Activation):
     def verify_login_configuration(self):
         super().verify_login_configuration()
         probe = """
+import os
 from journey_api.config import get_settings
 from journey_api.main import app
 from journey_api.novice_economy import mall_exchange_available
 from journey_api.content_assets import CHUNK_SIZE
 from journey_api.video_limits import MAX_VIDEO_SIZE
-assert get_settings().app_env == 'production' and mall_exchange_available() is False
+settings = get_settings()
+assert settings.app_env == 'production' and mall_exchange_available() is False
+assert settings.exploration_unlock_on_submission and settings.exploration_manual_review_only
+assert os.environ['EXPLORATION_SUBMIT_TO_COMPLETE'] == 'false'
 assert CHUNK_SIZE == 2 * 1024**2 and MAX_VIDEO_SIZE == 2 * 1024**3
 paths = app.openapi()["paths"]
 for path in ("/api/v1/ops/course-workspace", "/api/v1/me/course-workspace",

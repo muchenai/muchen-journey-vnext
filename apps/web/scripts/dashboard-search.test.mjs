@@ -130,6 +130,26 @@ function tiles(html) {
   }));
 }
 
+test('published task feedback preserves AI provenance in history and latest-feedback fallbacks', () => {
+  const base = { id: 'graded-task', title: '有来源的任务', description: '任务介绍', order: 1,
+    status: 'completed', reviewMode: 'HUMAN', completionMode: 'assessment', materials: [], answer: '', mentor: '任务负责人' };
+  const history = [
+    { id: 'ai-proof', source: 'AI', text: 'AI 按配置标准完成评分。', decision: 'PASS', reviewedAt: '2026-11-18T10:00:00Z' },
+    { id: 'human-review', source: 'HUMAN', text: '审核人确认了成果。', decision: 'PASS', reviewedAt: '2026-11-18T09:00:00Z' },
+    { id: 'legacy-review', text: '历史人工审核记录。', decision: 'PASS', reviewedAt: '2026-11-18T08:00:00Z' },
+    { id: 'direct-submission', source: 'SUBMISSION', text: '任务成果已保存。', decision: 'PASS', reviewedAt: '2026-11-30T10:00:00Z' },
+  ];
+  const html = createDashboard(null, [{ ...base, feedbackRecords: history }]).render();
+  assert.equal((html.match(/>AI 评测通过</g) ?? []).length, 1);
+  assert.equal((html.match(/>审核通过</g) ?? []).length, 2);
+  assert.equal((html.match(/>提交完成</g) ?? []).length, 1);
+  assert.match(html, /AI 按配置标准完成评分/);
+  assert.match(html, /历史人工审核记录/);
+  const fallback = createDashboard(null, [{ ...base, feedback: { text: '本次 AI 评测反馈。', at: history[0].reviewedAt, decision: 'PASS', source: 'AI' } }]).render();
+  assert.match(fallback, />AI 评测通过</);
+  assert.doesNotMatch(fallback, />审核通过</);
+});
+
 test('real task title, description and English queries reach the search result cards', () => {
   const dashboard = createDashboard();
   for (const [query, expected] of [['模型判断', [6]], ['经营理念', [0]], ['  mUcHeNeR  ', [1]], ['  DAY 1\t', [0]]]) {

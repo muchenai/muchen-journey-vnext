@@ -1,0 +1,315 @@
+/* The task list and execution page look out on the same landscape. The
+   execution page uses the browser viewport so long answers can reflow. */
+dialog.exploration-task-modal.exploration-task-page {
+  --extd-ink: #e9f7ff;
+  --extd-copy: #b5cde1;
+  --extd-cyan: #80ebf5;
+  --extd-line: #385775;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: #071328 linear-gradient(90deg, #06142c1c 0%, #06142c16 36%, #0512274d 100%);
+  color: var(--extd-ink);
+  font: 400 15px/1.7 "Source Han Sans SC", "Microsoft YaHei", sans-serif;
+  text-align: left;
+  backdrop-filter: none;
+  color-scheme: dark;
+}
+.exploration-task-page[open] { display: block; }
+.exploration-task-page::backdrop { background: #071328; backdrop-filter: none; }
+.exploration-task-page::before {
+  content: "";
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background: url("/assets/project29/90975.webp") center / cover no-repeat;
+}
+.exploration-task-page *, .exploration-task-page *::before, .exploration-task-page *::after { box-sizing: border-box; }
+.extd-shell {
+  display: grid;
+  grid-template-columns: minmax(0, .39fr) minmax(0, 1fr);
+  gap: clamp(28px, 4.1vw, 84px);
+  width: 100%;
+  max-width: 1920px;
+  height: 100%;
+  margin-inline: auto;
+  padding: clamp(24px, 6vh, 74px) clamp(32px, 5.5vw, 106px);
+}
+.extd-intro {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #486e95 transparent;
+}
+.exploration-task-page button.extd-back {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 45px;
+  margin: 4px 4px 0;
+  padding: 9px 20px;
+  border: 1px solid #8dbaf1;
+  border-radius: 9px;
+  background: linear-gradient(114deg, #334284ec, #172d56e8 64%, #335176dd);
+  box-shadow: inset 0 0 15px #9cb4ff28, 0 3px 18px #00183666;
+  color: #edf7ff;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.exploration-task-page .extd-back:hover { border-color: #d3edff; background-color: #324979; }
+.extd-back img { width: 15px; height: 15px; transform: rotate(134deg) scaleY(-1); }
+.extd-intro-body {
+  width: 100%;
+  margin-block: auto;
+  padding: 28px 5px;
+  overflow-wrap: anywhere;
+  text-shadow: 0 2px 10px #061022;
+}
+.exploration-task-page .extd-greeting {
+  display: inline-block;
+  max-width: 100%;
+  margin: 0;
+  padding: 4px 10px;
+  border-left: 2px solid #68d6f2;
+  background: #0e3652dc;
+  color: #9aeaf8;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.55;
+  letter-spacing: .08em;
+}
+.exploration-task-page .extd-title {
+  margin: 18px 0 14px;
+  color: #f1faff;
+  font-size: clamp(34px, 2.9vw, 54px);
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: .035em;
+  text-wrap: balance;
+}
+.extd-title .extd-station { display: block; color: #3ed8ef; }
+.exploration-task-page .extd-intro-requirement {
+  margin: 0;
+  color: var(--extd-copy);
+  font-size: clamp(14px, 1vw, 17px);
+  line-height: 1.8;
+  white-space: pre-wrap;
+}
+.extd-intro .eotl-progress { margin-top: clamp(16px, 3.5vh, 34px); }
+.exploration-task-page .extd-requirement-text {
+  margin: 0;
+  color: var(--extd-copy);
+  font-size: 14px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+}
+.extd-content .ex-detail-meta {
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0 0 14px;
+  gap: 8px 12px;
+  color: #bed9e7;
+  font-size: 12px;
+}
+.extd-content .ex-status { font-size: 12px; }
+.exploration-task-page button.extd-continue {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-height: 44px;
+  margin: 20px 0 0;
+  padding: 9px 19px;
+  border: 1px solid #8dfaff;
+  border-radius: 6px;
+  background: linear-gradient(100deg, #47d8e6, #67e9fb);
+  box-shadow: 0 0 17px #34cfee57;
+  color: #052c48;
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+  font-weight: 700;
+  cursor: pointer;
+}
+.exploration-task-page .extd-continue:hover { background: #8df3fb; }
+.extd-panel {
+  --extd-panel-gutter: clamp(16px, 2.25vw, 44px);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 6px;
+}
+.exploration-task-page .extd-content {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  max-height: none;
+  padding: 0 var(--extd-panel-gutter) 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 16px;
+  scrollbar-width: thin;
+  scrollbar-color: #47759c #102339;
+  scrollbar-gutter: stable;
+  overflow-wrap: anywhere;
+}
+.exploration-task-page .extd-content > .ex-detail-section {
+  margin: 0;
+  padding: clamp(18px, 2.1vh, 26px) 0;
+  border-top: 0;
+}
+.extd-content > .ex-detail-section + .ex-detail-section { border-top: 1px solid #87bcda36; }
+.exploration-task-page .extd-content .ex-detail-section > :is(h2, h3) {
+  display: flex;
+  align-items: baseline;
+  gap: 11px;
+  margin: 0 0 12px;
+  color: var(--extd-ink);
+  font-size: clamp(18px, 1.3vw, 23px);
+  font-weight: 650;
+  line-height: 1.4;
+}
+.extd-content .ex-detail-section > :is(h2, h3) > span:first-child {
+  color: var(--extd-cyan);
+  font: 600 12px/1.2 Arial, sans-serif;
+  letter-spacing: .06em;
+  font-variant-numeric: tabular-nums;
+}
+.extd-content .ex-detail-section > h2 > small { color: #a2c3d6; font-size: 13px; font-weight: 500; }
+.extd-content .ex-detail-section :is(ol, .ex-materials) { margin: 0; }
+.extd-content .ex-detail-section ol {
+  padding-left: 1.45em;
+  color: var(--extd-copy);
+  font-size: 14px;
+  line-height: 1.8;
+  list-style: decimal;
+}
+.extd-content .ex-detail-section ol li::marker { color: #8caec9; }
+.extd-content .ex-criteria { margin-top: 12px; padding: 9px 14px; font-size: 13px; }
+.extd-content .ex-criteria strong { font-size: 12px; }
+.extd-content .ex-materials > li {
+  padding: 12px 15px;
+  border-color: #42647e;
+  background: #132d43;
+}
+.extd-content .ex-materials a { min-height: 28px; color: #d0f3f8; font-size: 14px; font-weight: 550; }
+.extd-content .ex-materials a > span { color: #9edeea; font-size: 12px; }
+.extd-content .ex-materials p, .extd-content .ex-detail-section > p, .extd-content .ex-claim-section > p {
+  color: var(--extd-copy);
+  font-size: 13px;
+  line-height: 1.8;
+}
+.extd-content :is(.ex-materials a, .ex-material-read-state, .ex-material-image) { max-width: 100%; }
+.extd-content .ex-material-icon { align-self: flex-start; }
+.extd-content .ex-learning-confirm { font-size: 14px; align-items: baseline; }
+.extd-content .ex-submit-section label { color: #c7deeb; }
+.exploration-task-page .extd-content textarea {
+  width: 100%;
+  min-height: 100px;
+  margin-top: 6px;
+  padding: 12px 14px;
+  border: 1px solid #507291;
+  border-radius: 7px;
+  background: #091c30;
+  color: var(--extd-ink);
+  font: inherit;
+  font-size: 14px;
+  resize: vertical;
+}
+.exploration-task-page .extd-content textarea::placeholder { color: #91a9c1; }
+.exploration-task-page .extd-panel :is(.module-primary, .module-secondary) { min-height: 38px; font-size: 13px; cursor: pointer; }
+.extd-content .ex-review-feedback { margin: 14px 0; }
+.exploration-task-page .extd-content .ex-learning-guidance {
+  font-size: 13px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+}
+.extd-panel > .ex-detail-footer {
+  position: relative;
+  max-height: 45%;
+  padding: 8px var(--extd-panel-gutter) clamp(10px, 1.7vh, 20px);
+  border: 0;
+  background: transparent;
+}
+.extd-panel > .ex-detail-footer :is(.ex-detail-notice, .ex-detail-error) { margin: 0 0 8px; }
+.extd-panel .extd-actions {
+  margin: 0;
+  padding: 0;
+  max-height: none;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+.extd-actions .village-task-actions { margin: 0; }
+.extd-actions:empty { display: none; }
+.exploration-task-page :is(button, a, summary, textarea, input, [tabindex]):focus-visible {
+  outline: 2px solid #8cf4ff;
+  outline-offset: 3px;
+}
+.exploration-task-page .extd-content:focus-visible { outline-offset: -3px; }
+.exploration-task-page .extd-panel button:disabled { opacity: .55; cursor: default; }
+
+/* Reserve a row for the panel on narrow screens and at high browser zoom. */
+@media (max-width: 820px), (max-height: 510px) {
+  .extd-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: clamp(6px, 1.5vh, 16px);
+    max-width: 760px;
+    padding: clamp(4px, 2vh, 18px) clamp(12px, 3.5vw, 30px);
+  }
+  .extd-intro { max-height: 37dvh; }
+  .extd-intro-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 10px;
+    justify-items: start;
+    align-items: start;
+    padding: 10px 3px 4px;
+  }
+  .extd-intro-body > :not(.eotl-progress) { grid-column: 1; }
+  .extd-intro .eotl-progress {
+    grid-row: 1 / 4;
+    grid-column: 2;
+    width: 74px;
+    height: 74px;
+    margin: 0;
+    border-width: 5px;
+  }
+  .extd-intro .eotl-progress > p { top: 7px; margin: 0; line-height: 36px; }
+  .extd-intro .eotl-progress strong { font-size: 23px; }
+  .extd-intro .eotl-progress > p > span { font-size: 11px; line-height: 1; }
+  .extd-intro .eotl-progress > small { top: 39px; font-size: 10px; line-height: 17px; letter-spacing: .05em; }
+  .exploration-task-page button.extd-back { margin: 0; min-height: 40px; padding: 7px 14px; font-size: 14px; }
+  .exploration-task-page .extd-title { margin: 12px 0 8px; font-size: clamp(28px, 4vw, 37px); }
+  .exploration-task-page button.extd-continue { margin-top: 12px; min-height: 40px; font-size: 14px; }
+  .extd-panel { --extd-panel-gutter: clamp(12px, 3.8vw, 27px); padding: 4px; }
+  .extd-content .ex-materials > li { gap: 8px; padding: 11px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .exploration-task-page, .exploration-task-page .extd-content { scroll-behavior: auto; }
+}

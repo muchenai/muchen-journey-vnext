@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from journey_api.auth import Actor
 from journey_api.config import get_settings
 from journey_api.errors import ApiError
+from journey_api.exploration_service import SUBMISSION_COMPLETION_FEEDBACK
 from journey_api.models import (
     Attachment,
     AttachmentStatus,
@@ -84,10 +85,11 @@ def submission_out(session: Session, submission: Submission) -> SubmissionOut:
                 review_finalized_at=review.finalized_at if review is not None else None,
                 decision=(evaluation or coaching).decision.value
                 if evaluation is not None or coaching is not None
-                else "PASS" if ai_completed else None,
+                else "PASS" if ai_completed or version.completion_source == "SUBMISSION" else None,
                 feedback=(evaluation or coaching).feedback
                 if evaluation is not None or coaching is not None
-                else proof["feedback"] if ai_completed else None,
+                else proof["feedback"] if ai_completed else
+                SUBMISSION_COMPLETION_FEEDBACK if version.completion_source == "SUBMISSION" else None,
                 rubric_feedback=(
                     evaluation.structured_feedback or []
                     if evaluation is not None

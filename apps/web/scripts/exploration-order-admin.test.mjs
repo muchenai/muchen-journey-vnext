@@ -8,7 +8,7 @@ import {copyAsNewTask} from '../public/review-native/task-workflow.js';
 import {ApiStore} from '../public/review-native/native-api.js';
 import {getReviewCamp, escapeHtml, REVIEW_CAMPS} from '../public/review-native/core.js';
 import {EXPLORATION_COMPLETION_MODES, explorationCompletionMode, requiresTaskAssessment} from '../public/review-native/exploration-completion.js';
-import {TASK_FIELD_LIMITS, taskFieldLength} from '../public/review-native/task-field-limits.js';
+import {TASK_FIELD_LIMITS, taskFieldLength, taskSummaryLabel} from '../public/review-native/task-field-limits.js';
 
 const fixedKey='EXPLORATION-DYNAMIC-20261117-08';
 const task=(id,order,extra={})=>({id,camp:'exploration',title:id,summary:'完整的探索营学习任务内容。',order,publishedOrder:order,status:'published',completionMode:'learning',materials:[],badges:[],rubric:[],...extra});
@@ -36,13 +36,14 @@ test('new ordinary tasks append before sign-out even when historical stored posi
 const appSource=await readFile(new URL('../public/review-native/app.js',import.meta.url),'utf8');
 function basics(draft){
   const context=vm.createContext({store:{data:{draft}},ui:{isSuperAdmin:true},getReviewCamp,isPinnedExplorationTask,cardHeader:()=>'',icon:()=>'',e:escapeHtml,
-    REVIEW_CAMPS,TASK_FIELD_LIMITS,taskFieldLength,EXPLORATION_COMPLETION_MODES,explorationCompletionMode,requiresTaskAssessment});
+    REVIEW_CAMPS,TASK_FIELD_LIMITS,taskFieldLength,taskSummaryLabel,EXPLORATION_COMPLETION_MODES,explorationCompletionMode,requiresTaskAssessment});
   vm.runInContext(appSource.slice(appSource.indexOf('function renderCampField('),appSource.indexOf('function renderRatio()')),context);
   return vm.runInContext('renderBasics()',context);
 }
 
 test('actual sign-out editor explains its fixed position without an editable numeric order control',()=>{
   const fixed=basics(signout);
+  assert.match(fixed, /任务要求 <i>\*<\/i><\/span><textarea data-field="summary"/);
   assert.match(fixed,/<input[^>]+value="固定在毕业码前"[^>]+readonly/);
   assert.doesNotMatch(fixed,/data-field="order"/);
   assert.match(fixed,/新增普通任务自动排在它前面/);

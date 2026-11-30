@@ -138,7 +138,7 @@ export function createSandboxController({ store, service, openModal, toast, onCh
   }
 
   function open() {
-    if (store.data.draft.reviewMode === 'manual') {
+    if (store.data.draft.camp === 'exploration' || store.data.draft.reviewMode === 'manual') {
       toast?.('人工审核任务无需 AI 沙盒评测');
       return;
     }
@@ -177,7 +177,7 @@ export function createSandboxController({ store, service, openModal, toast, onCh
         changed();
       });
       runButton.addEventListener('click', async () => {
-        if (task.reviewMode === 'manual' || store.data.draft.reviewMode === 'manual') {
+        if (store.data.draft.camp === 'exploration' || task.reviewMode === 'manual' || store.data.draft.reviewMode === 'manual') {
           error = '人工审核任务无需 AI 沙盒评测';
           toast?.(error);
           render();

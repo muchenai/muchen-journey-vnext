@@ -11,7 +11,7 @@ import {isUploadVideo, uploadTaskVideo} from './course-asset-upload.js';
 import { uploadExplorationMaterial, localMaterialUrl, materialSizeLabel, materialImagePreviewUrl, materialVideoPreviewUrl } from './exploration-material-files.js';
 import { hasTransferredFiles, transferredFiles, normalizeLearningMaterialFile, isMaterialPasteTarget } from './material-upload-input.js';
 import { normalizeRubricFile } from './rubric-materials.js?v=20261118-document-rubric';
-import {ANSWER_DOCUMENT_DIMENSION, usesAnswerDocumentRubric, rubricScoreTotal, rubricDimensionErrors} from './rubric-policy.js?v=20261118-document-rubric';
+import {rubricScoreTotal, rubricDimensionErrors} from './rubric-policy.js?v=20261118-document-rubric';
 import {createRubricLinkEditor, renderRubricAttachments} from './rubric-link-editor.js?v=20261118-answer-link';
 import { nextExplorationOrder, isPinnedExplorationTask, explorationDisplayOrder } from './exploration-order.js';
 import { EXPLORATION_COMPLETION_MODES, explorationCompletionMode, requiresTaskAssessment, taskCompletionLabel, explorationTaskFiles, explorationTaskResourceErrors, taskResourceLinks } from './exploration-completion.js';
@@ -32,7 +32,7 @@ import { createAcademyController } from './academy.js?v=20261105-sources';
 import {taskCategoryOptions, departmentLabel, isTaskCategory} from './publishing-departments.js';
 import { createMaterialEditor } from './material-editor.js';
 import { isMaterialLink } from './material-validation.js';
-import { TASK_FIELD_LIMITS, taskFieldLength, taskIssue, validateTaskFieldLimits } from './task-field-limits.js';
+import { TASK_FIELD_LIMITS, taskFieldLength, taskIssue, taskSummaryLabel, taskSummaryServerIssue, validateTaskFieldLimits } from './task-field-limits.js';
 import { bindFieldFeedback, clearFieldError, showFieldError } from './field-feedback.js';
 import { showTaskIssues } from './task-form-feedback.js';
 
@@ -287,7 +287,7 @@ function render() {
   $('#theme-toggle').onclick = () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark', true);
   $('#notification-btn').onclick = () => { const submission=store.data.submissions.find(s=>!s.supersededBy&&getSubmissionStatus(s,store.getTask(s.taskId)||{})==='pending'); if(submission)reviewCamp=getReviewCamp(submission,store.getTask(submission.taskId)||{}); navigate('review'); };
   $('#logout-btn').onclick = async () => { try { await clearInviteSession(); academy.reset(); villageCourses.reset(); } catch (error) { toast(error.message,'error'); } };
-  $('#guide-btn').onclick = () => openModal(`<div class="modal-heading"><h2>使用指南</h2></div><div class="guide-list">${[['填写基础信息','填写任务标题与简述。新手村普通任务可选择多类徽章点，按整数百分比分配，合计为 100%。'],['添加学习材料','添加文档链接、图片或文件。'],['选择审核方式与评分标准','有固定答案选择 AI 自测并填写评分标准；无固定答案选择人工审核。'],['查看右侧预览','AI 自测任务可选用沙盒试测，普通管理员提交后由超级管理员审核，超级管理员可直接发布。']].map(([title,description])=>`<div><section><strong>${title}</strong><p>${description}</p></section></div>`).join('')}</div><div class="notice">任务、提交和审核记录来自本地服务。编辑中的草稿保存在当前账号的浏览器中。探索营 AI 自测达到配置的通过分数后自动完成；人工审核任务由审核人确认，新手村沿用原有任务流程。</div>`);
+  $('#guide-btn').onclick = () => openModal(`<div class="modal-heading"><h2>使用指南</h2></div><div class="guide-list">${[['填写基础信息','填写任务标题和探索营任务要求或新手村任务简述。新手村普通任务可选择多类徽章点，按整数百分比分配，合计为 100%。'],['添加学习材料','添加文档链接、图片或文件。'],['设置任务要求','探索营的实作任务由导师审核。新手村普通任务可选择审核方式。'],['查看右侧预览','普通管理员提交后由超级管理员审核，超级管理员可直接发布。']].map(([title,description])=>`<div><section><strong>${title}</strong><p>${description}</p></section></div>`).join('')}</div><div class="notice">任务、提交和审核记录来自本地服务。编辑中的草稿保存在当前账号的浏览器中。探索营学员提交任务后可以继续学习，导师审核通过后完成该任务。</div>`);
   if (page === 'publish') {bindEditor();bindVillagePublishType();if(draftPublication()?.status==='pending'){$('.main-content').querySelectorAll('input,textarea,select,button').forEach(el=>el.disabled=true);$('#new-task').disabled=false;$('#publish-task').textContent='待审核';}}
   else if(page==='experience')void bindOfflineExperience($('.main-content'),ui);
   else if(page===villagePublishPage){bindVillagePublishType();villageCourses.bind($('.main-content'));}
@@ -395,7 +395,7 @@ function renderEditor() {
   const publication=draftPublication();
   const publicationNote=publication?.status==='pending'?'任务已提交，等待超级管理员审核。审核期间暂不能编辑；已发布版本保持不变。':publication?.status==='rejected'?`发布申请已退回：${e(publication.comment)}。修改后可重新提交。`:!ui.isSuperAdmin?'普通管理员提交后，由超级管理员审核通过再发布。':'';
   return `${publicationNote?`<div class="notice publication-editor-note" role="status">${publicationNote}</div>`:""}<div class="editor-layout"><div class="editor-primary" id="editor-primary"><div class="notice" role="status">${isTaskUpdate(store.data.draft) ? (store.data.draft.status==='archived' ? '正在编辑已下架任务。发布更新后将重新开放领取。' : '正在编辑已发布任务。发布更新会更新现有任务，不会新增任务卡；保存草稿不影响当前已发布版本。') : publication?.status==='rejected' ? '正在修改退回的任务。重新提交仍使用原任务，不会创建重复任务。' : '正在创建新任务。发布后将在学员端新增一张任务卡。'}</div>${renderBasics()}${renderMaterials()}${renderTaskFiles()}${renderScoring()}</div><aside class="editor-aside" id="editor-aside">${renderAside()}</aside></div>
-    <div class="editor-actionbar"><div id="saved-status">${icon('checkCircle',14)} 草稿已保存 <span class="muted">· 仅当前浏览器</span></div><div class="action-buttons"><button class="btn btn-plain" id="save-draft">保存草稿</button>${requiresTaskAssessment(store.data.draft)&&store.data.draft.reviewMode==='ai'?`<button class="btn btn-secondary" id="sandbox-test">${icon('sparkles',16)} 沙盒试测</button>`:''}<button class="btn btn-primary" id="publish-task">${icon('send',16)} ${ui.isSuperAdmin?(isTaskUpdate(store.data.draft)?'发布更新':'发布新建任务'):'提交审核'}</button></div></div>`;
+    <div class="editor-actionbar"><div id="saved-status">${icon('checkCircle',14)} 草稿已保存 <span class="muted">· 仅当前浏览器</span></div><div class="action-buttons"><button class="btn btn-plain" id="save-draft">保存草稿</button>${store.data.draft.camp!=='exploration'&&store.data.draft.reviewMode==='ai'?`<button class="btn btn-secondary" id="sandbox-test">${icon('sparkles',16)} 沙盒试测</button>`:''}<button class="btn btn-primary" id="publish-task">${icon('send',16)} ${ui.isSuperAdmin?(isTaskUpdate(store.data.draft)?'发布更新':'发布新建任务'):'提交审核'}</button></div></div>`;
 }
 function cardHeader(title,right='') {
   return `<div class="card-header"><div class="section-title"><h2>${title}</h2></div>${right}</div>`;
@@ -415,10 +415,10 @@ function renderBasics() {
   const pinned = isPinnedExplorationTask(d);
   return `<section class="card" id="task-basics" tabindex="-1" aria-label="基础信息">${cardHeader('基础信息',`<div class="basics-header-actions"><span class="required-note"><i>*</i> 为必填项</span><button class="btn btn-secondary btn-sm" id="new-task">${icon('plus',15)} 新建任务</button></div>`)}<div class="card-body form-grid">
     <label class="form-field full"><span class="field-label">任务标题 <i>*</i></span><div class="input-counter"><input data-field="title" value="${e(d.title)}" maxlength="${TASK_FIELD_LIMITS.title}" placeholder="给任务起一个清晰、具体的名字"><span id="title-counter">${taskFieldLength(d.title)}/${TASK_FIELD_LIMITS.title}</span></div></label>
-    <label class="form-field full"><span class="field-label">任务简述 <i>*</i></span><textarea data-field="summary" rows="3" maxlength="${TASK_FIELD_LIMITS.summary}" placeholder="简要介绍任务背景与学习目标">${e(d.summary)}</textarea><span class="field-hint task-summary-hint"><span>让学员快速了解：要做什么，以及为什么做。</span><span id="summary-counter">${taskFieldLength(d.summary)}/${TASK_FIELD_LIMITS.summary}</span></span></label>
+    <label class="form-field full"><span class="field-label">${taskSummaryLabel(d)} <i>*</i></span><textarea data-field="summary" rows="3" maxlength="${TASK_FIELD_LIMITS.summary}" placeholder="${exploration?'填写学员需要完成的内容':'简要介绍任务背景与学习目标'}">${e(d.summary)}</textarea><span class="field-hint task-summary-hint"><span>${exploration?'学员会在任务详情的「任务要求」中看到这段内容。':'让学员快速了解：要做什么，以及为什么做。'}</span><span id="summary-counter">${taskFieldLength(d.summary)}/${TASK_FIELD_LIMITS.summary}</span></span></label>
     ${renderCampField(getReviewCamp({},d),'data-field="camp"')}
     ${exploration ? `<label class="form-field full"><span class="field-label">任务排序${pinned?'':' <i>*</i>'}</span>${pinned?'<input type="text" value="固定在毕业码前" readonly aria-label="任务排序：固定在毕业码前"><span class="field-hint">培训签退固定为倒数第二项，新增普通任务自动排在它前面。</span>':`<input data-field="order" type="number" min="1" max="9999" step="1" required value="${e(d.order ?? 1)}" placeholder="例如：1"><span class="field-hint">发布后按此位置插入，后续普通任务自动顺延；培训签退固定在毕业码前，超出普通任务数量时插入培训签退前。${Number.isInteger(d.publishedOrder)?` 当前已发布排序：第 ${d.publishedOrder} 个。`:''}</span>`}</label>` : ''}
-    ${exploration ? `<fieldset class="form-field full exploration-task-choice"><legend class="field-label">是否需要做任务 <i>*</i></legend><div class="review-options">${[[false,'不需要','阅读学习材料后即可完成'],[true,'需要','阅读学习材料后，还需完成题目并提交成果']].map(([required,label,description])=>`<label class="review-option ${requiresTaskAssessment(d)===required?'selected':''}"><input type="radio" name="requires-task" data-requires-task="${required}" ${requiresTaskAssessment(d)===required?'checked':''}><div><strong>${label}</strong><p>${description}</p></div><span class="radio-circle"></span></label>`).join('')}</div><span class="field-hint">任务文件可以包含选择题、解答题等；学习材料和任务文件分别添加。</span></fieldset>${!requiresTaskAssessment(d)?`<label class="form-field full"><span class="field-label">完成方式 <i>*</i></span><select data-field="completionMode">${EXPLORATION_COMPLETION_MODES.filter(mode=>mode.id!=='assessment').map(mode=>`<option value="${mode.id}" ${explorationCompletionMode(d)===mode.id?'selected':''}>${mode.label}</option>`).join('')}</select><span class="field-hint">${e(EXPLORATION_COMPLETION_MODES.find(mode=>mode.id===explorationCompletionMode(d)).description)}</span></label>`:''}` : ''}
+    ${exploration ? `<fieldset class="form-field full exploration-task-choice"><legend class="field-label">是否需要做任务 <i>*</i></legend><div class="review-options">${[[false,'不需要','阅读学习材料后即可完成'],[true,'需要','阅读学习材料后，完成题目并提交导师审核']].map(([required,label,description])=>`<label class="review-option ${requiresTaskAssessment(d)===required?'selected':''}"><input type="radio" name="requires-task" data-requires-task="${required}" ${requiresTaskAssessment(d)===required?'checked':''}><div><strong>${label}</strong><p>${description}</p></div><span class="radio-circle"></span></label>`).join('')}</div><span class="field-hint">任务文件可以包含选择题、解答题等；学习材料和任务文件分别添加。</span></fieldset>${!requiresTaskAssessment(d)?`<label class="form-field full"><span class="field-label">完成方式 <i>*</i></span><select data-field="completionMode">${EXPLORATION_COMPLETION_MODES.filter(mode=>mode.id!=='assessment').map(mode=>`<option value="${mode.id}" ${explorationCompletionMode(d)===mode.id?'selected':''}>${mode.label}</option>`).join('')}</select><span class="field-hint">${e(EXPLORATION_COMPLETION_MODES.find(mode=>mode.id===explorationCompletionMode(d)).description)}</span></label>`:''}` : ''}
     ${!exploration && !d.required ? renderVillagePublishType('elective') : ''}
     ${exploration ? '' : `<label class="form-field"><span class="field-label">所属部门 / 分类标签 <span class="required">*</span></span><select data-field="publishingDepartment" required>${taskCategoryOptions(d.publishingDepartment)}</select></label>
     <label class="form-field"><span class="field-label">任务奖励经验值 <i>*</i></span><input data-field="xp" type="number" min="0" max="1000000" step="1" required value="${e(d.xp ?? '')}" placeholder="填写经验值"></label>`}
@@ -451,12 +451,12 @@ function renderTaskFiles() {
   return `<section class="card" id="task-files" tabindex="-1" aria-label="任务文件">${cardHeader('任务文件',`<span class="subtle-label">已添加 ${files.length} 份</span>`)}<div class="card-body"><p class="exploration-task-file-intro">上传包含选择题、解答题等内容的任务文档。学员阅读学习材料后，打开任务文件做题并提交成果。</p><div class="material-actions"><label class="btn btn-primary upload-label">${icon('upload',16)} 上传任务文件<input id="task-file-upload" type="file" multiple hidden></label><button class="btn btn-secondary" id="add-task-link">${icon('link',16)} 添加任务链接</button></div><div class="material-dropzone" id="task-file-dropzone" role="group" tabindex="0" aria-label="任务文件上传区：拖入任务文档或按 Enter 选择文件"><span class="material-dropzone-icon">${icon('file',25)}</span><strong>将任务文档拖到这里，或点击后粘贴文件</strong><small>支持多文件；每个任务最多 20 份任务文件，视频单个最多 2 GB，其他文件单个最多 100 MB</small></div><div class="material-list">${renderMaterialRows(files,'taskFiles')||'<div class="upload-empty">尚未添加任务文件，请上传题目文档或添加任务链接。</div>'}</div><p id="task-file-upload-status" role="status" aria-live="polite" class="field-hint"></p><label class="form-field exploration-assessment-link"><span class="field-label">已有培训测试链接（选填）</span><input data-field="assessmentUrl" type="url" maxlength="2048" value="${e(d.assessmentUrl||'')}" placeholder="https://"><span class="field-hint">已有外部测试页面时可填写此项。上传任务文件、添加任务链接或填写测试链接，至少选择一种。</span></label></div></section>`;
 }
 function renderScoring() {
-  if(!requiresTaskAssessment(store.data.draft))return '';
-  const d=store.data.draft; const total=rubricScoreTotal(d);
-  const documentScoring=usesAnswerDocumentRubric(d);
+  const d=store.data.draft;
+  if(d.camp==='exploration')return '';
+  const total=rubricScoreTotal(d);
   const ai=d.reviewMode==='ai';
-  return `<section class="card" id="task-review" tabindex="-1" aria-label="审核方式">${cardHeader('审核方式')}<div class="card-body"><div class="review-options">${[['ai','sparkles','AI 自测','有固定答案，按评分标准自动判定。'],['manual','user','人工审核','无固定答案，由 NPC 或导师直接审核。']].map(([value,ic,title,desc])=>`<label class="review-option ${d.reviewMode===value?'selected':''}"><input type="radio" name="review-mode" value="${value}" ${d.reviewMode===value?'checked':''}><div class="review-option-icon">${icon(ic,20)}</div><div><strong>${title}</strong><p>${desc}</p></div><span class="radio-circle"></span></label>`).join('')}</div>${ai?`<label class="form-field pass-score-field"><span class="field-label">通过分数</span><div class="input-suffix"><input data-field="passScore" type="number" min="0" max="100" value="${d.passScore}"><span>/ 100</span></div><span class="field-hint">${getReviewCamp({},d)==='exploration'?'达到通过分数后完成任务。':'通过后全额发放奖励，每位学员每个任务仅领取一次。'}</span></label>`:''}</div></section>
-  ${ai?`<section class="card" id="task-rubric" tabindex="-1" aria-label="AI 评分标准">${cardHeader('AI 评分标准',`<span id="rubric-total" class="tag ${total===100?'tag-green':'tag-red'}">合计 ${total}/100</span>`)}<div class="card-body rubric-list">${documentScoring?`<div class="notice" role="status"><strong>已按标准答案文档评分，满分 100 分</strong><p>${e(ANSWER_DOCUMENT_DIMENSION.description)}</p><p>如需自定义评分规则，仍可添加维度并配置合计 100 分。</p></div>`:''}${d.rubric.map((r,i)=>`<div class="rubric-row"><div class="rubric-index">${String(i+1).padStart(2,'0')}</div><div class="rubric-fields"><div class="rubric-top"><label class="form-field"><span class="field-label">评分维度</span><input data-rubric="${i}" data-key="name" value="${e(r.name)}" placeholder="例如：分析完整性"></label><label class="form-field rubric-score"><span class="field-label">分值</span><div class="input-suffix"><input type="number" min="1" max="100" data-rubric="${i}" data-key="points" value="${r.points}"><span>分</span></div></label><button class="icon-btn" data-remove-rubric="${i}" aria-label="删除评分维度">${icon('trash',17)}</button></div><textarea rows="2" data-rubric="${i}" data-key="description" placeholder="填写得分条件、标准答案或参考要点（仅供评测使用）">${e(r.description)}</textarea></div></div>`).join('')}<div class="rubric-actions"><button class="btn btn-secondary" id="add-rubric">${icon('plus',16)} 添加维度</button><label class="btn btn-plain upload-label">${icon('upload',16)} 附加评分文档<input id="rubric-upload" type="file" accept=".pdf,.docx,.txt,.md" hidden></label><button type="button" class="btn btn-secondary" id="add-rubric-link">${icon('link',16)} 添加答案链接</button></div><p class="field-hint">最多 4 份，每份不超过 2 MB；支持 TXT、MD、DOCX 和含文字的 PDF。保存或发布时解析正文，无法读取的文档会提示更换。评分描述与文档仅供评测和管理人员查看。答案链接读取后保留导入版本，源文档更新时需重新读取。</p><p class="field-hint">${d.camp==='exploration'?'未添加手动维度时，可直接使用标准答案文档评分，满分 100 分；仍需设置通过分数。手动添加维度后，须完善全部维度并配置合计 100 分。':'纯选择题也需要配置评分维度和通过分数，可设置“答案正确性”100 分，并填写标准答案或添加答案链接。'}</p>${renderRubricAttachments(d.rubricAttachments||[],{editable:true})}</div></section>`:''}`;
+  return `<section class="card" id="task-review" tabindex="-1" aria-label="审核方式">${cardHeader('审核方式')}<div class="card-body"><div class="review-options">${[['ai','sparkles','AI 自测','有固定答案，按评分标准自动判定。'],['manual','user','人工审核','无固定答案，由 NPC 或导师直接审核。']].map(([value,ic,title,desc])=>`<label class="review-option ${d.reviewMode===value?'selected':''}"><input type="radio" name="review-mode" value="${value}" ${d.reviewMode===value?'checked':''}><div class="review-option-icon">${icon(ic,20)}</div><div><strong>${title}</strong><p>${desc}</p></div><span class="radio-circle"></span></label>`).join('')}</div>${ai?`<label class="form-field pass-score-field"><span class="field-label">通过分数</span><div class="input-suffix"><input data-field="passScore" type="number" min="0" max="100" value="${d.passScore}"><span>/ 100</span></div><span class="field-hint">通过后全额发放奖励，每位学员每个任务仅领取一次。</span></label>`:''}</div></section>
+  ${ai?`<section class="card" id="task-rubric" tabindex="-1" aria-label="AI 评分标准">${cardHeader('AI 评分标准',`<span id="rubric-total" class="tag ${total===100?'tag-green':'tag-red'}">合计 ${total}/100</span>`)}<div class="card-body rubric-list">${d.rubric.map((r,i)=>`<div class="rubric-row"><div class="rubric-index">${String(i+1).padStart(2,'0')}</div><div class="rubric-fields"><div class="rubric-top"><label class="form-field"><span class="field-label">评分维度</span><input data-rubric="${i}" data-key="name" value="${e(r.name)}" placeholder="例如：分析完整性"></label><label class="form-field rubric-score"><span class="field-label">分值</span><div class="input-suffix"><input type="number" min="1" max="100" data-rubric="${i}" data-key="points" value="${r.points}"><span>分</span></div></label><button class="icon-btn" data-remove-rubric="${i}" aria-label="删除评分维度">${icon('trash',17)}</button></div><textarea rows="2" data-rubric="${i}" data-key="description" placeholder="填写得分条件、标准答案或参考要点（仅供评测使用）">${e(r.description)}</textarea></div></div>`).join('')}<div class="rubric-actions"><button class="btn btn-secondary" id="add-rubric">${icon('plus',16)} 添加维度</button><label class="btn btn-plain upload-label">${icon('upload',16)} 附加评分文档<input id="rubric-upload" type="file" accept=".pdf,.docx,.txt,.md" hidden></label><button type="button" class="btn btn-secondary" id="add-rubric-link">${icon('link',16)} 添加答案链接</button></div><p class="field-hint">最多 4 份，每份不超过 2 MB；支持 TXT、MD、DOCX 和含文字的 PDF。保存或发布时解析正文，无法读取的文档会提示更换。评分描述与文档仅供评测和管理人员查看。答案链接读取后保留导入版本，源文档更新时需重新读取。</p><p class="field-hint">纯选择题也需要配置评分维度和通过分数，可设置“答案正确性”100 分，并填写标准答案或添加答案链接。</p>${renderRubricAttachments(d.rubricAttachments||[],{editable:true})}</div></section>`:''}`;
 }
 function getReadiness() {
   const d=store.data.draft;
@@ -474,8 +474,8 @@ function getReadiness() {
     ...(getReviewCamp({},d)==='exploration'?[{id:'task-basics',title:'是否需要做任务',ready:d.completionMode==null||EXPLORATION_COMPLETION_MODES.some(mode=>mode.id===d.completionMode)}]:[]),
     {id:'task-materials',title:assessment&&d.camp==='exploration'?'学习材料':'学习材料（选填）',ready:(!assessment||d.camp==='novice'||materials.length>0)&&materials.every(validMaterial)},
     ...(getReviewCamp({},d)==='exploration'&&assessment?[{id:'task-files',title:'任务文件',ready:explorationTaskResourceErrors(d).length===0}]:[]),
-    ...(assessment?[{id:'task-review',title:'审核方式',ready:['manual','ai'].includes(d.reviewMode)&&(d.reviewMode!=='ai'||(d.passScore!==null&&d.passScore!==undefined&&String(d.passScore).trim()!==''&&Number.isFinite(Number(d.passScore))&&Number(d.passScore)>=0&&Number(d.passScore)<=100))}]:[]),
-    ...(assessment&&d.reviewMode==='ai'?[{id:'task-rubric',title:'评分标准',ready:rubricDimensionErrors(d).length===0}]:[]),
+    ...(d.camp!=='exploration'?[{id:'task-review',title:'审核方式',ready:['manual','ai'].includes(d.reviewMode)&&(d.reviewMode!=='ai'||(d.passScore!==null&&d.passScore!==undefined&&String(d.passScore).trim()!==''&&Number.isFinite(Number(d.passScore))&&Number(d.passScore)>=0&&Number(d.passScore)<=100))}]:[]),
+    ...(d.camp!=='exploration'&&d.reviewMode==='ai'?[{id:'task-rubric',title:'评分标准',ready:rubricDimensionErrors(d).length===0}]:[]),
   ];
 }
 function focusSection(id) {
@@ -493,14 +493,24 @@ function renderAside() {
   const checks=getReadiness();
   return `<section class="card overview-card compact-task-preview">
     <div class="overview-body"><div class="preview-meta-line"><span class="category-label">${exploration?`探索营 · ${isPinnedExplorationTask(d)?'固定在毕业码前':`第 ${explorationDisplayOrder(d,store.data.tasks)??'—'} 个展示`}`:`${e(d.publishingDepartment ? departmentLabel(d.publishingDepartment) : '待选择部门')} <span>·</span> ${e(d.difficulty)}`}</span><span class="tag tag-neutral">实时预览</span></div><h3>${e(d.title||'等待你的第一个任务')}</h3>
+      ${exploration && d.summary ? `<p class="detail-summary preserve-lines">${e(d.summary)}</p>` : ''}
       <div class="overview-time">${exploration?`${icon('file',14)} ${d.materials.length} 份学习材料${requiresTaskAssessment(d)?` · ${explorationTaskFiles(d).length} 份任务文件`:''}`:`${icon('clock',14)} 预计 ${d.minutes||0} 分钟`} <span>${e(taskCompletionLabel(d))}</span></div>
       ${exploration?'':`<div class="overview-rewards"><div><span class="metric-symbol">XP</span><strong>${format(reward.xp)}</strong><small>经验值</small></div><div>${icon('award',18)}<strong>${format(reward.totalPoints)}</strong><small>徽章点</small></div></div>`}
       <div class="preview-task-access"><span>领取方式</span><strong>直接领取</strong></div>
-      ${requiresTaskAssessment(d)&&d.reviewMode==='ai'?`<div class="preview-task-access"><span>评分标准</span><strong>${rubricDimensionErrors(d).length?'待完善':usesAnswerDocumentRubric(d)?'标准答案文档 · 100 分':`评分维度 · ${format(rubricScoreTotal(d))} 分`}</strong></div>`:''}
+      ${!exploration&&d.reviewMode==='ai'?`<div class="preview-task-access"><span>评分标准</span><strong>${rubricDimensionErrors(d).length?'待完善':`评分维度 · ${format(rubricScoreTotal(d))} 分`}</strong></div>`:''}
       ${exploration?'':`<div class="aside-distribution"><h4>徽章点分配</h4>${reward.allocations.map(b=>`<div class="distribution-row"><svg class="color-dot" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="4" fill="${e(badgeList().find(type=>type.id===b.id)?.color || 'currentColor')}"/></svg><span>${e(badgeName(b.id))}</span><strong>${format(b.points)}<small> 点</small></strong></div>`).join('')}</div>`}
     </div></section><section class="card checklist-card"><div class="checklist-heading"><h3>发布准备</h3><span>${checks.filter(x=>x.ready).length}/${checks.length}</span></div>${checks.map(({id,title,ready})=>`<button type="button" class="checklist-row ${ready?'complete':'incomplete'}" data-jump-section="${id}" aria-label="定位到${title}，${ready?'已完成':'待完成'}">${icon(ready?'checkCircle':'alert',16)}<span>${title}</span><small>${ready?'已完成':'待完成'}</small>${icon('chevronRight',13)}</button>`).join('')}</section>`;
 }
 function updateAside() { const aside=$('#editor-aside'); if(aside) aside.innerHTML=renderAside(); }
+
+function showServerSummaryIssue(task, error, action, modal) {
+  const issue = taskSummaryServerIssue(task, error.message);
+  const editor = $('#editor-primary');
+  if (!issue || !editor) return false;
+  if (modal) closeModal();
+  showTaskIssues(editor, [issue], action);
+  return true;
+}
 
 function bindEditor() {
   const d=store.data.draft;
@@ -513,7 +523,7 @@ function bindEditor() {
     if(errors.length){showTaskIssues($('#editor-primary'),errors,button);return;}
     if(!saveDraft())return;
     try{await store.saveTask(structuredClone(d));render();toast(isTaskUpdate(d)?'修改已保存为草稿，已发布版本保持不变':'草稿已保存，可在任务库中继续编辑');}
-    catch(error){showFieldError(button,error.message);}
+    catch(error){if (!showServerSummaryIssue(d,error,button)) showFieldError(button,error.message);}
   };
   $('#publish-task').onclick=publish;
   $('#sandbox-test')?.addEventListener('click',()=>sandbox.open());
@@ -677,9 +687,15 @@ function viewMaterial(m) {
   openModal(`<div class="modal-heading"><h2>${e(m.name)}</h2><p>这是演示材料。你可以在“学习材料”中上传真实文件或添加文档链接。</p></div>`);
 }
 
+function updatedTaskAudience(task) {
+  return getReviewCamp({},task) === 'exploration'
+    ? '尚未提交且未完成的学员按新版要求执行。已提交或已完成的学员沿用原版本。'
+    : '已领取的学员保留原版本，未领取的学员将看到更新后的版本。';
+}
+
 function openSubmitPublication(task) {
   const links=taskResourceLinks(task);
-  openModal(`<div class="native-publish-confirm"><div class="modal-heading"><h2>提交发布审核</h2><p>${e(task.title)}</p></div>${renderPublishMaterials(task.materials,task)}<div class="notice">提交后由超级管理员审核，通过后才发布给学员。更新已有任务时，原已发布版本继续可用。</div><p id="submit-publication-error" role="alert" class="inline-error" hidden></p><div class="modal-actions"><button class="btn btn-secondary" data-submit-cancel>取消</button><button class="btn btn-primary" data-submit-publication>确认提交审核</button></div></div>`,modal=>{
+  openModal(`<div class="native-publish-confirm"><div class="modal-heading"><h2>提交发布审核</h2><p>${e(task.title)}</p></div>${renderPublishMaterials(task.materials,task)}<div class="notice">提交后由超级管理员审核，通过后才发布给学员。${isTaskUpdate(task)?`审核期间沿用已发布版本。更新生效后，${updatedTaskAudience(task)}`:''}</div><p id="submit-publication-error" role="alert" class="inline-error" hidden></p><div class="modal-actions"><button class="btn btn-secondary" data-submit-cancel>取消</button><button class="btn btn-primary" data-submit-publication>确认提交审核</button></div></div>`,modal=>{
     const confirm=modal.querySelector('[data-submit-publication]');
     const selected=()=>[...modal.querySelectorAll('[data-verified-link]:checked')].map(el=>links[Number(el.dataset.verifiedLink)]);
     bindFieldFeedback(modal);
@@ -689,7 +705,7 @@ function openSubmitPublication(task) {
       modal.dataset.operationPending='true';modal.querySelectorAll('button,input').forEach(el=>el.disabled=true);
       confirm.textContent='正在提交…';
       try {await service.tasks.submitPublication(task,selected());modal.dataset.operationPending='false';closeModal();render();toast('已提交，等待超级管理员审核');}
-      catch(error){modal.dataset.operationPending='false';modal.querySelectorAll('button,input').forEach(el=>el.disabled=false);confirm.textContent='确认提交审核';const msg=modal.querySelector('#submit-publication-error');msg.hidden=false;msg.textContent=error.message;confirm.focus();}
+      catch(error){modal.dataset.operationPending='false';if (showServerSummaryIssue(task,error,$('#publish-task'),modal)) return;modal.querySelectorAll('button,input').forEach(el=>el.disabled=false);confirm.textContent='确认提交审核';const msg=modal.querySelector('#submit-publication-error');msg.hidden=false;msg.textContent=error.message;confirm.focus();}
     };
   });
 }
@@ -708,7 +724,7 @@ async function publish() {
     if(!ui.isSuperAdmin){openSubmitPublication(savedTask);return;}
     const links = taskResourceLinks(savedTask);
     let key = crypto.randomUUID(), keySelection;
-    openModal(`<div class="native-publish-confirm"><div class="modal-heading"><h2>${publishingUpdate?'确认发布更新':'确认发布任务'}</h2><p>${e(savedTask.title)}</p></div><div class="notice">超级管理员确认后直接发布。</div>${renderPublishMaterials(savedTask.materials,savedTask)}<div class="notice">${publishingUpdate?'本次更新现有任务，不会新增任务卡。已领取的学员保留原版本，未领取的学员将看到更新后的版本。':'本次发布将新增一张任务卡，学员可查看并领取。'}</div><p class="inline-error" id="publish-error" role="alert" hidden></p><div class="modal-actions"><button class="btn btn-secondary" id="cancel-publish">取消</button><button class="btn btn-primary" id="confirm-publish" disabled>${publishingUpdate?'确认更新':'确认发布'}</button></div></div>`, modal => {
+    openModal(`<div class="native-publish-confirm"><div class="modal-heading"><h2>${publishingUpdate?'确认发布更新':'确认发布任务'}</h2><p>${e(savedTask.title)}</p></div><div class="notice">超级管理员确认后直接发布。</div>${renderPublishMaterials(savedTask.materials,savedTask)}<div class="notice">${publishingUpdate?`本次更新现有任务。${updatedTaskAudience(savedTask)}`:'本次发布将新增一张任务卡，学员可查看并领取。'}</div><p class="inline-error" id="publish-error" role="alert" hidden></p><div class="modal-actions"><button class="btn btn-secondary" id="cancel-publish">取消</button><button class="btn btn-primary" id="confirm-publish" disabled>${publishingUpdate?'确认更新':'确认发布'}</button></div></div>`, modal => {
       const confirm = $('#confirm-publish',modal);
       const selected = () => [...modal.querySelectorAll('[data-verified-link]:checked')].map(el=>links[Number(el.dataset.verifiedLink)]);
       bindFieldFeedback(modal);
@@ -731,18 +747,19 @@ async function publish() {
           try { await taskWorkflow.resetAfterPublish(); }
           catch { draftSaveWarning='任务已成功发布。新建表单的本机草稿暂存未完成，可继续填写，刷新前请先保存草稿。'; }
           render(); toast(publishingUpdate?'任务更新成功':'任务发布成功，已加入任务库');
-          openModal(`<div class="publication-result"><div class="publication-check">${icon('check',30)}</div><span class="eyebrow">READY FOR THE JOURNEY</span><h2>${publishingUpdate?'任务更新成功':'任务发布成功'}</h2><p>${e(published.title)}</p><div class="notice">${publishingUpdate?'现有任务已更新，已领取的学员保留原版本。':'新任务已发布，学员可在对应营地查看。'}</div>${draftSaveWarning?`<p class="notice" role="status">${e(draftSaveWarning)}</p>`:''}<div class="modal-actions"><button class="btn btn-secondary" id="view-published-task">查看任务</button><button class="btn btn-primary" id="new-next-task">新建下一个任务</button></div></div>`,result=>{
+          openModal(`<div class="publication-result"><div class="publication-check">${icon('check',30)}</div><span class="eyebrow">READY FOR THE JOURNEY</span><h2>${publishingUpdate?'任务更新成功':'任务发布成功'}</h2><p>${e(published.title)}</p><div class="notice">${publishingUpdate?`现有任务已更新。${updatedTaskAudience(savedTask)}`:'新任务已发布，学员可在对应营地查看。'}</div>${draftSaveWarning?`<p class="notice" role="status">${e(draftSaveWarning)}</p>`:''}<div class="modal-actions"><button class="btn btn-secondary" id="view-published-task">查看任务</button><button class="btn btn-primary" id="new-next-task">新建下一个任务</button></div></div>`,result=>{
             $('#view-published-task',result).onclick=()=>openTask(published,store,ui);
             $('#new-next-task',result).onclick=()=>taskWorkflow.start();
           });
         } catch (err) {
           modal.dataset.operationPending = 'false';
+          if (showServerSummaryIssue(savedTask,err,launch,modal)) return;
           modal.querySelectorAll('button,input,select').forEach(el=>el.disabled=false);
           confirm.textContent = publishingUpdate?'确认更新':'确认发布'; error.textContent=err.message; error.hidden=false;confirm.focus();
         }
       };
     });
-  } catch(err){launch.disabled=false;showFieldError(launch,err.message||'发布准备失败，请检查配置');}
+  } catch(err){launch.disabled=false;if (!showServerSummaryIssue(store.data.draft,err,launch)) showFieldError(launch,err.message||'发布准备失败，请检查配置');}
   finally { launch.disabled=false; }
 }
 

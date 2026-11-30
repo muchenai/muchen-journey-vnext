@@ -14,16 +14,16 @@ export function ExplorationGraduationTaskCard({ order, treasures, onOpen, loadin
   const owned = new Set((treasures?.items ?? []).filter(drop => treasureIds.has(drop.treasureId)).map(drop => drop.treasureId)).size;
   const graduation = treasures?.graduation;
   const ready = !loading && graduation?.status === "READY" && !!graduation.code?.trim();
-  const available = !loading && owned === 4 && graduation?.status === "AVAILABLE";
+  const available = !loading && graduation?.status === "AVAILABLE";
   const migrated = !loading && graduation?.status === "MIGRATED";
   const formalAccount = !loading && graduation?.status === "NOT_REQUIRED";
   const status = loading ? "正在读取" : migrated ? "迁移完成" : formalAccount ? "正式账号" : ready ? "已解锁" : available ? "可解锁" : "未解锁";
   const position = Number.isInteger(order) && order > 0 ? order : 1;
-  const description = loading ? "正在确认学习与宝藏进度，可以先查看毕业码解锁规则。"
-    : available ? "全部任务已完成，四件宝藏已集齐。解锁专属毕业码，开启新的成长之旅。"
+  const description = loading ? "正在读取任务完成进度。"
+    : available ? "全部任务均已完成，可以解锁毕业码。"
     : migrated ? "历史数据已迁移至公司飞书账号。"
     : formalAccount ? "当前为公司飞书账号，无需使用毕业码。"
-    : graduation?.blockReason || "完成全部学习、测试审核与培训签退，并集齐 4 件探索宝藏后解锁。";
+    : graduation?.blockReason || "所有探索营任务（含结业测试）均显示「已完成」后，即可解锁毕业码。";
   const action = migrated || formalAccount ? "查看账号状态 →" : ready ? "查看毕业码 →" : available ? "去解锁 →" : "查看规则 →";
   return <button type="button"
      className={`journey-task-card journey-completion-card exploration-graduation-task-card ${ready || migrated || formalAccount ? "journey-task-completed" : available ? "journey-task-active" : "journey-task-pending"}`}

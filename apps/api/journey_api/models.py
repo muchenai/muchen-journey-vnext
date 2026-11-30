@@ -1144,12 +1144,14 @@ class SubmissionVersion(Base):
             "submission_id", "version_no", name="uq_submission_versions_submission_version"
         ),
         CheckConstraint("version_no >= 1", name="ck_submission_versions_positive_version"),
+        CheckConstraint("completion_source = 'SUBMISSION'", name="ck_submission_versions_completion_source"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     submission_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("submissions.id"), index=True)
     version_no: Mapped[int]
     body: Mapped[str] = mapped_column(Text)
+    completion_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
     ai_use: Mapped[dict[str, Any]] = mapped_column(
         JSON,
         default=lambda: {

@@ -98,6 +98,13 @@ test('existing ready and migrated graduation codes retain their real account sta
   assert.match(formal, /当前为公司飞书账号，无需使用毕业码/);
 });
 
+test('server-confirmed graduation is available without imposing a separate treasure count gate', () => {
+  const html = renderGraduation({ status: 'AVAILABLE', code: null, unlockedAt: null });
+  assert.match(html, /data-graduation-status="AVAILABLE"/);
+  assert.match(html, /全部任务均已完成，可以解锁毕业码/);
+  assert.doesNotMatch(html, /结业测试已通过|四件宝藏已集齐/);
+});
+
 test('locked graduation explains its server reason and does not invent a code', () => {
   const html = renderGraduation({ status: 'LOCKED', code: null, unlockedAt: null, blockReason: '还有测试等待审核通过。' });
   assert.match(html, /还有测试等待审核通过/);

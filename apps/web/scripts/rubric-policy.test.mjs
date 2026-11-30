@@ -17,6 +17,8 @@ import {isPublishingDepartment} from '../public/review-native/publishing-departm
 import {isMaterialLink} from '../public/review-native/material-validation.js';
 import {renderRubricAttachments} from '../public/review-native/rubric-link-editor.js';
 import {openTask} from '../public/review-native/library.js';
+import {taskView, taskWrite} from '../public/review-native/native-model.js';
+import {renderReview} from '../public/review-native/review.js';
 import {createSandboxController} from '../public/review-native/sandbox.js';
 
 const source = name => readFileSync(new URL(`../public/review-native/${name}`, import.meta.url), 'utf8');
@@ -116,7 +118,7 @@ test('ordinary uploads retain document scoring after the API returns empty defau
   assert.equal(usesAnswerDocumentRubric(draft), true);
   assert.equal(rubricScoreTotal(draft), 100);
   assert.deepEqual(validateTask(draft), []);
-  assert.equal(appRender(draft, 'getReadiness').find(row => row.id === 'task-rubric').ready, true);
+  assert.equal(appRender(draft, 'getReadiness').some(row => row.id === 'task-rubric'), false);
   for (const fields of [
     {sourceUrl: ' ', sourceRevision: '', sourceTitle: ''},
     {sourceUrl: '', sourceRevision: '', sourceTitle: ' '},
@@ -141,7 +143,7 @@ test('missing, blank, corrupt or unsafe documents never create an implicit rubri
     const draft = task({rubricAttachments});
     assert.equal(hasUsableRubricAttachments(rubricAttachments), false);
     assert.deepEqual(effectiveRubric(draft), []);
-    assert.match(validateTask(draft).join('；'), /标准答案文档|评分维度/);
+    assert.match(rubricDimensionErrors(draft).join('；'), /标准答案文档|评分维度/);
   }
 });
 
@@ -158,7 +160,7 @@ test('an explicit row always takes precedence and must be complete with exactly 
     assert.equal(usesAnswerDocumentRubric(draft), false);
     assert.equal(effectiveRubric(draft), rubric);
     assert.ok(rubricDimensionErrors(draft).length > 0);
-    assert.ok(validateTask(draft).length > 0);
+    assert.deepEqual(validateTask(draft), []);
   }
   const rubric = [{id: 'explicit', name: '答案正确性', points: 100, description: '以标准答案为准'}];
   assert.equal(effectiveRubric(task({rubric})), rubric);
@@ -179,28 +181,28 @@ test('novice, other camps, manual review and missing raw arrays keep their exist
   assert.equal(usesAnswerDocumentRubric(task({rubric: null})), false);
 });
 
-test('removing the final document immediately resets effective total and authoring readiness', () => {
-  const draft = task();
-  assert.equal(appRender(draft, 'getReadiness').find(row => row.id === 'task-rubric').ready, true);
-  draft.rubricAttachments.splice(0, 1);
-  assert.equal(rubricScoreTotal(draft), 0);
-  assert.equal(appRender(draft, 'getReadiness').find(row => row.id === 'task-rubric').ready, false);
-  assert.ok(validateTask(draft).length > 0);
-  assert.deepEqual(draft.rubric, []);
+test('exploration authoring and stale drafts submit for human review even with obsolete rubric fields', () => {
+  const draft = task({rubricAttachments: [], passScore: null});
+  assert.equal(appRender(draft, 'renderScoring'), '');
+  assert.deepEqual(validateTask(draft), []);
+  assert.ok(appRender(draft, 'getReadiness').every(row => !['task-review', 'task-rubric'].includes(row.id)));
+  assert.equal(taskView(draft).reviewMode, 'manual');
+  assert.equal(taskWrite(draft).reviewMode, 'manual');
+  assert.deepEqual(taskWrite(draft).taskFiles, draft.taskFiles);
+
+  const novice = task({camp: 'novice', rubric: [{id: 'answer', name: '正确性', points: 100, description: '按标准答案评分'}]});
+  assert.equal(taskWrite(novice).reviewMode, 'ai');
+  assert.match(appRender(novice, 'renderScoring'), /AI 自测/);
+  assert.match(appRender(novice, 'renderScoring'), /合计 100\/100/);
 });
 
-test('authoring total, readiness and source-document instructions use the same effective policy', () => {
-  const draft = task();
-  const html = appRender(draft, 'renderScoring');
-  assert.match(html, /合计 100\/100/);
-  assert.match(html, /已按标准答案文档评分，满分 100 分/);
-  assert.match(html, /各题等权/); assert.match(html, /错选、漏选或多选该题记 0 分/);
-  assert.match(html, /无法依据文档核对时不评分/);
-  assert.match(html, /如需自定义评分规则，仍可添加维度/);
-  assert.doesNotMatch(html, /data-rubric="0"/);
-  const incomplete = task({rubric: [{id: 'one', name: '', points: 0, description: ''}]});
-  assert.match(appRender(incomplete, 'renderScoring'), /合计 0\/100/);
-  assert.equal(appRender(incomplete, 'getReadiness').find(row => row.id === 'task-rubric').ready, false);
+test('exploration review only offers historical self-check results when a record exists', () => {
+  const store = {data: {submissions: []}, getTask() { return {}; }};
+  const review = () => renderReview(store, {reviewCamp: 'exploration'});
+  assert.doesNotMatch(review(), /AI 自测结果|历史自测记录/);
+  store.data.submissions.push({id: 'old', camp: 'exploration', reviewMode: 'manual', status: 'passed', hasAi: true});
+  assert.match(review(), /历史自测记录/);
+  assert.match(renderReview(store, {reviewCamp: 'novice'}), /AI 自测结果/);
 });
 
 test('library details display the effective 100-point standard and retain the frozen file and source', () => {
@@ -216,40 +218,12 @@ test('library details display the effective 100-point standard and retain the fr
   assert.deepEqual(draft.rubric, []);
 });
 
-test('document-only sandbox runs the real service path using the raw author payload', async t => {
-  const draft = task();
-  const h = sandboxHarness(t, draft);
-  h.controller.open(); h.answer('1. A\n2. BC'); await h.run();
-  assert.equal(h.state.requests.length, 1);
-  assert.deepEqual(h.state.requests[0].task.rubric, []);
-  assert.deepEqual(h.state.requests[0].task.rubricAttachments, draft.rubricAttachments);
-  assert.match(h.state.html, /标准答案评分/); assert.match(h.state.html, /100/);
-  assert.deepEqual(h.state.notices, []);
-  assert.deepEqual(draft.rubric, []);
-});
-
-test('sandbox rejects incomplete explicit dimensions and corrupt document-only standards before any API call', async t => {
-  for (const draft of [
-    task({rubric: [{id: 'one', name: '', points: 100, description: '按文档核对'}]}),
-    task({rubricAttachments: [file('   ')]}),
-  ]) {
-    const h = sandboxHarness(t, draft);
-    h.controller.open(); h.answer('1. A'); await h.run();
-    assert.equal(h.state.requests.length, 0);
-    assert.match(h.state.html, /评分维度|标准答案文档/);
-  }
-});
-
-test('sandbox marks previous results stale after document replacement, removal or explicit-dimension changes', async t => {
+test('stale exploration drafts cannot open or run the author sandbox', t => {
   const h = sandboxHarness(t, task());
-  h.controller.open(); h.answer('1. A'); await h.run();
-  assert.doesNotMatch(h.state.html, /配置已更新/);
-  h.store.data.draft.rubricAttachments = [file('1. B')];
-  h.controller.open(); assert.match(h.state.html, /配置已更新/);
-  h.store.data.draft.rubricAttachments = [];
-  h.controller.open(); assert.match(h.state.html, /配置已更新/);
-  h.store.data.draft.rubric = [{id: 'explicit', name: '正确性', points: 100, description: '按答案评分'}];
-  h.controller.open(); assert.match(h.state.html, /配置已更新/);
+  h.controller.open();
+  assert.deepEqual(h.state.notices, ['人工审核任务无需 AI 沙盒评测']);
+  assert.equal(h.state.html, '');
+  assert.equal(h.state.requests.length, 0);
 });
 
 test('entry scripts fetch the updated shared policy rather than old cached validation', () => {

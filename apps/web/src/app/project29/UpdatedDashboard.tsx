@@ -53,8 +53,8 @@ const imgFrame9 = `${assetPathPrefix}/35d7d.svg`;
 type PublishedDashboardTask = VillageTask & {
   order?: number;
   submittedAt?: string | null;
-  activityRecords?: { id: string; body: string; submittedAt: string; status: string }[];
-  feedbackRecords?: { id: string; text: string; decision: string; reviewedAt: string }[];
+  activityRecords?: { id: string; body: string; submittedAt: string; status: string; source?: "AI" | "HUMAN" | "SUBMISSION" }[];
+  feedbackRecords?: { id: string; text: string; decision: string; reviewedAt: string; source?: "AI" | "HUMAN" | "SUBMISSION" }[];
 };
 const publishedStatus = (task: PublishedDashboardTask): DashboardTaskEntry["status"] =>
   task.status === "returned" ? "revision" : task.status === "available" ? "active" : task.status;
@@ -103,12 +103,12 @@ const pending = (configurable ? configuredTasks.flatMap((task, index) => task.st
   .sort((a,b)=>Date.parse(b.evidence.submittedAt)-Date.parse(a.evidence.submittedAt));
 const feedback = configurable ? configuredTasks.flatMap((task, index) => {
   const records = task.feedbackRecords?.length ? task.feedbackRecords : task.feedback
-    ? [{ id: `${task.id}:feedback`, text: task.feedback.text, decision: task.feedback.decision, reviewedAt: task.feedback.at }] : [];
+    ? [{ id: `${task.id}:feedback`, text: task.feedback.text, decision: task.feedback.decision, reviewedAt: task.feedback.at, source: task.feedback.source }] : [];
   return records.map(record => ({ id: record.id, task: configuredEntries[index].task, index, assignmentId: task.id,
-    createdAt: record.reviewedAt, message: record.text, decision: record.decision }));
+    createdAt: record.reviewedAt, message: record.text, decision: record.decision, source: record.source }));
 }).sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)) : (experience?.reviewFeedback ?? []).flatMap(item => item.records.map(record => ({
   ...record, task:executionTasks[item.position - 1], index:item.position - 1,
-  assignmentId:item.assignmentId, createdAt:record.reviewedAt, message:record.comment,
+  assignmentId:item.assignmentId, createdAt:record.reviewedAt, message:record.comment, source: undefined,
 }))).filter(item=>item.task).sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
 const streak = learningStreak(submissions.map(item=>item.evidence.submittedAt));
 const formatRecordDate = (date: string) => new Date(date).toLocaleString("zh-CN", {
@@ -185,7 +185,7 @@ const activity = submissions.map(item=>({id:item.id, actorId:learnerName.slice(-
               </div>
               {configurable ? <button type="button" className="dashboard-treasure-stat col-3 row-1 self-start justify-self-stretch" data-node-id="4062:603" data-complete={treasureCount === 4}
                 aria-label={`已探索 ${treasureCount} 个宝藏，共4个，查看宝藏收藏`}
-                title="首尾学习任务首次完成后必掉宝藏，中间任务随机掉落；总共 4 件，集齐后不再掉落。点击查看宝藏收藏。"
+                title="除结业测试外，首次完成探索任务时有机会获得宝藏，共 4 件。点击查看宝藏收藏。"
                 onClick={event => { event.stopPropagation(); onOpenTreasures?.(); }}>
                 <span className="dashboard-treasure-label"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 10V7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v3M3 10h18v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-9Z" stroke="currentColor" strokeWidth="1.4" /><path d="M3 13h7m4 0h7M8 4v6m8-6v6m-6 2h4v4h-4v-4Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /></svg><span>已探索宝藏</span><span className="dashboard-treasure-arrow" aria-hidden="true">›</span></span>
                 <span className="dashboard-treasure-value"><strong>{treasureCount}</strong><span> / 4</span>{treasureCount === 4 && <small>已集齐</small>}</span>
@@ -225,7 +225,7 @@ const activity = submissions.map(item=>({id:item.id, actorId:learnerName.slice(-
           <div className="dashboard-records" data-node-id="2006:166">
               {feedback.length === 0 ? <p className="dashboard-record-empty">暂无任务反馈。审核完成后将在这里显示。</p> : feedback.map(entry => <div className="dashboard-record" key={`${entry.task.id}-${entry.id}`}>
                 <button type="button" className="dashboard-record-title" data-action={configurable ? undefined : "review-feedback"} data-assignment-id={entry.assignmentId} onClick={configurable ? event => {event.stopPropagation(); (onOpenFeedback ?? onOpenTask)?.(entry.task.id)} : undefined}>{entry.task.title} →</button>
-                <div className="dashboard-record-meta">{validDate(entry.createdAt) && <time dateTime={entry.createdAt}>{formatRecordDate(entry.createdAt)}</time>}<span>{entry.decision === "PASS" || entry.decision === "APPROVE" ? "审核通过" : "退回修改"}</span></div>
+                <div className="dashboard-record-meta">{validDate(entry.createdAt) && <time dateTime={entry.createdAt}>{formatRecordDate(entry.createdAt)}</time>}<span>{entry.source === "SUBMISSION" ? "提交完成" : entry.decision === "PASS" || entry.decision === "APPROVE" ? entry.source === "AI" ? "AI 评测通过" : "审核通过" : "退回修改"}</span></div>
                 <p className="dashboard-record-message">{entry.message}</p>
               </div>)}
             </div>

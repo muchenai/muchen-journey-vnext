@@ -60,9 +60,9 @@ test('collection presents four distinct empty slots and explains the exact task 
   assert.equal((html.match(/class="treasure-collection-item"/g) || []).length, 4);
   assert.equal((html.match(/data-owned="false"/g) || []).length, 4);
   for (const treasure of catalog) assert.match(html, new RegExp(treasure.name));
-  assert.match(html, /按后台排序，首次完成任务时结算/);
-  assert.match(html, /首尾任务必掉/);
-  assert.match(html, /另外两件宝藏/);
+  assert.match(html, /首次完成任务时，有机会获得宝藏/);
+  assert.match(html, /探索任务随机掉落/);
+  assert.match(html, /结业测试不掉落/);
   assert.match(html, /每个任务结算一次，宝藏不重复/);
   assert.match(html, /已探索 0 个宝藏，共 4 个/);
   assert.equal(byLabel(tree, '晨光罗盘，等待探索').props.disabled, true);
