@@ -1,0 +1,104 @@
+name: December 1 exploration tester reset
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_commit:
+        description: Exact reviewed operations commit on main
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wp08-volcengine-staging
+  cancel-in-progress: false
+
+jobs:
+  reset:
+    if: github.ref == 'refs/heads/main' && github.sha == inputs.expected_commit
+    environment: production-canary-uat
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Identify temporary runner ingress
+        id: runner
+        run: |
+          set -euo pipefail
+          ip="$(curl -fsS --max-time 15 https://checkip.amazonaws.com)"
+          cidr="$(python3 -c 'import ipaddress,sys; a=ipaddress.IPv4Address(sys.argv[1].strip()); assert a.is_global; print(f"{a}/32")' "$ip")"
+          echo "::add-mask::$cidr"
+          echo "cidr=$cidr" >> "$GITHUB_OUTPUT"
+
+      - name: Open only the temporary runner SSH rule
+        env:
+          VOLCENGINE_ACCESS_KEY: ${{ secrets.VOLCENGINE_ACCESS_KEY }}
+          VOLCENGINE_SECRET_KEY: ${{ secrets.VOLCENGINE_SECRET_KEY }}
+          SECURITY_GROUP: ${{ secrets.TALENT_SECURITY_GROUP }}
+          RUNNER_CIDR: ${{ steps.runner.outputs.cidr }}
+        run: python3 -m scripts.wp08_security_group open --security-group-id "$SECURITY_GROUP" --cidr "$RUNNER_CIDR"
+
+      - name: Check learner identities and count their exploration records
+        env:
+          DEPLOY_KEY: ${{ secrets.WP08_DEPLOY_SSH_PRIVATE_KEY }}
+          JOURNEY_HOST: ${{ secrets.TALENT_HOST }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/reset-plan-key"
+          known="$RUNNER_TEMP/reset-known-hosts"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$key"
+          python3 deploy/tester_exploration_reset/host.py plan |
+            ssh -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 \
+              -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$known" "root@$JOURNEY_HOST" 'python3 -' > "$RUNNER_TEMP/reset-plan.json"
+
+      - name: Verify backup, rehearse reset and verify both learners after commit
+        env:
+          DEPLOY_KEY: ${{ secrets.WP08_DEPLOY_SSH_PRIVATE_KEY }}
+          JOURNEY_HOST: ${{ secrets.TALENT_HOST }}
+          WP15_BACKUP_KEY: ${{ secrets.WP15_BACKUP_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/reset-apply-key"
+          known="$RUNNER_TEMP/reset-known-hosts"
+          trap 'rm -f "$key" "$known"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$key"
+          scope="$(python3 -c 'import json,re,sys; s=json.load(open(sys.argv[1]))["fingerprint"]; assert re.fullmatch("[a-f0-9]{64}",s); print(s)' "$RUNNER_TEMP/reset-plan.json")"
+          python3 deploy/tester_exploration_reset/host.py apply --fingerprint "$scope" |
+            ssh -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" "root@$JOURNEY_HOST" 'python3 -' > "$RUNNER_TEMP/reset-receipt.json"
+          python3 - "$RUNNER_TEMP/reset-receipt.json" <<'PY'
+          import json, re, sys
+          with open(sys.argv[1]) as handle:
+              receipt = json.load(handle)
+          assert receipt["status"] in ("APPLIED", "ALREADY_APPLIED")
+          assert re.fullmatch(r"[a-f0-9]{64}", receipt["backup_digest"])
+          assert receipt["restore"] == receipt["rehearsal"] == "PASS"
+          assert sorted(row["ordinal"] for row in receipt["accounts"]) == [1, 2]
+          PY
+
+      - name: Close and verify temporary runner ingress
+        if: always() && steps.runner.outputs.cidr != ''
+        env:
+          VOLCENGINE_ACCESS_KEY: ${{ secrets.VOLCENGINE_ACCESS_KEY }}
+          VOLCENGINE_SECRET_KEY: ${{ secrets.VOLCENGINE_SECRET_KEY }}
+          SECURITY_GROUP: ${{ secrets.TALENT_SECURITY_GROUP }}
+          RUNNER_CIDR: ${{ steps.runner.outputs.cidr }}
+        run: python3 -m scripts.wp08_security_group close --security-group-id "$SECURITY_GROUP" --cidr "$RUNNER_CIDR"
+
+      - name: Retain counts and operation receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: journey-tester-reset-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/reset-plan.json
+            ${{ runner.temp }}/reset-receipt.json
+          retention-days: 7
