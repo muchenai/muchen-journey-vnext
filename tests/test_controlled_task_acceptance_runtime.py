@@ -56,6 +56,7 @@ from journey_api.models import (
     User,
     UserStatus,
 )
+from test_course_workspace import identity
 
 
 POLICY = {
@@ -557,28 +558,26 @@ def _client(facts: dict[str, object]) -> TestClient:
     return client
 
 
-def build_synthetic_operator_target() -> dict[str, object]:
+@pytest.fixture
+def approval_signers():
+    signers = {}
+    try:
+        for role in ("PROJECT_OWNER", "NEWCOMER_OPERATIONS_OWNER", "DATA_SECURITY_OWNER", "REVIEWER_OWNER"):
+            signers[role] = identity(ORGANIZATION_ID, Role.OPERATOR, f"合成签署人 {role}")
+        yield signers
+    finally:
+        with SessionLocal.begin() as session:
+            for staff, user_id in signers.values():
+                staff.close()
+                session.get(User, user_id).status = UserStatus.DISABLED
+
+
+def build_synthetic_operator_target(operator_id: uuid.UUID) -> dict[str, object]:
     now = (datetime.now(UTC) - timedelta(seconds=1)).replace(microsecond=123456)
     with SessionLocal() as session:
-        operator = session.scalar(
-            select(User)
-            .join(RoleAssignment, RoleAssignment.user_id == User.id)
-            .where(
-                RoleAssignment.role == Role.OPERATOR,
-                User.organization_id == ORGANIZATION_ID,
-            )
-            .order_by(User.id)
-        )
-        reviewer = session.scalar(
-            select(User)
-            .join(RoleAssignment, RoleAssignment.user_id == User.id)
-            .where(
-                RoleAssignment.role == Role.REVIEWER,
-                User.organization_id == ORGANIZATION_ID,
-            )
-            .order_by(User.id)
-        )
-        assert operator is not None and reviewer is not None
+        operator = session.get(User, operator_id)
+        reviewer = session.get(User, REVIEWER_ID)
+        assert operator.organization_id == reviewer.organization_id == ORGANIZATION_ID
         backup = User(
             id=uuid.uuid4(),
             organization_id=operator.organization_id,
@@ -834,24 +833,23 @@ def test_handoff_acceptance_is_append_only():
         session.rollback()
 
 
-def test_operator_authorization_lifecycle_requires_exact_scope_and_four_role_approvals():
-    target = build_synthetic_operator_target()
-    client = TestClient(app, base_url="http://localhost")
-    headers = {"X-Fixture-Role": "OPERATOR"}
+def test_operator_authorization_lifecycle_requires_exact_scope_and_four_role_approvals(approval_signers):
+    client, operator_id = approval_signers["PROJECT_OWNER"]
+    target = build_synthetic_operator_target(operator_id)
     now = target["now"]
     create = client.post(
         "/api/v1/ops/controlled-task-authorizations",
-        headers={**headers, "Idempotency-Key": f"create-{uuid.uuid4()}"},
+        headers={"Idempotency-Key": f"create-{uuid.uuid4()}"},
         json={
             "authorized_project_ref": "synthetic://ops/newcomer-project",
             "target_journey_version_id": str(target["journey_version_id"]),
             "target_journey_stage_version_id": str(target["stage_id"]),
             "target_task_version_id": str(target["task_id"]),
             "authorization_version": 1,
-            "project_owner_user_id": str(target["operator_id"]),
-            "newcomer_operations_owner_user_id": str(target["operator_id"]),
-            "data_security_owner_user_id": str(target["operator_id"]),
-            "reviewer_owner_user_id": str(target["operator_id"]),
+            "project_owner_user_id": str(approval_signers["PROJECT_OWNER"][1]),
+            "newcomer_operations_owner_user_id": str(approval_signers["NEWCOMER_OPERATIONS_OWNER"][1]),
+            "data_security_owner_user_id": str(approval_signers["DATA_SECURITY_OWNER"][1]),
+            "reviewer_owner_user_id": str(approval_signers["REVIEWER_OWNER"][1]),
             "primary_reviewer_user_id": str(target["reviewer_id"]),
             "backup_reviewer_user_id": str(target["backup_reviewer_id"]),
             "policy_snapshot_ref": "synthetic://policy/ops/v1",
@@ -868,35 +866,33 @@ def test_operator_authorization_lifecycle_requires_exact_scope_and_four_role_app
     authorization_id = authorization["id"]
     submitted = client.post(
         f"/api/v1/ops/controlled-task-authorizations/{authorization_id}/submit-for-approvals",
-        headers={**headers, "Idempotency-Key": f"submit-{uuid.uuid4()}"},
+        headers={"Idempotency-Key": f"submit-{uuid.uuid4()}"},
         json={"expected_revision": 1},
     )
     assert submitted.status_code == 200, submitted.text
     assert submitted.json()["data"]["status"] == "PENDING_APPROVALS"
-    for role in (
-        "PROJECT_OWNER",
-        "NEWCOMER_OPERATIONS_OWNER",
-        "DATA_SECURITY_OWNER",
-        "REVIEWER_OWNER",
-    ):
-        approved = client.post(
-            f"/api/v1/ops/controlled-task-authorizations/{authorization_id}/approvals",
-            headers={**headers, "Idempotency-Key": f"approval-{role}-{uuid.uuid4()}"},
-            json={
-                "expected_authorization_revision": 2,
-                "approval_role": role,
-                "decision": "APPROVE",
-                "expected_scope_sha256": authorization["scope_sha256"],
-                "signature_evidence_ref": f"synthetic://signature/{role}",
-                "signature_evidence_sha256": "e" * 64,
-                "signed_at": now.isoformat(),
-            },
-        )
+    approvals_url = f"/api/v1/ops/controlled-task-authorizations/{authorization_id}/approvals"
+    for role, (signer, signer_id) in approval_signers.items():
+        decision = {
+            "expected_authorization_revision": 2,
+            "approval_role": role,
+            "decision": "APPROVE",
+            "expected_scope_sha256": authorization["scope_sha256"],
+            "signature_evidence_ref": f"synthetic://signature/{role}",
+            "signature_evidence_sha256": "e" * 64,
+            "signed_at": now.isoformat(),
+        }
+        if role == "DATA_SECURITY_OWNER":
+            denied = client.post(approvals_url, headers={"Idempotency-Key": f"wrong-signer-{uuid.uuid4()}"},
+                                 json=decision)
+            assert denied.status_code == 403 and denied.json()["error"]["code"] == "FORBIDDEN"
+        approved = signer.post(approvals_url, headers={"Idempotency-Key": f"approval-{role}-{uuid.uuid4()}"},
+                               json=decision)
         assert approved.status_code == 200, approved.text
-        assert approved.json()["data"]["signer_user_id"] == str(target["operator_id"])
+        assert approved.json()["data"]["signer_user_id"] == str(signer_id)
     activated = client.post(
         f"/api/v1/ops/controlled-task-authorizations/{authorization_id}/activate",
-        headers={**headers, "Idempotency-Key": f"activate-{uuid.uuid4()}"},
+        headers={"Idempotency-Key": f"activate-{uuid.uuid4()}"},
         json={
             "expected_revision": 2,
             "expected_scope_sha256": authorization["scope_sha256"],
@@ -908,14 +904,14 @@ def test_operator_authorization_lifecycle_requires_exact_scope_and_four_role_app
     assert activated.json()["data"]["status"] == "ACTIVE"
     early_expire = client.post(
         f"/api/v1/ops/controlled-task-authorizations/{authorization_id}/expire",
-        headers={**headers, "Idempotency-Key": f"expire-{uuid.uuid4()}"},
+        headers={"Idempotency-Key": f"expire-{uuid.uuid4()}"},
         json={"expected_revision": 3},
     )
     assert early_expire.status_code == 409
     assert early_expire.json()["error"]["code"] == "AUTHORIZATION_NOT_YET_EXPIRED"
     revoked = client.post(
         f"/api/v1/ops/controlled-task-authorizations/{authorization_id}/revoke",
-        headers={**headers, "Idempotency-Key": f"revoke-{uuid.uuid4()}"},
+        headers={"Idempotency-Key": f"revoke-{uuid.uuid4()}"},
         json={
             "expected_revision": 3,
             "reason": "合成机器测试主动撤销，不代表真实 Owner 操作。",
