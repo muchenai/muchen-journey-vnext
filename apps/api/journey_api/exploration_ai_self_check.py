@@ -24,6 +24,7 @@ from journey_api.config import get_settings
 from journey_api.errors import ApiError
 from journey_api.exploration_ai_authorization import authorize_exploration_learner
 from journey_api.exploration_models import ExplorationSelfCheck, ExplorationWork
+from journey_api.exploration_service import completion_mode
 from journey_api.idempotency import canonical_hash
 from journey_api.learner_write_limits import enforce_learner_write_limit
 from journey_api.models import (AISelfCheck, Assignment, AssignmentStatus, Enrollment,
@@ -231,7 +232,7 @@ def _validate_current_assignment(session, actor, row):
         raise ApiError(409, "AI_TASK_STATE_CHANGED", "任务版本、权限或状态已变化，未发表评论，请刷新后重试。")
     published = session.get(PublishedTaskContent, current.task_version_id)
     profile = session.get(ReviewAdminTask, current.task_definition_id, populate_existing=True)
-    if (not published or published.content.get("completionMode") != "assessment"
+    if (not published or completion_mode(published.content) != "assessment"
             or published.content.get("reviewMode") != "ai" or not profile or profile.status == "deleted"):
         raise ApiError(409, "AI_TASK_STATE_CHANGED", "任务已不可自测，未发表评论，请刷新后重试。")
 
@@ -287,7 +288,7 @@ def _mark_superseded(session, source, current_id):
 
 
 def evaluate(session, actor, body, assignment, version, content, key):
-    if content.get("completionMode") != "assessment" or assignment.status not in ACTIVE:
+    if completion_mode(content) != "assessment" or assignment.status not in ACTIVE:
         raise ApiError(409, "INVALID_STATE_TRANSITION", "当前任务不能进行 AI 自测。")
     if content.get("reviewMode") != "ai":
         raise ApiError(409, "AI_NOT_CONFIGURED", "本任务采用人工审核，未开启 AI 自测。")

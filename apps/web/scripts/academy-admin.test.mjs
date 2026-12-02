@@ -156,11 +156,11 @@ test('new course uses one entry and defaults to the reference external-link sour
 test('changing source preserves draft fields and a video selection never leaks into external-link publication', async () => {
   const h=harness(call=>call.method==='GET'?response(snapshot()):response(course({...call.body})));
   await h.store.refresh(); const ui=controllerUi(h.store); ui.openNew();
-  const values={title:'跨来源课程',summary:'说明仍然保留',url:'https://example.com/source',minutes:'25'};
+  const values={title:'跨来源课程',summary:'说明仍然保留',url:'https://example.com/source',hours:'1.25'};
   ui.form(values,['AI 写邮件']).source.emit('change',{target:{value:'video'}});
   let html=ui.controller.render();
   assert.match(html,/<option value="video" selected>内部视频<\/option>/);
-  assert.ok(html.includes('value="跨来源课程"')&&html.includes('说明仍然保留')&&html.includes('value="25"'));
+  assert.ok(html.includes('value="跨来源课程"')&&html.includes('说明仍然保留')&&html.includes('value="1.25"'));
   assert.match(html,/value="AI 写邮件" checked/); assert.match(html,/视频文件 \*/);
   const file=new File(['media'],'remembered.mp4',{type:'video/mp4'});
   ui.form(values,['AI 写邮件']).file.emit('change',{target:{files:[file]}});
@@ -169,7 +169,7 @@ test('changing source preserves draft fields and a video selection never leaks i
   await ui.form(values,['AI 写邮件']).submit();
   const writes=h.calls.filter(call=>call.method!=='GET');
   assert.equal(writes.length,1); assert.equal(writes[0].url,'/api/review-native/academy/courses');
-  assert.equal(writes[0].body.type,'link'); assert.equal(writes[0].body.uploadId,undefined);
+  assert.equal(writes[0].body.minutes,75); assert.equal(writes[0].body.type,'link'); assert.equal(writes[0].body.uploadId,undefined);
   assert.deepEqual(writes[0].body.tags,['AI 写邮件']);
 });
 

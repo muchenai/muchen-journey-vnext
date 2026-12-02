@@ -6,7 +6,7 @@ import { ExplorationLearningMaterial } from "./ExplorationLearningMaterial";
 import { ExplorationLearningActions, ExplorationAssessmentActions, ExplorationAssessmentEntry } from "./ExplorationLearningActions";
 import type { ExplorationTreasures } from "@/lib/exploration-treasures";
 import { isVillageTaskClaimed, type VillageTask, type VillageTaskCommand } from "./useVillageTasks";
-import { canOpenExplorationTask, explorationTaskProgress, explorationStatusLabels, needsExplorationClaim } from "./explorationTaskState";
+import { canOpenExplorationTask, explorationTaskProgress, explorationStatusLabels, hasExplorationReferenceFiles, needsExplorationClaim } from "./explorationTaskState";
 import "./explorationTaskHall.css";
 import "./explorationTaskDetail.css";
 
@@ -248,17 +248,21 @@ export function ExplorationTaskHall({ identity, searchQuery = "", initialTaskId,
   if (selected?.description?.trim()) requirementText.add(selected.description.trim());
   const additionalCriteria = selected?.criteria?.filter(item => !requirementText.has(item.trim())) ?? [];
   const selectedAssessmentHref = selectedMode === "assessment" ? assessmentHref(selected?.assessmentUrl) : null;
-  const taskFileCount = selectedMode === "assessment" ? selected?.taskFiles?.length ?? 0 : 0;
+  const referenceFiles = !!selected && hasExplorationReferenceFiles(selected);
+  const previousTestHref = referenceFiles ? assessmentHref(selected?.assessmentUrl) : null;
+  const taskFileCount = selectedMode === "assessment" || referenceFiles ? selected?.taskFiles?.length ?? 0 : 0;
   const publishedRequirement = selected?.description?.trim() ? selected.description : "";
   const requirementSteps = selected?.requirements?.length ? selected.requirements : selected ? [
-    selectedMode === "learning" ? "阅读本板块材料与说明，完成学习后确认并进入下一板块。"
+    referenceFiles ? "可查看任务文件，点击「完成任务」即可继续。"
+      : selectedMode === "learning" ? "阅读本板块材料与说明，完成学习后确认并进入下一板块。"
       : selectedMode === "checkin" ? "完成签退并进入项目培训群后，勾选确认。"
       : completesOnSubmit(selected) ? "填写作答内容或飞书文档链接，提交后即完成本任务。"
       : taskFileCount ? "完成任务文件中的题目，并提交任务成果或结果文档链接供审核。"
       : "完成测试，并提交测试结果或结果文档链接供审核。",
   ] : [];
   const hasUnreadMaterial = selected?.materials?.some((_, index) => !selected.openedMaterials?.includes(index));
-  const jumpSection = selected && selected.status !== "completed" && selectedMode !== "assessment" && hasUnreadMaterial
+  const jumpSection = referenceFiles && selected?.status !== "completed" ? "ex-detail-files"
+    : selected && selected.status !== "completed" && selectedMode !== "assessment" && hasUnreadMaterial
     ? "ex-detail-learning" : selected && taskFileCount && needsExplorationClaim(selected) ? "ex-detail-files" : "ex-detail-submit";
   function jumpToTask() {
     const section = dialog.current?.querySelector<HTMLElement>(`#${jumpSection}`);
@@ -438,7 +442,7 @@ export function ExplorationTaskHall({ identity, searchQuery = "", initialTaskId,
             <h1 className="extd-title" id="ex-task-detail-title"><span className="extd-station">本站 - {explorationTaskNumber(selected, selectedIndex + 1)}</span>{selected.title}</h1>
             <p className="extd-intro-requirement">{publishedRequirement || requirementSteps.join("\n")}</p>
             <button type="button" className="eotl-continue" aria-controls={jumpSection} onClick={jumpToTask}>
-              {selected.status === "completed" ? "查看完成记录" : selected.status === "pending" || selected.progressionSubmitted ? "查看提交记录" : "继续任务"}<span aria-hidden="true">→</span>
+              {selected.status === "completed" ? "查看完成记录" : referenceFiles ? "查看任务文件" : selected.status === "pending" || selected.progressionSubmitted ? "查看提交记录" : "继续任务"}<span aria-hidden="true">→</span>
             </button>
             <ExplorationTaskProgress completed={completed} total={total} />
           </div>
@@ -463,21 +467,22 @@ export function ExplorationTaskHall({ identity, searchQuery = "", initialTaskId,
             </section>
             <section className="ex-detail-section ex-task-files-section" id="ex-detail-files" aria-labelledby="ex-detail-files-title" tabIndex={-1}>
               <h2 id="ex-detail-files-title"><span aria-hidden="true">03</span>任务文件 <small>{taskFileCount} 份</small></h2>
-              {taskFileCount > 0 ? needsExplorationClaim(selected)
+              {taskFileCount > 0 ? !referenceFiles && needsExplorationClaim(selected)
                 ? <div className="ex-claim-section"><button type="button" className="module-primary" disabled={taskBusy}
                     onClick={() => void act(selected, "claim")}>{taskBusy ? "正在准备…" : "开始任务，查看任务文件 →"}</button></div>
                 : <ul className="ex-materials">{selected.taskFiles?.map((material, index) =>
                     <ExplorationLearningMaterial key={`${selected.id}:${selected.versionId}:task:${index}:${material.name}`}
-                      taskId={selected.id} index={index} material={material} group="task" />)}</ul>
+                      taskId={selected.id} index={index} material={material} group="task" previewMedia={!referenceFiles} />)}</ul>
                 : !selectedAssessmentHref && <p className="extd-empty">本任务暂无任务文件。</p>}
+              {previousTestHref && <a href={previousTestHref} target="_blank" rel="noopener noreferrer">查看原测试链接 ↗</a>}
               {selectedMode === "assessment" && selectedAssessmentHref && <ExplorationAssessmentEntry url={selected.assessmentUrl} onStart={needsExplorationClaim(selected) ? () => { void act(selected, "claim"); } : undefined} />}
             </section>
             <section className="ex-detail-section ex-submit-section" id="ex-detail-submit" aria-labelledby="ex-detail-submit-title" tabIndex={-1}>
-              <h2 id="ex-detail-submit-title"><span aria-hidden="true">04</span>提交任务</h2>
+              <h2 id="ex-detail-submit-title"><span aria-hidden="true">04</span>{referenceFiles ? "完成任务" : "提交任务"}</h2>
               <div className="ex-detail-meta"><TaskStatus task={selected} /><span>
                 {selectedMode === "learning" ? "阅读学习" : selectedMode === "checkin" ? "培训签退" : completesOnSubmit(selected) ? "提交即完成" : selected.review || "人工审核"}
               </span></div>
-              {selected.feedback && <section ref={feedback} className="ex-review-feedback" tabIndex={-1} aria-label={selected.feedback.source === "SUBMISSION" ? "成果提交记录" : "任务反馈"} data-decision={selected.feedback.decision}><strong>{selected.feedback.source === "SUBMISSION" ? selected.assessmentProgressionOnSubmit && selected.status !== "completed" ? "历史成果已提交" : "成果已提交 · 任务已完成" : ["PASS", "APPROVE"].includes(selected.feedback.decision) ? "审核通过 · 这一步完成了" : "审核反馈 · 期待你的进一步完善"}</strong><p>{selected.feedback.text}</p><time>{new Date(selected.feedback.at).toLocaleString("zh-CN")}</time></section>}
+              {selected.feedback && <section ref={feedback} className="ex-review-feedback" tabIndex={-1} aria-label={selected.feedback.source === "SUBMISSION" ? "成果提交记录" : "任务反馈"} data-decision={selected.feedback.decision}><strong>{referenceFiles ? "历史任务记录" : selected.feedback.source === "SUBMISSION" ? selected.assessmentProgressionOnSubmit && selected.status !== "completed" ? "历史成果已提交" : "成果已提交 · 任务已完成" : ["PASS", "APPROVE"].includes(selected.feedback.decision) ? "审核通过 · 这一步完成了" : "审核反馈 · 期待你的进一步完善"}</strong><p>{selected.feedback.text}</p><time>{new Date(selected.feedback.at).toLocaleString("zh-CN")}</time></section>}
               {selectedMode === "assessment" ? <ExplorationAssessmentActions key={`${selected.id}:${selected.status}`} task={selected} answer={answer}
                     busy={taskBusy} savedMessage={savedMessage} actionsContainer={actionsContainer} hasNext={!!followingTask}
                     onContinue={() => void continueAfterReceipt(selected)} onAnswer={updateAnswer}

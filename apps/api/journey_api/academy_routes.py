@@ -1,4 +1,5 @@
 """Real AI Academy publication and learning; media never depends on browser storage."""
+import base64
 import hashlib
 import math
 import re
@@ -14,6 +15,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from journey_api.video_posters import video_poster
 from journey_api.video_limits import MAX_VIDEO_SIZE, VIDEO_TYPES, media_signature
 from journey_api.academy_models import AcademyCourse, AcademyLearningRecord, AcademyVideo, AcademyVideoChunk
 from journey_api.academy_covers import cached_course_cover, course_cover_processing, ensure_course_cover, source_fingerprint
@@ -21,7 +23,7 @@ from journey_api.auth import Actor, get_actor, get_company_learner_actor
 from journey_api.db import SessionLocal, get_db
 from journey_api.errors import ApiError
 from journey_api.identity import add_audit
-from journey_api.models import Role, User
+from journey_api.models import AccountLearningRound, CompletionCode, Role, User
 from journey_api.review_admin_access import require_publisher, require_super
 from journey_api.review_admin_routes import envelope
 
@@ -105,7 +107,7 @@ def public_conditions():
 
 
 def course_row(session, actor, course_id, *, public=False, lock=False):
-    query = select(AcademyCourse).where(AcademyCourse.id == course_id,
+    query = select(AcademyCourse).where(AcademyCourse.id == course_id, AcademyCourse.visibility != "deleted",
                                       AcademyCourse.organization_id == actor.organization_id)
     if public:
         query = query.where(*public_conditions())
@@ -122,7 +124,7 @@ def check_revision(row, revision):
         fail('内容已被更新，请刷新后重试。', 409)
 
 
-def course_view(row, record=None, *, share=False, staff=False):
+def course_view(row, record=None, *, share=False, staff=False, link_times=None):
     data = dict(row.content)
     data.update(id=str(row.id), type=row.kind, courseId=str(row.id), revision=row.revision,
                 author={'id': str(row.author_id), 'name': row.content.get('authorName', '学员')},
@@ -130,6 +132,7 @@ def course_view(row, record=None, *, share=False, staff=False):
                 createdAt=iso(row.created_at), updatedAt=iso(row.updated_at), demo=False,
                 linkState='active', category='员工实践' if row.kind == 'share' else '视频课程' if row.kind == 'video' else 'AI 学习')
     data.pop('authorName', None)
+    data.pop('customPoster', None)
     scope = 'ops' if staff else 'me'
     data['coverUrl'] = f'/api/v1/{scope}/academy/courses/{row.id}/cover?source={source_fingerprint(row)}'
     if share:
@@ -144,7 +147,18 @@ def course_view(row, record=None, *, share=False, staff=False):
                 saved=record.favorite if record else False,
                 seconds=record.seconds if record else 0,
                 duration=record.duration if record else 0)
+    if not staff and not share:
+        from journey_api.course_link_time import study_metrics
+        started = bool(record and (record.seconds or record.progress or record.completed))
+        data.update(study_metrics(link_times or {}, watched=data["seconds"] if row.kind == "video" else 0,
+            completed=data["completed"], started=started, updated=iso(record.updated_at) if started else None))
     return data
+
+
+def learner_course_view(session, actor, row, record):
+    from journey_api.course_link_time import link_totals
+    timers = link_totals(session, actor.organization_id, "legacy", [row.id], [actor.id])
+    return course_view(row, record, link_times=timers.get((row.id, actor.id, 0)))
 
 
 class Command(BaseModel):
@@ -160,6 +174,7 @@ class CourseCreate(Command):
     minutes: float = Field(default=15, gt=0, le=43200, allow_inf_nan=False)
     tags: list[str] = Field(default_factory=list, max_length=20)
     uploadId: uuid.UUID | None = None
+    poster: str | None = Field(default=None, max_length=128000)
 
 
 class CourseUpdate(Command):
@@ -171,6 +186,7 @@ class CourseUpdate(Command):
     minutes: float | None = Field(default=None, gt=0, le=43200, allow_inf_nan=False)
     tags: list[str] | None = Field(default=None, max_length=20)
     uploadId: uuid.UUID | None = None
+    poster: str | None = Field(default=None, max_length=128000)
 
 
 class Visibility(Command):
@@ -226,7 +242,8 @@ def add_video_metadata(data, video):
 @admin_router.get('')
 def admin_listing(request: Request, actor: Actor = Depends(get_actor), session: Session = Depends(get_db)):
     require_publisher(session, actor)
-    rows = list(session.scalars(select(AcademyCourse).where(AcademyCourse.organization_id == actor.organization_id)
+    rows = list(session.scalars(select(AcademyCourse).where(AcademyCourse.organization_id == actor.organization_id,
+                               AcademyCourse.visibility != "deleted")
                                .order_by(AcademyCourse.created_at.desc(), AcademyCourse.id)))
     courses = [course_view(row, staff=True) for row in rows if row.kind != 'share' or row.review_status == 'approved']
     shares = [course_view(row, share=True, staff=True) for row in rows if row.kind == 'share']
@@ -240,10 +257,12 @@ def admin_listing(request: Request, actor: Actor = Depends(get_actor), session: 
 def create_course(command: CourseCreate, request: Request, background_tasks: BackgroundTasks, actor: Actor = Depends(get_actor), session: Session = Depends(get_db)):
     require_super(session, actor)
     data = metadata(command.model_dump(), external=command.type != 'video')
+    if command.poster:
+        data['customPoster'] = video_poster(command.poster)
     course_id = command.id or uuid.uuid4()
     existing = session.get(AcademyCourse, course_id)
     if existing:
-        if (existing.organization_id != actor.organization_id or existing.author_id != actor.id or existing.kind != command.type
+        if (existing.visibility == 'deleted' or existing.organization_id != actor.organization_id or existing.author_id != actor.id or existing.kind != command.type
             or any(existing.content.get(k) != v for k, v in data.items()) or existing.video_id != command.uploadId):
             fail('创建请求已使用，请刷新后重试。', 409)
         return envelope(request, course_view(existing, staff=True))
@@ -278,6 +297,10 @@ def update_course(course_id: uuid.UUID, command: CourseUpdate, request: Request,
     if command.type is not None and command.type != row.kind:
         fail('不能更改课程内容类型。')
     data = metadata(command.model_dump(exclude_unset=True), row.content, external=row.kind != 'video')
+    if 'poster' in command.model_fields_set or (command.uploadId and command.uploadId != row.video_id):
+        data.pop('customPoster', None)
+        if command.poster:
+            data['customPoster'] = video_poster(command.poster)
     if command.uploadId and row.kind != 'video':
         fail('外链课程不能绑定视频。')
     if command.uploadId and command.uploadId != row.video_id:
@@ -296,6 +319,24 @@ def update_course(course_id: uuid.UUID, command: CourseUpdate, request: Request,
     if previous_source != source_fingerprint(row):
         background_tasks.add_task(ensure_course_cover, row.id, source_fingerprint(row))
     return envelope(request, course_view(row, staff=True))
+
+
+class CourseDeletion(Command):
+    expected_revision: int = Field(ge=1)
+
+
+@admin_router.post('/courses/{course_id}/delete')
+def delete_course(course_id: uuid.UUID, command: CourseDeletion, request: Request,
+                  actor: Actor = Depends(get_actor), session: Session = Depends(get_db)):
+    require_super(session, actor)
+    row = course_row(session, actor, course_id, lock=True)
+    check_revision(row, command.expected_revision)
+    row.visibility = 'deleted'
+    row.revision += 1
+    row.updated_at = now()
+    audit(session, request, actor, 'ACADEMY_COURSE_DELETED', row.id)
+    session.commit()
+    return envelope(request, {'id': str(course_id)})
 
 
 @admin_router.post('/courses/{course_id}/visibility')
@@ -343,16 +384,33 @@ def review_share(course_id: uuid.UUID, command: Review, request: Request, backgr
     return envelope(request, course_view(row, share=True, staff=True))
 
 
+def share_author_ids(session: Session, principal: Actor):
+    """Shares are authored by a person. Older versions attributed them to the active learning record."""
+    authors = {principal.id}
+    authors.update(session.scalars(select(CompletionCode.user_id).where(
+        CompletionCode.organization_id == principal.organization_id,
+        CompletionCode.migrated_to_user_id == principal.id, CompletionCode.used_at.is_not(None))))
+    editions = session.execute(select(AccountLearningRound.owner_id, AccountLearningRound.previous_owner_id).where(
+        AccountLearningRound.organization_id == principal.organization_id,
+        AccountLearningRound.principal_id == principal.id))
+    for owner_id, previous_owner_id in editions:
+        authors.update((owner_id, previous_owner_id))
+    return authors
+
+
 @learner_router.get('')
-def learner_listing(request: Request, actor: Actor = Depends(get_company_learner_actor), session: Session = Depends(get_db)):
+def learner_listing(request: Request, actor: Actor = Depends(get_company_learner_actor), session: Session = Depends(get_db),
+                    principal: Actor = Depends(get_actor)):
     rows = list(session.scalars(select(AcademyCourse).where(AcademyCourse.organization_id == actor.organization_id,
         *public_conditions()).order_by(AcademyCourse.created_at.desc(), AcademyCourse.id)))
     records = {r.course_id: r for r in session.scalars(select(AcademyLearningRecord).where(
         AcademyLearningRecord.organization_id == actor.organization_id, AcademyLearningRecord.user_id == actor.id))}
-    courses = [course_view(row, records.get(row.id)) for row in rows]
+    from journey_api.course_link_time import link_totals
+    timers = link_totals(session, actor.organization_id, "legacy", [r.id for r in rows], [actor.id])
+    courses = [course_view(row, records.get(row.id), link_times=timers.get((row.id, actor.id, 0))) for row in rows]
     shares = [course_view(row, share=True) for row in session.scalars(select(AcademyCourse).where(
-        AcademyCourse.organization_id == actor.organization_id, AcademyCourse.kind == 'share',
-        AcademyCourse.author_id == actor.id).order_by(AcademyCourse.created_at.desc()))]
+        AcademyCourse.organization_id == actor.organization_id, AcademyCourse.kind == 'share', AcademyCourse.visibility != 'deleted',
+        AcademyCourse.author_id.in_(share_author_ids(session, principal))).order_by(AcademyCourse.created_at.desc()))]
     from journey_api.course_workspace_routes import learner_catalog
     workspace = learner_catalog(session, actor, "academy")
     courses = workspace["courses"] + courses
@@ -367,18 +425,19 @@ def learner_listing(request: Request, actor: Actor = Depends(get_company_learner
 def learner_course(course_id: uuid.UUID, request: Request, actor: Actor = Depends(get_company_learner_actor), session: Session = Depends(get_db)):
     row = course_row(session, actor, course_id, public=True)
     record = session.get(AcademyLearningRecord, (actor.organization_id, actor.id, row.id))
-    return envelope(request, course_view(row, record))
+    return envelope(request, learner_course_view(session, actor, row, record))
 
 
-@learner_router.post('/shares')
-def submit_share(command: ShareCreate, request: Request, actor: Actor = Depends(get_company_learner_actor), session: Session = Depends(get_db)):
+@learner_router.post('/shares', dependencies=[Depends(get_company_learner_actor)])
+def submit_share(command: ShareCreate, request: Request, actor: Actor = Depends(get_actor), session: Session = Depends(get_db)):
     # Serialize a learner's repeated submit request so its stable ID is idempotent.
     session.scalar(select(User.id).where(User.id == actor.id, User.organization_id == actor.organization_id).with_for_update())
     data = metadata(command.model_dump())
     share_id = command.id or uuid.uuid4()
     existing = session.get(AcademyCourse, share_id)
     if existing:
-        if (existing.organization_id != actor.organization_id or existing.author_id != actor.id or existing.kind != 'share'
+        if (existing.organization_id != actor.organization_id or existing.kind != 'share'
+            or existing.author_id not in share_author_ids(session, actor)
             or any(existing.content.get(k) != v for k, v in data.items())):
             fail('提交请求已使用，请刷新后重试。', 409)
         return envelope(request, course_view(existing, share=True))
@@ -392,11 +451,11 @@ def submit_share(command: ShareCreate, request: Request, actor: Actor = Depends(
     return envelope(request, course_view(row, share=True))
 
 
-@learner_router.patch('/shares/{course_id}')
+@learner_router.patch('/shares/{course_id}', dependencies=[Depends(get_company_learner_actor)])
 def resubmit_share(course_id: uuid.UUID, command: CourseUpdate, request: Request,
-                   actor: Actor = Depends(get_company_learner_actor), session: Session = Depends(get_db)):
+                   actor: Actor = Depends(get_actor), session: Session = Depends(get_db)):
     row = course_row(session, actor, course_id, lock=True)
-    if row.kind != 'share' or row.author_id != actor.id:
+    if row.kind != 'share' or row.author_id not in share_author_ids(session, actor):
         fail('分享不存在。', 404)
     check_revision(row, command.expected_revision)
     if row.review_status != 'rejected':
@@ -457,7 +516,7 @@ def progress(course_id: uuid.UUID, command: Progress, request: Request,
     record.progress = 100 if record.completed else max(record.progress, round(current_progress, 2))
     record.updated_at = now()
     session.commit()
-    return envelope(request, course_view(row, record))
+    return envelope(request, learner_course_view(session, actor, row, record))
 
 
 class UploadCreate(Command):
@@ -636,9 +695,14 @@ def cover_response(session, actor, course_id, request, *, public):
     headers = {'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'}
     if requested_source is not None and requested_source != fingerprint:
         return Response(status_code=404, headers=headers)
+    manual = course.content.get("customPoster")
     # Optional network/media work must not hold the request's read transaction.
     session.rollback()
-    cached = cached_course_cover(course_id, fingerprint)
+    if manual:
+        image = base64.b64decode(manual.split(',', 1)[1])
+        cached = (image, hashlib.sha256(image).hexdigest())
+    else:
+        cached = cached_course_cover(course_id, fingerprint)
     if cached is None and request.method != 'HEAD':
         ensure_course_cover(course_id, fingerprint)
         cached = cached_course_cover(course_id, fingerprint)

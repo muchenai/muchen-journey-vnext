@@ -460,7 +460,7 @@ def test_concurrent_same_request_calls_model_once_and_returns_saved_attempt(expl
 
 def test_reference_or_resolved_wiki_alias_cannot_receive_answer_comments(exploration, ai):
     documents, reviewer = ai
-    learner, task = claimed(exploration, taskFiles=[dict(id="ref", name="题目文件", type="link", url=REFERENCE)])
+    learner, task = claimed(exploration, materials=[dict(id="ref", name="参考材料", type="link", url=REFERENCE)])
     for answer in [REFERENCE, "https://answers.feishu.cn/wiki/ReferenceAlias1234"]:
         result = assert_ok(check(learner, task, answer))["record"]
         assert result["status"] == "FAILED" and "参考材料" in result["errorMessage"]
@@ -516,7 +516,7 @@ def test_read_failures_identify_phase_without_exposing_private_exception(
         exploration, ai, monkeypatch, caplog, method, stage, label, unexpected):
     documents, reviewer = ai
     learner, task = claimed(exploration,
-        taskFiles=[dict(id="reference", name="课程题目", type="link", url=REFERENCE)])
+        materials=[dict(id="reference", name="课程参考材料", type="link", url=REFERENCE)])
     if method == "original_reply":
         assert assert_ok(check(learner, task, ANSWER))["record"]["status"] == "COMPLETED"
         with SessionLocal.begin() as session:

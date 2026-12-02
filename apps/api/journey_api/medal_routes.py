@@ -11,6 +11,7 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 from journey_api.auth import Actor, get_actor, get_company_learner_actor, get_learner_actor, inherited_learner_ids, require_company_learner, require_role
 from journey_api.db import get_db
+from journey_api.account_learning_owner import current_round
 from journey_api.errors import ApiError
 from journey_api.models import ExternalIdentity, IdentitySession, User, UserStatus, Role
 from journey_api.identity import add_audit
@@ -18,7 +19,7 @@ from journey_api.management_access_models import MallPointExchange
 from journey_api.review_admin_models import MedalDefinition, MedalRedemption
 from journey_api.review_admin_access import require_publisher
 from journey_api.review_admin_routes import envelope, audit
-from journey_api.novice_economy import POINT_TYPES, XP_PER_MALL_POINT, wallet, growth_history, mall_exchange_available, medal_redemptions_query
+from journey_api.novice_economy import POINT_TYPES, XP_PER_MALL_POINT, wallet, growth_history, mall_exchange_available, owned_exchanges
 from journey_api.medal_catalog import BADGE_ARTWORKS
 
 router = APIRouter(prefix="/api/v1")
@@ -185,9 +186,9 @@ def exchange_mall_points(command: ExchangeMallPoints, request: Request,
         raise ApiError(403, "COMPANY_ACCOUNT_REQUIRED", "请用公司认证的飞书账号进行登录和使用")
     owner = inherited_learner_ids(session, actor.organization_id, [actor.id]).get(actor.id, actor.id)
     balance = wallet(session, replace(actor, id=owner))
-    exchange = session.scalar(select(MallPointExchange).where(
-        MallPointExchange.organization_id == actor.organization_id,
-        MallPointExchange.user_id == actor.id, MallPointExchange.request_key == request_key))
+    receipt_owner = owner if current_round(session, actor.organization_id, actor.id) else actor.id
+    exchange = session.scalar(owned_exchanges(session, MallPointExchange, replace(actor, id=owner)).where(
+        MallPointExchange.request_key == request_key).order_by(MallPointExchange.created_at).limit(1))
     if exchange:
         if exchange.points != command.points:
             raise ApiError(409, "IDEMPOTENCY_KEY_REUSED", "此兑换请求已用于其他数量，请重新确认。")
@@ -195,7 +196,7 @@ def exchange_mall_points(command: ExchangeMallPoints, request: Request,
         cost = command.points * XP_PER_MALL_POINT
         if cost > balance["availableXp"]:
             raise ApiError(409, "INSUFFICIENT_XP", "可兑换经验不足，请核对兑换数量。")
-        exchange = MallPointExchange(organization_id=actor.organization_id, user_id=actor.id,
+        exchange = MallPointExchange(organization_id=actor.organization_id, user_id=receipt_owner,
                                      request_key=request_key, points=command.points, spent_xp=cost)
         session.add(exchange)
         session.flush()
@@ -218,7 +219,7 @@ def learner_catalog(request: Request, actor: Actor=Depends(get_company_learner_a
         MedalDefinition.organization_id == actor.organization_id,
         MedalDefinition.content["status"].as_string() == "published")
         .order_by(MedalDefinition.created_at, MedalDefinition.id)).all()
-    records = session.scalars(medal_redemptions_query(actor)
+    records = session.scalars(owned_exchanges(session, MedalRedemption, actor)
         .order_by(MedalRedemption.created_at.desc(), MedalRedemption.id)).all()
     # Keep owned medals visible even after delisting, using the redemption snapshot.
     owned = [dict(**r.content, id=str(r.id), medalId=str(r.medal_id),
@@ -229,12 +230,13 @@ def learner_catalog(request: Request, actor: Actor=Depends(get_company_learner_a
 class RedeemMedal(BaseModel):
     expected_revision: int = Field(ge=1)
 
+
 @router.post("/me/novice/medals/{medal_id}/redeem")
 def redeem(medal_id: uuid.UUID, command: RedeemMedal, request: Request,
            actor: Actor=Depends(get_company_learner_actor), session: Session=Depends(get_db)):
     require_role(actor, Role.LEARNER)
     session.scalar(select(User.id).where(User.id == actor.id).with_for_update())
-    previous = session.scalar(medal_redemptions_query(actor).where(MedalRedemption.medal_id == medal_id)
+    previous = session.scalar(owned_exchanges(session, MedalRedemption, actor).where(MedalRedemption.medal_id == medal_id)
                               .order_by(MedalRedemption.created_at, MedalRedemption.id).limit(1))
     if previous: return envelope(request, dict(alreadyRedeemed=True, id=str(previous.id)))
     medal = session.scalar(select(MedalDefinition).where(MedalDefinition.id == medal_id,

@@ -64,7 +64,7 @@ export function VillageTaskMaterials({ task }: { task: VillageTask }) {
     {material.type === "file" || material.type === "image"
       ? material.url.endsWith("&stream=1")
         ? <div className="village-material-download">
-            <video controls playsInline preload="none" style={{maxWidth:"100%"}} src={material.url + "&inline=1"} aria-label={material.name} />
+            <video poster={material.poster || undefined} controls playsInline preload="none" style={{maxWidth:"100%"}} src={material.url + "&inline=1"} aria-label={material.name} />
             <a className="module-cyan" href={material.url} download={material.name}>{material.name} ↓</a>
           </div>
         : <MaterialDownload taskId={task.id} index={index} name={material.name} />

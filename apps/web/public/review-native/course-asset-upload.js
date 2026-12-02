@@ -38,6 +38,7 @@ async function upload(file, purpose, onProgress) {
   }
 }
 
+export const uploadAssessmentAsset = (file,onProgress) => upload(file,'coursework',onProgress);
 export const uploadCourseAsset = (file,onProgress) => upload(file,'course',onProgress);
 export async function uploadTaskVideo(file,camp,onProgress) {
   const {id,name,type,url,mime,size} = await upload(file,camp,onProgress);

@@ -15,7 +15,7 @@ from journey_api.config import get_settings
 from journey_api.db import SessionLocal, engine
 from journey_api.fixtures import ORGANIZATION_ID
 from journey_api.identity import CSRF_COOKIE, SESSION_COOKIE, credential_hash
-from journey_api.models import ExternalIdentity, IdentitySession, Organization, Role, RoleAssignment, User, UserStatus
+from journey_api.models import AccountLearningRound, CompletionCode, ExternalIdentity, IdentitySession, Organization, Role, RoleAssignment, User, UserStatus
 from journey_api.review_admin_models import ReviewAdminAccess
 from test_exploration_review_access import administrator
 from test_reviewer_workbench import client_for, client_for_linked_reviewer, create_linked_reviewer
@@ -190,6 +190,51 @@ def test_slow_video_consumer_does_not_hold_database_connection(academy):
                 await iterator.aclose()
 
         asyncio.run(consume_slowly())
+
+
+def test_shares_keep_their_author_through_migration_and_learning_resets(academy):
+    staff, learner = academy
+    other = academy_learner()
+    principal = uuid.UUID(assert_ok(learner[0].get('/api/v1/session'))['user_id'])
+    payload = dict(id=str(uuid.uuid4()), title='工作流复盘', summary='记录核对来源的方法',
+                   url='https://example.com/workflow', tags=[TAGS[0]])
+    share = assert_ok(write(learner, 'post', ME + '/shares', payload))
+    old_phone = uuid.uuid4()
+    with SessionLocal.begin() as session:
+        # Older versions wrote a migrated corporate learner's shares on the retired phone record.
+        session.add(User(id=old_phone, organization_id=ORGANIZATION_ID, display_name='迁移前',
+                         status=UserStatus.DISABLED))
+        session.flush()
+        now = datetime.now(UTC)
+        session.add(CompletionCode(id=uuid.uuid4(), organization_id=ORGANIZATION_ID, user_id=old_phone,
+            code_hash=uuid.uuid4().hex, code_ciphertext='test', code_hint='TEST', expires_at=now,
+            used_at=now, migrated_to_user_id=principal))
+        session.get(AcademyCourse, uuid.UUID(share['id'])).author_id = old_phone
+
+    path = f'/api/v1/review-admin/account-reset/accounts/{principal}'
+    def reset():
+        preview = assert_ok(staff[0].get(path + '/preview'))
+        assert_ok(staff[0].post(path + '/reset', headers={
+            'X-CSRF-Token': staff[1], 'Idempotency-Key': str(uuid.uuid4()),
+        }, json={'previewToken': preview['previewToken'], 'confirmedAccountId': str(principal)}))
+
+    assert assert_ok(write(learner, 'post', ME + '/shares', payload))['id'] == share['id']
+    reset()
+    newer = assert_ok(write(learner, 'post', ME + '/shares', {**payload, 'id': str(uuid.uuid4())}))
+    with SessionLocal.begin() as session:
+        current_owner = session.scalar(select(AccountLearningRound.owner_id).where(
+            AccountLearningRound.principal_id == principal, AccountLearningRound.ended_at.is_(None)))
+        assert current_owner != principal and session.get(User, current_owner).status == UserStatus.DISABLED
+        newer_course = session.get(AcademyCourse, uuid.UUID(newer['id']))
+        assert newer_course.author_id == principal
+        newer_course.author_id = current_owner  # A share attributed to a previous learning round.
+    reset()
+    rejected = assert_ok(write(staff, 'post', OPS + '/shares/' + share['id'] + '/review',
+        dict(expected_revision=1, decision='rejected', reason='补充来源')))
+    update = dict(expected_revision=rejected['revision'], summary='已补充可验证的来源说明')
+    assert {s['id'] for s in assert_ok(learner[0].get(ME))['shares']} == {share['id'], newer['id']}
+    assert write(other, 'patch', ME + '/shares/' + share['id'], update).status_code == 404
+    assert assert_ok(write(learner, 'patch', ME + '/shares/' + share['id'], update))['status'] == 'pending'
 
 
 def test_share_review_rejection_resubmit_and_approval_publishes(academy):

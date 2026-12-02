@@ -1,12 +1,14 @@
+import { estimatedTime } from "./learning-duration.js";
 import {createKnowledgeStore} from './knowledge-store.js?v=20261103-module-publication';
 import {createKnowledgeController} from './knowledge.js?v=20261103-module-publication';
 import {createGuildStore} from './guild-store.js?v=20261028-server';
 import {createGuildController} from './guild.js?v=20261028-server';
-import {createPublicationReviewController} from './publication-review.js?v=20261127-task-management';
+import {createPublicationReviewController} from './publication-review.js?v=20261202-file-tasks-reviews';
 import { createTaskWorkflow, isTaskUpdate } from './task-workflow.js?v=20261127-member-publication';
 import {createMedalsApi} from './medals-api.js?v=20261028-publication-local';
 import {createMedalsController} from './medals.js?v=20261103-badge-layout-fix';
-import { confirmPublicationFields, renderPublishMaterials } from './publish-materials.js';
+import { confirmPublicationFields, renderPublishMaterials } from './publish-materials.js?v=20261202-file-tasks-reviews';
+import {chooseVideoFrame} from './video-frame.js';
 import {isUploadVideo, uploadTaskVideo} from './course-asset-upload.js';
 import { uploadExplorationMaterial, localMaterialUrl, materialSizeLabel, materialImagePreviewUrl, materialVideoPreviewUrl } from './exploration-material-files.js';
 import { hasTransferredFiles, transferredFiles, normalizeLearningMaterialFile, isMaterialPasteTarget } from './material-upload-input.js';
@@ -14,23 +16,25 @@ import { normalizeRubricFile } from './rubric-materials.js?v=20261118-document-r
 import {rubricScoreTotal, rubricDimensionErrors} from './rubric-policy.js?v=20261118-document-rubric';
 import {createRubricLinkEditor, renderRubricAttachments} from './rubric-link-editor.js?v=20261118-answer-link';
 import { nextExplorationOrder, isPinnedExplorationTask, explorationDisplayOrder } from './exploration-order.js';
-import { EXPLORATION_COMPLETION_MODES, explorationCompletionMode, requiresTaskAssessment, taskCompletionLabel, explorationTaskFiles, explorationTaskResourceErrors, taskResourceLinks } from './exploration-completion.js';
-import { BADGES, DIFFICULTY_PRESETS, REVIEW_CAMPS, getReviewCamp, getSubmissionStatus, applyDifficultyPreset, normalizeBadgeWeights, escapeHtml as e, icon, rewardBreakdown, validateBadgeWeights, validateTask } from './core.js?v=20261118-document-rubric';
+import { EXPLORATION_COMPLETION_MODES, explorationCompletionMode, requiresTaskAssessment, taskCompletionLabel, supportsExplorationTaskFiles, explorationTaskFiles, explorationTaskResourceErrors, taskResourceLinks } from './exploration-completion.js?v=20261202-file-tasks-reviews';
+import { BADGES, DIFFICULTY_PRESETS, REVIEW_CAMPS, getReviewCamp, getSubmissionStatus, applyDifficultyPreset, normalizeBadgeWeights, escapeHtml as e, icon, rewardBreakdown, validateBadgeWeights, validateTask } from './core.js?v=20261202-file-tasks-reviews';
 import {canEditTask} from './task-publication-access.js?v=20261127-task-management';
-import { ApiStore, newDraft, createJourneyService, request } from './native-api.js?v=20261127-task-management';
+import { ApiStore, newDraft, createJourneyService, request } from './native-api.js?v=20261202-file-tasks-reviews';
 import { createSandboxController } from './sandbox.js?v=20261118-document-rubric';
 import { renderReview, bindReview, openSubmission } from './review.js?v=20261026-passed-tab';
-import { renderLibrary, bindLibrary, openTask } from './library.js?v=20261127-task-management';
+import { renderLibrary, bindLibrary, openTask, getLibraryCamp } from './library.js?v=20261202-file-tasks-reviews';
+import { learnerPortalHref } from './learner-links.js';
 import { openCertificationCenter } from './certification-center.js?v=20261127-member-publication';
-import { createAcademyWorkspace } from './academy-workspace.js?v=20261127-task-management';
+import { openAccountReset } from './account-reset.js';
+import { createAcademyWorkspace } from './academy-workspace.js?v=20261202-homework-publisher-filter';
 import { bindOfflineExperience } from './offline-experience.js?v=20261126-single';
 import { renderVillagePublishType } from './publish-content-type.js?v=20261126-task-delivery';
-import { isInviteLoggedIn, getCurrentInviteUser, clearInviteSession, renderInviteLogin, bindInviteLogin, onInviteSessionChange } from './native-api.js?v=20261127-task-management';
-import { createAcademyStore } from './native-api.js?v=20261127-task-management';
+import { isInviteLoggedIn, getCurrentInviteUser, clearInviteSession, renderInviteLogin, bindInviteLogin, onInviteSessionChange } from './native-api.js?v=20261202-file-tasks-reviews';
+import { createAcademyStore } from './native-api.js?v=20261202-file-tasks-reviews';
 import { createAcademyController } from './academy.js?v=20261105-sources';
 
 import {taskCategoryOptions, departmentLabel, isTaskCategory} from './publishing-departments.js';
-import { createMaterialEditor } from './material-editor.js';
+import { createMaterialEditor } from './material-editor.js?v=20261202-file-tasks-reviews';
 import { isMaterialLink } from './material-validation.js';
 import { TASK_FIELD_LIMITS, taskFieldLength, taskIssue, taskSummaryLabel, taskSummaryServerIssue, validateTaskFieldLimits } from './task-field-limits.js';
 import { bindFieldFeedback, clearFieldError, showFieldError } from './field-feedback.js';
@@ -47,21 +51,24 @@ const villagePublishPage = 'publish/village-courses';
 const legacyTaskPage = 'publish/saved-task';
 function initialPage() {
   const hash = location.hash.slice(1);
+  const url = new URL(location.href);
   if (hash === 'experience' && store.capabilities?.canGrantExperience !== true) {
-    const url = new URL(location.href);
     url.hash = 'review';
     url.searchParams.delete('demo');
     history.replaceState(null, '', url);
     return 'review';
   }
-  if (hash.startsWith('medals')) return 'medals';
+  if (['medals','medals/artworks','medals/records'].includes(hash)) return 'medals';
   if (hash === legacyTaskPage) return 'publish';
   if (['village-courses',villagePublishPage,villagePublishPage+'/list'].includes(hash)) return villagePublishPage;
   const pages = ['publish','review','publications','library','knowledge','guild','academy','experience'];
-  const target = pages.includes(hash) ? hash : 'publish';
-  const draft = store.data.draft;
-  if (target === 'publish' && (draft.title || draft.summary || store.getTask(draft.id))) return 'publish';
-  return target === 'publish' && getReviewCamp({},store.data.draft)==='novice' ? villagePublishPage : target;
+  if (pages.includes(hash)) return hash;
+  let target='publish';
+  if (!hash && url.searchParams.get('review')) target='review';
+  else if (!hash && ['homework','completions'].includes(url.searchParams.get('section'))) target='academy';
+  url.hash=target;
+  history.replaceState(null,'',url);
+  return target;
 }
 let page = initialPage();
 let publishCamp = page === villagePublishPage ? 'novice' : getReviewCamp({},store.data.draft);
@@ -150,6 +157,7 @@ function closeModal() {
   document.body.classList.remove('modal-open');
   if (returnFocus?.isConnected) returnFocus.focus?.();
   else if (returnFocus?.id === 'cert-btn') $('#cert-btn')?.focus();
+  else if (returnFocus?.id === 'account-reset-btn') $('#account-reset-btn')?.focus();
 }
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') closeModal();
@@ -163,13 +171,14 @@ document.addEventListener('keydown', event => {
 function navigate(next, courseAction, keepPosition = false) {
   if(next==='experience' && store.capabilities?.canGrantExperience!==true)next='review';
   if(next==='publish' && courseAction===undefined && location.hash==='#'+legacyTaskPage) courseAction='saved-task';
-  if(next==='publish' && courseAction!=='saved-task' && publishCamp==='novice') next=villagePublishPage;
-  if (courseWorkspace(page)?.isBusy?.()) { toast('课程操作正在进行，请稍候。'); return; }
-  if (materialUploadsPending) { toast('学习材料正在上传，请稍候。'); return; }
+  if(next==='publish' && courseAction===undefined && publishCamp==='novice' && villageCourses.publishingCourse()) next=villagePublishPage;
+  if (courseWorkspace(page)?.isBusy?.()) { toast('课程操作正在进行，请稍候。'); return false; }
+  if (materialUploadsPending) { toast('学习材料正在上传，请稍候。'); return false; }
   if (page === 'knowledge') knowledge.reset();
   if (page === 'guild') guild.deactivate();
   if (page !== next) courseWorkspace(page)?.deactivate();
   const url = new URL(location.href);
+  if(next!=='review')url.searchParams.delete('review');
   if(next!=='experience' && (page==='experience' || url.hash==='#experience'))url.searchParams.delete('demo');
   page = next;
   if(next===villagePublishPage) publishCamp='novice';
@@ -188,7 +197,23 @@ function navigate(next, courseAction, keepPosition = false) {
   }
   render();
   if (!keepPosition) window.scrollTo({ top: 0, behavior: 'smooth' });
+  return true;
 }
+function followHash(event) {
+  const hash=location.hash.slice(1), next=initialPage();
+  let action;
+  if(next==='publish')action=hash===legacyTaskPage?'saved-task':'home';
+  if(next===villagePublishPage && ['village-courses',villagePublishPage+'/list'].includes(hash))action='list';
+  if(!navigate(next,action)){
+    history.replaceState(null,'',event.oldURL);
+    return;
+  }
+  if(next==='medals' && hash.includes('/')){
+    const tab=hash.split('/')[1];
+    medals.selectTab(tab);ui.medalTabChanged(tab);render();
+  }
+}
+window.addEventListener('hashchange',followHash);
 function editTask(task) {
   if (!store.operatorId) { toast('当前账号没有任务配置权限。','error'); return; }
   if (!canEditTask(task, store)) { toast('当前账号没有编辑此任务的权限。','error'); return; }
@@ -237,6 +262,8 @@ function shell(content) {
   const pending = REVIEW_CAMPS.reduce((sum,camp)=>sum+pendingInCamp(camp.id),0);
   const labels = {experience:'经验管理',knowledge:'知识库管理',guild:'交付线公会',publish:'发布任务配置',review:`${REVIEW_CAMPS.find(camp=>camp.id===reviewCamp).label}审核`,library:'任务库',academy:'AI学院',medals:'徽章系统',publications:ui.isSuperAdmin?'发布审核':'我的发布'};
   const navPage = page === villagePublishPage ? 'publish' : page;
+  const camp = page === 'review' ? reviewCamp : page === 'library' ? getLibraryCamp() : publishCamp;
+  const learnerHref = learnerPortalHref(page, camp);
   const navigation = [
     { id: 'publish', symbol: 'grid', label: '发布任务配置' },
     {id:'publications',symbol:'checkCircle',label:ui.isSuperAdmin?'发布审核':'我的发布',title:ui.isSuperAdmin?'审核管理员提交发布的任务':'我的发布'},
@@ -252,7 +279,9 @@ function shell(content) {
     const count = item.camp ? pendingInCamp(item.camp) : item.id==='publications' ? publicationReview.badgeCount() : 0;
     return navButton(item,active,count);
   }).join('');
-  return `<header class="topbar"><a href="#" class="brand" aria-label="JOURNEY首页"><img src="./journey-logo-119.svg" alt="" width="34" height="34"><span class="brand-wordmark">JOURNEY <span class="brand-sub">管理系统</span></span></a><div class="topbar-right"><a class="btn btn-secondary btn-sm" href="/app?view=village" target="_blank" rel="noopener">学员端 ${icon('external',14)}</a><button id="theme-toggle" class="theme-toggle" type="button" aria-label="${document.documentElement.dataset.theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'}" title="${document.documentElement.dataset.theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'}">${themeToggleContent()}</button>${ui.isSuperAdmin || ui.canConfigureExperience ? `<button id="cert-btn" class="cert-btn">${icon('shield',16)} 认证</button>` : ''}<button id="notification-btn" class="icon-btn notification-btn" aria-label="审核通知">${icon('bell',19)}${pending?'<i></i>':''}</button><div class="header-user"><div class="avatar avatar-small">${e((currentUser?.name || '成').slice(0,1))}</div><span>${e(currentUser?.name || '学院成员')}</span><small class="muted">${ui.isSuperAdmin?'超级管理员':store.operatorId?'普通管理员':'审核员'}</small></div><button id="logout-btn" class="logout-btn" type="button">退出登录</button></div></header>
+  const canReset = store.capabilities?.canResetOwnAccount || store.capabilities?.canResetOtherAccounts;
+  const accountResetButton = canReset ? `<button id="account-reset-btn" class="btn btn-secondary btn-sm" aria-label="重置账号数据" title="重置账号数据" type="button">${icon('refresh',15)}<span>重置账号数据</span></button>` : '';
+  return `<header class="topbar"><a href="#" class="brand" aria-label="JOURNEY首页"><img src="./journey-logo-119.svg" alt="" width="34" height="34"><span class="brand-wordmark">JOURNEY <span class="brand-sub">管理系统</span></span></a><div class="topbar-right">${accountResetButton}<a class="btn btn-secondary btn-sm" href="${learnerHref}" target="_blank" rel="noopener">学员端 ${icon('external',14)}</a><button id="theme-toggle" class="theme-toggle" type="button" aria-label="${document.documentElement.dataset.theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'}" title="${document.documentElement.dataset.theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'}">${themeToggleContent()}</button>${ui.isSuperAdmin || ui.canConfigureExperience ? `<button id="cert-btn" class="cert-btn">${icon('shield',16)} 认证</button>` : ''}<button id="notification-btn" class="icon-btn notification-btn" aria-label="审核通知">${icon('bell',19)}${pending?'<i></i>':''}</button><div class="header-user"><div class="avatar avatar-small">${e((currentUser?.name || '成').slice(0,1))}</div><span>${e(currentUser?.name || '学院成员')}</span><small class="muted">${ui.isSuperAdmin?'超级管理员':store.operatorId?'普通管理员':'审核员'}</small></div><button id="logout-btn" class="logout-btn" type="button">退出登录</button></div></header>
   <aside class="sidebar"><nav aria-label="主导航">${navigation}</nav><div class="sidebar-bottom"><button class="guide-entry" id="guide-btn" type="button">${icon('book',20)}<span>使用指南</span></button></div></aside>
   <div class="app-main"><main class="main-content" aria-label="${labels[navPage]}">${content}</main></div>`;
 }
@@ -267,7 +296,7 @@ function render() {
     document.body.classList.remove('modal-open');
     $('#app').innerHTML = renderInviteLogin(themeToggleContent(), document.documentElement.dataset.theme === 'dark');
     bindInviteLogin({
-      onLogin: () => { page = location.hash === '#academy' ? 'academy' : 'publish'; render(); window.scrollTo({ top: 0 }); },
+      onLogin: () => { page = initialPage(); render(); window.scrollTo({ top: 0 }); },
       onThemeToggle: () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark', true)
     });
     return;
@@ -280,6 +309,11 @@ function render() {
   document.querySelectorAll('[data-page]').forEach(btn => btn.onclick = () => navigate(btn.dataset.page));
   document.querySelectorAll('[data-review-camp]').forEach(btn => btn.onclick = () => { reviewCamp=btn.dataset.reviewCamp; try { localStorage.setItem('journey_admin_review_camp',reviewCamp); } catch {} navigate('review'); });
   $('.brand').onclick = event => { event.preventDefault(); navigate('publish'); };
+  $('#account-reset-btn')?.addEventListener('click', () => openAccountReset({
+    openModal, closeModal, currentUser: ui.currentUser,
+    canResetOthers: store.capabilities?.canResetOtherAccounts === true,
+    onReset: () => void refreshRecords(true),
+  }));
   $('#cert-btn')?.addEventListener('click', () => {
     const preferred = page === 'experience' ? 'experience' : 'members';
     openCertificationCenter(store,ui,{preferred,onPermissionsChanged:refreshPermissionViews});
@@ -287,7 +321,7 @@ function render() {
   $('#theme-toggle').onclick = () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark', true);
   $('#notification-btn').onclick = () => { const submission=store.data.submissions.find(s=>!s.supersededBy&&getSubmissionStatus(s,store.getTask(s.taskId)||{})==='pending'); if(submission)reviewCamp=getReviewCamp(submission,store.getTask(submission.taskId)||{}); navigate('review'); };
   $('#logout-btn').onclick = async () => { try { await clearInviteSession(); academy.reset(); villageCourses.reset(); } catch (error) { toast(error.message,'error'); } };
-  $('#guide-btn').onclick = () => openModal(`<div class="modal-heading"><h2>使用指南</h2></div><div class="guide-list">${[['填写基础信息','填写任务标题和探索营任务要求或新手村任务简述。新手村普通任务可选择多类徽章点，按整数百分比分配，合计为 100%。'],['添加学习材料','添加文档链接、图片或文件。'],['设置任务要求','探索营的实作任务由导师审核。新手村普通任务可选择审核方式。'],['查看右侧预览','普通管理员提交后由超级管理员审核，超级管理员可直接发布。']].map(([title,description])=>`<div><section><strong>${title}</strong><p>${description}</p></section></div>`).join('')}</div><div class="notice">任务、提交和审核记录来自本地服务。编辑中的草稿保存在当前账号的浏览器中。探索营学员提交任务后可以继续学习，导师审核通过后完成该任务。</div>`);
+  $('#guide-btn').onclick = () => openModal(`<div class="modal-heading"><h2>使用指南</h2></div><div class="guide-list">${[['填写基础信息','填写任务标题和探索营任务要求或新手村任务简述。新手村普通任务可选择多类徽章点，按整数百分比分配，合计为 100%。'],['添加学习材料','添加文档链接、图片或文件。'],['设置任务要求','探索营的实作任务由导师审核。新手村普通任务可选择审核方式。'],['查看右侧预览','普通管理员提交后由超级管理员审核，超级管理员可直接发布。']].map(([title,description])=>`<div><section><strong>${title}</strong><p>${description}</p></section></div>`).join('')}</div><div class="notice">任务、提交和审核记录来自本地服务。编辑中的草稿保存在当前账号的浏览器中。探索营的任务文件供学员查阅，可直接确认完成。单独要求提交成果的测试由导师审核。</div>`);
   if (page === 'publish') {bindEditor();bindVillagePublishType();if(draftPublication()?.status==='pending'){$('.main-content').querySelectorAll('input,textarea,select,button').forEach(el=>el.disabled=true);$('#new-task').disabled=false;$('#publish-task').textContent='待审核';}}
   else if(page==='experience')void bindOfflineExperience($('.main-content'),ui);
   else if(page===villagePublishPage){bindVillagePublishType();villageCourses.bind($('.main-content'));}
@@ -418,7 +452,7 @@ function renderBasics() {
     <label class="form-field full"><span class="field-label">${taskSummaryLabel(d)} <i>*</i></span><textarea data-field="summary" rows="3" maxlength="${TASK_FIELD_LIMITS.summary}" placeholder="${exploration?'填写学员需要完成的内容':'简要介绍任务背景与学习目标'}">${e(d.summary)}</textarea><span class="field-hint task-summary-hint"><span>${exploration?'学员会在任务详情的「任务要求」中看到这段内容。':'让学员快速了解：要做什么，以及为什么做。'}</span><span id="summary-counter">${taskFieldLength(d.summary)}/${TASK_FIELD_LIMITS.summary}</span></span></label>
     ${renderCampField(getReviewCamp({},d),'data-field="camp"')}
     ${exploration ? `<label class="form-field full"><span class="field-label">任务排序${pinned?'':' <i>*</i>'}</span>${pinned?'<input type="text" value="固定在毕业码前" readonly aria-label="任务排序：固定在毕业码前"><span class="field-hint">培训签退固定为倒数第二项，新增普通任务自动排在它前面。</span>':`<input data-field="order" type="number" min="1" max="9999" step="1" required value="${e(d.order ?? 1)}" placeholder="例如：1"><span class="field-hint">发布后按此位置插入，后续普通任务自动顺延；培训签退固定在毕业码前，超出普通任务数量时插入培训签退前。${Number.isInteger(d.publishedOrder)?` 当前已发布排序：第 ${d.publishedOrder} 个。`:''}</span>`}</label>` : ''}
-    ${exploration ? `<fieldset class="form-field full exploration-task-choice"><legend class="field-label">是否需要做任务 <i>*</i></legend><div class="review-options">${[[false,'不需要','阅读学习材料后即可完成'],[true,'需要','阅读学习材料后，完成题目并提交导师审核']].map(([required,label,description])=>`<label class="review-option ${requiresTaskAssessment(d)===required?'selected':''}"><input type="radio" name="requires-task" data-requires-task="${required}" ${requiresTaskAssessment(d)===required?'checked':''}><div><strong>${label}</strong><p>${description}</p></div><span class="radio-circle"></span></label>`).join('')}</div><span class="field-hint">任务文件可以包含选择题、解答题等；学习材料和任务文件分别添加。</span></fieldset>${!requiresTaskAssessment(d)?`<label class="form-field full"><span class="field-label">完成方式 <i>*</i></span><select data-field="completionMode">${EXPLORATION_COMPLETION_MODES.filter(mode=>mode.id!=='assessment').map(mode=>`<option value="${mode.id}" ${explorationCompletionMode(d)===mode.id?'selected':''}>${mode.label}</option>`).join('')}</select><span class="field-hint">${e(EXPLORATION_COMPLETION_MODES.find(mode=>mode.id===explorationCompletionMode(d)).description)}</span></label>`:''}` : ''}
+    ${exploration && explorationTaskFiles(d).length ? `<div class="form-field full"><span class="field-label">完成方式</span><strong>查看任务文件，直接完成</strong></div>` : exploration ? `<fieldset class="form-field full exploration-task-choice"><legend class="field-label">是否需要学员提交成果 <i>*</i></legend><div class="review-options">${[[false,'不需要提交','任务文件供学员查阅'],[true,'需要提交','学员提交答案，由导师审核']].map(([required,label,description])=>`<label class="review-option ${requiresTaskAssessment(d)===required?'selected':''}"><input type="radio" name="requires-task" data-requires-task="${required}" ${requiresTaskAssessment(d)===required?'checked':''}><div><strong>${label}</strong><p>${description}</p></div><span class="radio-circle"></span></label>`).join('')}</div></fieldset>${!requiresTaskAssessment(d)?`<label class="form-field full"><span class="field-label">完成方式 <i>*</i></span><select data-field="completionMode">${EXPLORATION_COMPLETION_MODES.filter(mode=>mode.id!=='assessment').map(mode=>`<option value="${mode.id}" ${explorationCompletionMode(d)===mode.id?'selected':''}>${mode.label}</option>`).join('')}</select><span class="field-hint">${e(EXPLORATION_COMPLETION_MODES.find(mode=>mode.id===explorationCompletionMode(d)).description)}</span></label>`:''}` : ''}
     ${!exploration && !d.required ? renderVillagePublishType('elective') : ''}
     ${exploration ? '' : `<label class="form-field"><span class="field-label">所属部门 / 分类标签 <span class="required">*</span></span><select data-field="publishingDepartment" required>${taskCategoryOptions(d.publishingDepartment)}</select></label>
     <label class="form-field"><span class="field-label">任务奖励经验值 <i>*</i></span><input data-field="xp" type="number" min="0" max="1000000" step="1" required value="${e(d.xp ?? '')}" placeholder="填写经验值"></label>`}
@@ -436,7 +470,11 @@ function renderRatio() {
 function renderMaterialRows(materials, collection='materials') {
   return materials.map((m,i)=>{
     const preview=materialImagePreviewUrl(m);
-    return `<div class="material-row"><div class="file-icon ${m.type==='link'?'purple':''} ${preview?'material-thumbnail':''}">${preview?`<img src="${e(preview)}" alt="" loading="lazy" data-material-thumbnail>`:icon(m.type==='link'?'link':'file',20)}</div><div class="material-info"><strong>${e(m.name)}</strong><span>${m.type==='link'?e(m.url):`${preview?'图片':String(m.mime||'').startsWith('video/')?'视频':'附件'} · ${m.size?materialSizeLabel(m.size):'文本内容'}`}</span></div><button class="icon-btn" data-view-material="${i}" data-material-collection="${collection}" aria-label="查看${e(m.name)}">${icon('external',17)}</button><button class="icon-btn" data-edit-material="${i}" data-material-collection="${collection}" aria-label="编辑${e(m.name)}">${icon('edit',17)}</button><button class="icon-btn" data-remove-material="${i}" data-material-collection="${collection}" aria-label="移除${e(m.name)}">${icon('trash',17)}</button></div>`;
+    const video=materialVideoPreviewUrl(m);
+    const thumbnail=video && m.poster
+      ? `<img class="video-cover-thumbnail" src="${e(m.poster)}" alt="已选视频封面">`
+      : `<div class="file-icon ${m.type==='link'?'purple':''} ${preview?'material-thumbnail':''}">${preview?`<img src="${e(preview)}" alt="" loading="lazy" data-material-thumbnail>`:icon(m.type==='link'?'link':'file',20)}</div>`;
+    return `<div class="material-row">${thumbnail}<div class="material-info"><strong>${e(m.name)}</strong><span>${m.type==='link'?e(m.url):`${preview?'图片':String(m.mime||'').startsWith('video/')?'视频':'附件'} · ${m.size?materialSizeLabel(m.size):'文本内容'}`}</span></div>${video?`<button type="button" class="btn btn-secondary btn-sm" data-video-poster="${i}" data-material-collection="${collection}">${m.poster?'更换封面':'选取视频封面'}</button>`:''}<button class="icon-btn" data-view-material="${i}" data-material-collection="${collection}" aria-label="查看${e(m.name)}">${icon('external',17)}</button><button class="icon-btn" data-edit-material="${i}" data-material-collection="${collection}" aria-label="编辑${e(m.name)}">${icon('edit',17)}</button><button class="icon-btn" data-remove-material="${i}" data-material-collection="${collection}" aria-label="移除${e(m.name)}">${icon('trash',17)}</button></div>`;
   }).join('');
 }
 function renderMaterials() {
@@ -446,9 +484,10 @@ function renderMaterials() {
 }
 function renderTaskFiles() {
   const d=store.data.draft;
-  if(d.camp!=='exploration'||!requiresTaskAssessment(d))return '';
+  if(!supportsExplorationTaskFiles(d))return '';
   const files=explorationTaskFiles(d);
-  return `<section class="card" id="task-files" tabindex="-1" aria-label="任务文件">${cardHeader('任务文件',`<span class="subtle-label">已添加 ${files.length} 份</span>`)}<div class="card-body"><p class="exploration-task-file-intro">上传包含选择题、解答题等内容的任务文档。学员阅读学习材料后，打开任务文件做题并提交成果。</p><div class="material-actions"><label class="btn btn-primary upload-label">${icon('upload',16)} 上传任务文件<input id="task-file-upload" type="file" multiple hidden></label><button class="btn btn-secondary" id="add-task-link">${icon('link',16)} 添加任务链接</button></div><div class="material-dropzone" id="task-file-dropzone" role="group" tabindex="0" aria-label="任务文件上传区：拖入任务文档或按 Enter 选择文件"><span class="material-dropzone-icon">${icon('file',25)}</span><strong>将任务文档拖到这里，或点击后粘贴文件</strong><small>支持多文件；每个任务最多 20 份任务文件，视频单个最多 2 GB，其他文件单个最多 100 MB</small></div><div class="material-list">${renderMaterialRows(files,'taskFiles')||'<div class="upload-empty">尚未添加任务文件，请上传题目文档或添加任务链接。</div>'}</div><p id="task-file-upload-status" role="status" aria-live="polite" class="field-hint"></p><label class="form-field exploration-assessment-link"><span class="field-label">已有培训测试链接（选填）</span><input data-field="assessmentUrl" type="url" maxlength="2048" value="${e(d.assessmentUrl||'')}" placeholder="https://"><span class="field-hint">已有外部测试页面时可填写此项。上传任务文件、添加任务链接或填写测试链接，至少选择一种。</span></label></div></section>`;
+  const assessment=requiresTaskAssessment(d);
+  return `<section class="card" id="task-files" tabindex="-1" aria-label="任务文件">${cardHeader('任务文件',`<span class="subtle-label">已添加 ${files.length} 份</span>`)}<div class="card-body"><p class="exploration-task-file-intro">${assessment ? '如上传任务文件或添加任务链接，学员可直接查看并完成，无需提交成果。' : '学员可通过链接查看任务文件，点击完成即可，无需填写文字、粘贴链接或上传附件。'}</p><div class="material-actions"><label class="btn btn-primary upload-label">${icon('upload',16)} 上传任务文件<input id="task-file-upload" type="file" multiple hidden></label><button class="btn btn-secondary" id="add-task-link">${icon('link',16)} 添加任务链接</button></div><div class="material-dropzone" id="task-file-dropzone" role="group" tabindex="0" aria-label="任务文件上传区：拖入任务文档或按 Enter 选择文件"><span class="material-dropzone-icon">${icon('file',25)}</span><strong>将任务文档拖到这里，或点击后粘贴文件</strong><small>支持多文件；每个任务最多 20 份任务文件，视频单个最多 2 GB，其他文件单个最多 100 MB</small></div><div class="material-list">${renderMaterialRows(files,'taskFiles')||'<div class="upload-empty">尚未添加任务文件。</div>'}</div><p id="task-file-upload-status" role="status" aria-live="polite" class="field-hint"></p>${assessment || (files.length && d.assessmentUrl) ? `<label class="form-field exploration-assessment-link"><span class="field-label">已有培训测试链接（选填）</span><input data-field="assessmentUrl" type="url" maxlength="2048" value="${e(d.assessmentUrl||'')}" placeholder="https://"><span class="field-hint">${assessment ? '填写测试链接以收取学员答案。' : '原测试链接供学员选读。'}</span></label>` : ''} </div></section>`;
 }
 function renderScoring() {
   const d=store.data.draft;
@@ -471,9 +510,9 @@ function getReadiness() {
   return [
     {id:'task-basics',title:'基础信息',ready:filled(d.title)&&d.title.trim().length>=3&&!validateTaskFieldLimits(d).length&&filled(d.summary)&&d.summary.trim().length>=10&&(getReviewCamp({},d)==='exploration'?(d.order==null||(Number.isInteger(d.order)&&d.order>=1&&d.order<=9999)):(isTaskCategory(d.publishingDepartment)&&(d.rewardRulesVersion!==4||(Number.isInteger(d.xp)&&d.xp>=0&&d.xp<=1000000))&&DIFFICULTY_PRESETS.some(p=>p.name===d.difficulty)))},
     ...(getReviewCamp({},d)==='exploration'?[]:[{id:'task-badges',title:'奖励点数',ready:validateBadgeWeights(badges).length===0}]),
-    ...(getReviewCamp({},d)==='exploration'?[{id:'task-basics',title:'是否需要做任务',ready:d.completionMode==null||EXPLORATION_COMPLETION_MODES.some(mode=>mode.id===d.completionMode)}]:[]),
+    ...(getReviewCamp({},d)==='exploration'?[{id:'task-basics',title:'是否需要学员提交成果',ready:d.completionMode==null||EXPLORATION_COMPLETION_MODES.some(mode=>mode.id===d.completionMode)}]:[]),
     {id:'task-materials',title:assessment&&d.camp==='exploration'?'学习材料':'学习材料（选填）',ready:(!assessment||d.camp==='novice'||materials.length>0)&&materials.every(validMaterial)},
-    ...(getReviewCamp({},d)==='exploration'&&assessment?[{id:'task-files',title:'任务文件',ready:explorationTaskResourceErrors(d).length===0}]:[]),
+    ...(supportsExplorationTaskFiles(d)?[{id:'task-files',title:assessment?'任务文件':'任务文件（选填）',ready:explorationTaskResourceErrors(d).length===0}]:[]),
     ...(d.camp!=='exploration'?[{id:'task-review',title:'审核方式',ready:['manual','ai'].includes(d.reviewMode)&&(d.reviewMode!=='ai'||(d.passScore!==null&&d.passScore!==undefined&&String(d.passScore).trim()!==''&&Number.isFinite(Number(d.passScore))&&Number(d.passScore)>=0&&Number(d.passScore)<=100))}]:[]),
     ...(d.camp!=='exploration'&&d.reviewMode==='ai'?[{id:'task-rubric',title:'评分标准',ready:rubricDimensionErrors(d).length===0}]:[]),
   ];
@@ -494,7 +533,7 @@ function renderAside() {
   return `<section class="card overview-card compact-task-preview">
     <div class="overview-body"><div class="preview-meta-line"><span class="category-label">${exploration?`探索营 · ${isPinnedExplorationTask(d)?'固定在毕业码前':`第 ${explorationDisplayOrder(d,store.data.tasks)??'—'} 个展示`}`:`${e(d.publishingDepartment ? departmentLabel(d.publishingDepartment) : '待选择部门')} <span>·</span> ${e(d.difficulty)}`}</span><span class="tag tag-neutral">实时预览</span></div><h3>${e(d.title||'等待你的第一个任务')}</h3>
       ${exploration && d.summary ? `<p class="detail-summary preserve-lines">${e(d.summary)}</p>` : ''}
-      <div class="overview-time">${exploration?`${icon('file',14)} ${d.materials.length} 份学习材料${requiresTaskAssessment(d)?` · ${explorationTaskFiles(d).length} 份任务文件`:''}`:`${icon('clock',14)} 预计 ${d.minutes||0} 分钟`} <span>${e(taskCompletionLabel(d))}</span></div>
+      <div class="overview-time">${exploration?`${icon('file',14)} ${d.materials.length} 份学习材料${supportsExplorationTaskFiles(d)?` · ${explorationTaskFiles(d).length} 份任务文件`:''}`:`${icon('clock',14)} 预计 ${estimatedTime(d.minutes||0)}`} <span>${e(taskCompletionLabel(d))}</span></div>
       ${exploration?'':`<div class="overview-rewards"><div><span class="metric-symbol">XP</span><strong>${format(reward.xp)}</strong><small>经验值</small></div><div>${icon('award',18)}<strong>${format(reward.totalPoints)}</strong><small>徽章点</small></div></div>`}
       <div class="preview-task-access"><span>领取方式</span><strong>直接领取</strong></div>
       ${!exploration&&d.reviewMode==='ai'?`<div class="preview-task-access"><span>评分标准</span><strong>${rubricDimensionErrors(d).length?'待完善':`评分维度 · ${format(rubricScoreTotal(d))} 分`}</strong></div>`:''}
@@ -539,7 +578,6 @@ function bindEditor() {
     if(explorationCompletionMode(d)!=='assessment')readingCompletionModes.set(d,explorationCompletionMode(d));
     d.completionMode=input.dataset.requiresTask==='true'?'assessment':readingCompletionModes.get(d)||'learning';
     // Keep both resource lists in the browser while the administrator compares modes.
-    // Saving a No-task mode removes inactive task resources through taskWrite/backend.
     saveDraft();render();
   });
   function bindFields(root=document) { root.querySelectorAll('[data-field]').forEach(el=>el.addEventListener('input',()=>{
@@ -611,6 +649,15 @@ function bindEditor() {
   document.querySelectorAll('[data-material-thumbnail]').forEach(image=>image.addEventListener('error',()=>{const holder=image.parentElement;holder.classList.remove('material-thumbnail');holder.innerHTML=icon('file',20);}));
   document.querySelectorAll('[data-view-material]').forEach(b=>b.onclick=()=>viewMaterial(d[b.dataset.materialCollection||'materials'][Number(b.dataset.viewMaterial)]));
   document.querySelectorAll('[data-edit-material]').forEach(b=>b.onclick=()=>editMaterial(Number(b.dataset.editMaterial),{collection:b.dataset.materialCollection||'materials'}));
+  document.querySelectorAll('[data-video-poster]').forEach(button => button.onclick=async () => {
+    const material=d[button.dataset.materialCollection][Number(button.dataset.videoPoster)];
+    const poster=await chooseVideoFrame(materialVideoPreviewUrl(material), {defaultRatio:'original'});
+    if (poster && store.data.draft === d && d[button.dataset.materialCollection].includes(material)) {
+      material.poster=poster;
+      saveDraft();
+      render();
+    }
+  });
   document.querySelectorAll('[data-remove-material]').forEach(b=>b.onclick=()=>{d[b.dataset.materialCollection||'materials'].splice(Number(b.dataset.removeMaterial),1);saveDraft();render();});
   $('#add-rubric')?.addEventListener('click',event=>{if(d.rubric.length>=12){showFieldError(event.currentTarget,'最多配置 12 个评分维度');return;}d.rubric.push({id:crypto.randomUUID(),name:'',points:0,description:''});saveDraft();render();});
   document.querySelectorAll('[data-rubric]').forEach(el=>el.addEventListener('input',()=>{d.rubric[Number(el.dataset.rubric)][el.dataset.key]=el.type==='number'?Number(el.value):el.value;saveDraft();if(el.dataset.key==='points'){const total=rubricScoreTotal(d);const tag=$('#rubric-total');if(tag){tag.textContent=`合计 ${total}/100`;tag.className=`tag ${total===100?'tag-green':'tag-red'}`;}}}));
@@ -679,7 +726,7 @@ function viewMaterial(m) {
   const preview=materialImagePreviewUrl(m);
   if(preview){openModal(`<div class="modal-heading"><h2>${e(m.name)}</h2></div><img src="${e(preview)}" alt="${e(m.name)}" class="material-image">`);return;}
   const video=materialVideoPreviewUrl(m);
-  if(video){openModal(`<div class="modal-heading"><h2>${e(m.name)}</h2></div><video controls playsinline preload="metadata" style="width:100%;max-height:65vh" src="${e(video)}"></video>`);return;}
+  if(video){openModal(`<div class="modal-heading"><h2>${e(m.name)}</h2></div><video controls playsinline preload="metadata" ${m.poster?`poster="${e(m.poster)}"`:''} style="width:100%;max-height:65vh" src="${e(video)}"></video>`);return;}
   const local=localMaterialUrl(m.url);
   if(local){const a=document.createElement('a');a.href=local;a.download=m.name;a.click();return;}
   if(/^https?:\/\//i.test(m.url||'')){window.open(m.url,'_blank','noopener,noreferrer');return;}
@@ -788,7 +835,7 @@ async function refreshRecords(afterPermissionChange = false) {
 setInterval(refreshRecords, 12000);
 window.addEventListener('focus', refreshRecords);
 const requestedReview = new URL(location.href).searchParams.get('review');
-if (requestedReview) {
+if (requestedReview && page==='review') {
   const submission = store.data.submissions.find(s => s.id === requestedReview);
   if (submission) { reviewCamp = submission.camp; navigate('review'); await openSubmission(store, ui, requestedReview); }
   else toast('当前账号未找到这条审核记录。','error');

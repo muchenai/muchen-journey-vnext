@@ -205,6 +205,7 @@ def scoped_review_lineage(actor: Actor):
 
 
 def scoped_context_query(actor: Actor, review_id: uuid.UUID | None):
+    from journey_api.account_learning_owner import archived_owner
     return (
         select(
             Review,
@@ -251,6 +252,7 @@ def scoped_context_query(actor: Actor, review_id: uuid.UUID | None):
         .where(
             Review.id == review_id if review_id is not None else True,
             Review.organization_id == actor.organization_id,
+            ~archived_owner(Review.organization_id, Enrollment.learner_id),
             review_visibility(actor),
             *scoped_review_lineage(actor),
         )

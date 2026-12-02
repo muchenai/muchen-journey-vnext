@@ -13,7 +13,7 @@ export function createMaterialEditor({store, openModal, closeModal, saveDraft, r
     if (editing && !original) return;
     const type = original?.type || 'link';
     const nameLimit = draft.camp === 'exploration' && type !== 'link' ? 240 : 160;
-    openModal(`<div class="modal-heading"><h2>${editing ? '编辑' : '添加'}${taskFile ? '任务文件' : '学习材料'}</h2><p>${type === 'link' ? taskFile ? '添加可访问的任务文档链接，学员阅读题目后提交成果。' : '为学员提供可访问的文档或参考链接。' : '修改文件显示名称，已上传的文件内容保持不变。'}</p></div>
+    openModal(`<div class="modal-heading"><h2>${editing ? '编辑' : '添加'}${taskFile ? '任务文件' : '学习材料'}</h2><p>${type === 'link' ? taskFile ? '添加学员可打开的任务文件链接。' : '为学员提供可访问的文档或参考链接。' : '修改文件显示名称，已上传的文件内容保持不变。'}</p></div>
       <form id="material-form" novalidate>
         <label class="form-field"><span class="field-label">${itemLabel}名称</span><input name="name" required maxlength="${nameLimit}" value="${e(original?.name || '')}" placeholder="${taskFile ? '例如：培训练习题' : '例如：用户访谈记录'}" aria-describedby="material-name-error"><span id="material-name-error" class="material-field-error" role="alert" hidden></span></label>
         ${type === 'link' ? `<label class="form-field"><span class="field-label">链接地址</span><input name="url" type="url" required maxlength="2000" value="${e(original?.url || '')}" placeholder="https://" aria-describedby="material-url-error"><span id="material-url-error" class="material-field-error" role="alert" hidden></span></label>` : ''}

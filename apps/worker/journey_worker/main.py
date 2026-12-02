@@ -14,8 +14,10 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from journey_api.account_learning_owner import archived_owner
 from journey_api.db import SessionLocal
 from journey_api.models import (
+    AccountLearningRound,
     AuditEntry,
     ExternalNotificationReceipt,
     LocalNotificationReceipt,
@@ -28,6 +30,7 @@ from journey_api.models import (
     NotificationStatus,
     OutboxEvent,
     OutboxStatus,
+    User,
     WorkerHeartbeat,
 )
 from journey_api.notification_recipients import decrypt_open_id
@@ -251,6 +254,26 @@ def notification_for_update(session: Session, event_id: uuid.UUID) -> Notificati
     )
 
 
+def notification_account(organization_id, owner_id):
+    """Deliver current-round outcomes to the authenticated account's endpoint."""
+    principal = select(AccountLearningRound.principal_id).where(
+        AccountLearningRound.organization_id == organization_id,
+        AccountLearningRound.owner_id == owner_id,
+        AccountLearningRound.ended_at.is_(None),
+    ).correlate_except(AccountLearningRound).scalar_subquery()
+    return func.coalesce(principal, owner_id)
+
+
+def require_current_delivery(session: Session, delivery: NotificationDelivery) -> None:
+    # Hold the learning owner's shared lock through dispatch. A reset and an
+    # already-running delivery consequently have a definite order.
+    session.scalar(select(User.id).where(
+        User.id == delivery.recipient_user_id, User.organization_id == delivery.organization_id,
+    ).with_for_update(read=True))
+    if session.scalar(select(archived_owner(delivery.organization_id, delivery.recipient_user_id))):
+        raise RecipientDeliveryError("LEARNING_ROUND_ARCHIVED", retryable=False)
+
+
 def record_attempt_once(
     session: Session,
     *,
@@ -313,7 +336,7 @@ def claim_next(
                 and_(
                     NotificationDelivery.organization_id
                     == NotificationEndpoint.organization_id,
-                    NotificationDelivery.recipient_user_id
+                    notification_account(NotificationDelivery.organization_id, NotificationDelivery.recipient_user_id)
                     == NotificationEndpoint.user_id,
                     NotificationDelivery.channel
                     == NotificationEndpoint.channel,
@@ -331,6 +354,7 @@ def claim_next(
             or_(
                 OutboxEvent.event_type != "notification.requested.v1",
                 active_recipient_exists,
+                archived_owner(OutboxEvent.organization_id, OutboxEvent.owner_id),
             ),
         )
     with SessionLocal.begin() as session:
@@ -406,6 +430,7 @@ def deliver_local_notification(
         )
         if existing is not None:
             return True
+        require_current_delivery(session, delivery)
         if settings.local_behavior == "always_fail" or (
             settings.local_behavior == "fail_once" and claimed.cycle_attempt_number == 1
         ):
@@ -423,7 +448,7 @@ def deliver_local_notification(
 def deliver_feishu_notification(
     claimed: ClaimedEvent, settings: WorkerSettings
 ) -> bool:
-    with SessionLocal() as session:
+    with SessionLocal.begin() as session:
         delivery = session.scalar(
             select(NotificationDelivery).where(
                 NotificationDelivery.event_id == claimed.id
@@ -440,10 +465,11 @@ def deliver_feishu_notification(
         )
         if existing is not None:
             return True
+        require_current_delivery(session, delivery)
         endpoint = session.scalar(
             select(NotificationEndpoint).where(
                 NotificationEndpoint.organization_id == delivery.organization_id,
-                NotificationEndpoint.user_id == delivery.recipient_user_id,
+                NotificationEndpoint.user_id == notification_account(delivery.organization_id, delivery.recipient_user_id),
                 NotificationEndpoint.channel == NotificationChannel.FEISHU,
                 NotificationEndpoint.status == NotificationEndpointStatus.ACTIVE,
             )
@@ -461,35 +487,21 @@ def deliver_feishu_notification(
             raise RecipientDeliveryError(
                 "RECIPIENT_CIPHERTEXT_INVALID", retryable=False
             ) from exc
-        delivery_id = delivery.id
-    try:
-        receipt = deliver_feishu(
-            app_id=settings.feishu_app_id,
-            app_secret=settings.feishu_app_secret,
-            receive_id=receive_id,
-            dedupe_key=claimed.dedupe_key,
-            app_result_url=settings.app_result_url,
-            timeout_seconds=settings.provider_timeout_seconds,
-        )
-    except FeishuDeliveryError as exc:
-        raise RecipientDeliveryError(exc.code, retryable=exc.retryable) from exc
-    with SessionLocal.begin() as session:
-        existing = session.scalar(
-            select(ExternalNotificationReceipt.id).where(
-                ExternalNotificationReceipt.dedupe_key == claimed.dedupe_key
-            )
-        )
-        if existing is not None:
-            return True
-        session.add(
-            ExternalNotificationReceipt(
-                id=uuid.uuid4(),
-                delivery_id=delivery_id,
-                provider="FEISHU",
-                provider_message_id=receipt.message_id,
+        try:
+            receipt = deliver_feishu(
+                app_id=settings.feishu_app_id,
+                app_secret=settings.feishu_app_secret,
+                receive_id=receive_id,
                 dedupe_key=claimed.dedupe_key,
+                app_result_url=settings.app_result_url,
+                timeout_seconds=settings.provider_timeout_seconds,
             )
-        )
+        except FeishuDeliveryError as exc:
+            raise RecipientDeliveryError(exc.code, retryable=exc.retryable) from exc
+        session.execute(insert(ExternalNotificationReceipt).values(
+            id=uuid.uuid4(), delivery_id=delivery.id, provider="FEISHU",
+            provider_message_id=receipt.message_id, dedupe_key=claimed.dedupe_key,
+        ).on_conflict_do_nothing(index_elements=[ExternalNotificationReceipt.dedupe_key]))
     return False
 
 

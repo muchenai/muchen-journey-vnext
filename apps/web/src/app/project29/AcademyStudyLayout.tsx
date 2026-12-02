@@ -1,11 +1,13 @@
 "use client";
 
+import { estimatedTime } from "../../../public/review-native/learning-duration.js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { academyMaterialNames, academyVideoProgressPercent } from "@/lib/academy-learning-media";
-import { DEFAULT_SERIES_XP } from "@/lib/academy-chapters";
+import { completionStageLabel, DEFAULT_SERIES_XP } from "@/lib/academy-chapters";
 import { videoTime } from "./academyVideoProgress";
 import { AcademyCourseCover, academyArtworkIndex } from "./AcademyCourseCover";
 import { LearnerBack } from "./LearnerBack";
+import { studyDuration } from "./ExternalLinkStudy";
 import { ModuleIcon } from "./ModuleShell";
 import { courseUpdateTime, type AcademyItem } from "./useAcademy";
 import "./academyStudyPage.css";
@@ -45,7 +47,7 @@ function ProgressMeter({ label, percent }: { label: string; percent: number }) {
 
 export function AcademyStudyLayout({ villageCourse, course, overallPercent, completedMaterialCount, videoLearning, onClose, onFavorite, favoriteBusy, favoriteError, actionLabel, onStart, onPreviewVideo, children, sectionLinks = [], tab, onTab }: LayoutProps) {
   const overview = { id: "academy-course-overview", label: "课程介绍" };
-  const hasOverview = Boolean(onTab || course.summary || course.contentText);
+  const hasOverview = Boolean(onTab || course.summary);
   const sections = hasOverview ? [overview, ...sectionLinks] : sectionLinks;
   const body = useRef<HTMLDivElement>(null);
   const [activeSection, setActiveSection] = useState(sections[0]?.id);
@@ -71,15 +73,14 @@ export function AcademyStudyLayout({ villageCourse, course, overallPercent, comp
       window.removeEventListener("resize", updateSection);
     };
   }, [course.id, course.revision, tab]);
-  const state = course.completed ? "已完成" : course.reflection?.status === "retry" ? "心得需修改"
-    : course.reflection?.status === "pending" ? "心得待评审" : course.enhanced && (overallPercent === 100 || !course.materials?.length) ? "待提交心得"
-    : overallPercent > 0 || course.seconds > 0 || (videoLearning?.watchedSeconds ?? 0) > 0 || course.openedMaterialIds?.length ? "学习中" : "未开始";
+  const state = course.completed ? "已完成"
+    : completionStageLabel(course.completionStatus) || (course.studyStatus === "learning" || overallPercent > 0 || course.seconds > 0 || (videoLearning?.watchedSeconds ?? 0) > 0 || course.openedMaterialIds?.length ? "学习中" : "未学习");
   const kind = course.enhanced
     ? [...new Set(course.materials?.map(item => academyMaterialNames[item.kind]))].join(" · ") || "图文"
     : { video: "视频", link: "外链", share: "员工共建" }[course.type];
-  const updated = courseUpdateTime(course);
-  const author = course.author.name.trim();
-  return <article className="academy-study-page" aria-labelledby="academy-study-title">
+  const updated = villageCourse ? courseUpdateTime(course) : undefined;
+  const author = villageCourse ? course.author.name.trim() : "";
+  return <article className="academy-study-page" data-campus={villageCourse ? "village" : "academy"} aria-labelledby="academy-study-title">
     <header className="study-head study-panel">
       <nav className="study-breadcrumb" aria-label="面包屑">
         <LearnerBack onClick={onClose} aria-label={villageCourse ? "返回新手村课程目录" : "返回 AI 学院课程目录"}>
@@ -91,7 +92,7 @@ export function AcademyStudyLayout({ villageCourse, course, overallPercent, comp
       <div className="study-byline">
         {villageCourse && <span>{course.required ? "必修课程" : "普通任务"}</span>}
         <span>{kind}</span>
-        {course.minutes > 0 && <span>预计 {course.minutes} 分钟</span>}
+        {course.minutes > 0 && <span>预计 {estimatedTime(course.minutes)}</span>}
         {course.enhanced && !!course.materials?.length && <span>{course.materials.length} 份学习材料</span>}
       </div>
       <div className="study-hero-grid">
@@ -108,6 +109,8 @@ export function AcademyStudyLayout({ villageCourse, course, overallPercent, comp
           <div className="study-progress-card">
             <div className="study-progress-title"><h2>课程整体学习进度</h2><span data-complete={course.completed}>{state}</span></div>
             <ProgressMeter label="课程整体学习进度" percent={overallPercent} />
+            <p className="study-progress-caption">累计学习 {studyDuration(course.studySeconds ?? course.watchedSeconds ?? 0)}
+              {(course.linkStudySeconds ?? 0) > 0 && <span>其中外链 {studyDuration(course.linkStudySeconds!)}</span>}</p>
             {completedMaterialCount !== undefined && !!course.materials?.length &&
               <p className="study-progress-caption">已学完 {completedMaterialCount} / {course.materials.length} 份材料</p>}
             {videoLearning && <div className="study-video-learning">
@@ -116,7 +119,7 @@ export function AcademyStudyLayout({ villageCourse, course, overallPercent, comp
               <p className="study-progress-caption"><span>{videoLearning.title}</span>
                 <span>已看 {videoTime(videoLearning.watchedSeconds)} / {videoLearning.durationSeconds > 0 ? videoTime(videoLearning.durationSeconds) : "--:--"}</span></p>
             </div>}
-            {course.enhanced && <p className="study-reward">{villageCourse && !course.required ? "任务奖励" : "整套课程奖励"} <b>{course.rewardXp ?? DEFAULT_SERIES_XP} 经验</b> · {course.seriesRewardSettled ? "已结算" : course.materials?.some(m => m.kind === "video") ? (villageCourse && !course.required ? "看完本任务的全部视频后一次发放" : "看完所有章节的全部视频后一次发放") : "学完全部材料后一次发放"}</p>}
+            {course.enhanced && <p className="study-reward">{villageCourse && !course.required ? "任务奖励" : "整套课程奖励"} <b>{course.rewardXp ?? DEFAULT_SERIES_XP} 经验</b> · {course.seriesRewardSettled ? "已结算" : !villageCourse ? "学完材料、完成布置给你的作业后，由超级管理员核准结课并发放整课经验" : course.materials?.some(m => m.kind === "video") ? (villageCourse && !course.required ? "看完本任务的全部视频后一次发放" : "看完所有章节的全部视频后一次发放") : "学完全部材料后一次发放"}</p>}
           </div>
           <div className="study-hero-actions">
             <button type="button" className="study-launch" onClick={onStart}>{actionLabel}<span aria-hidden="true">→</span></button>
@@ -128,7 +131,7 @@ export function AcademyStudyLayout({ villageCourse, course, overallPercent, comp
         </div>
       </div>
     </header>
-    <div className="study-body-grid">
+    <div className={villageCourse ? "study-body study-body-grid" : "study-body"}>
       <div className="study-main study-panel" ref={body}>
         {sections.length > 1 && <nav className="study-section-nav" role={onTab ? "tablist" : undefined} aria-label="课程内容导航">
           {sections.map(section => <button type="button" key={section.id} id={"go-"+section.id} role={onTab ? "tab" : undefined}
@@ -143,21 +146,20 @@ export function AcademyStudyLayout({ villageCourse, course, overallPercent, comp
             onClick={() => onTab ? onTab(section.id) : goToSection(section.id)}>{section.label}</button>)}
         </nav>}
         {hasOverview && <section role={tab?"tabpanel":undefined} aria-labelledby={tab?"go-"+overview.id:undefined} hidden={!!tab && tab !== overview.id} id={overview.id} className="academy-study-section" tabIndex={-1}>
-          <h2>{overview.label}</h2>
-          {!course.summary && !course.contentText && <p>暂无课程介绍。</p>}
+          {!onTab && <h2>{overview.label}</h2>}
+          {!course.summary && <p>暂无课程介绍。</p>}
           {course.summary && <p className="academy-study-content">{course.summary}</p>}
-          {course.contentText && course.contentText !== course.summary && <p className="academy-study-content">{course.contentText}</p>}
         </section>}
         {children}
       </div>
-      <aside className="study-author study-panel" aria-label="课程信息">
+      {villageCourse && <aside className="study-author study-panel" aria-label="课程信息">
         <h2>课程信息</h2>
         {author && <div className="study-author-row">
           <span className="study-avatar" aria-hidden="true">{Array.from(author)[0]}</span>
           <div><span>课程作者</span><strong>{author}</strong></div>
         </div>}
         {updated !== undefined && <dl><dt>最近更新</dt><dd>{new Date(updated).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" })}</dd></dl>}
-      </aside>
+      </aside>}
     </div>
   </article>;
 }

@@ -1,0 +1,17 @@
+.academy-homework { min-width:0; padding:18px; border:1px solid var(--m-line,#32445c); border-radius:10px; background:var(--study-panel,#101e32); color:var(--m-text,#e2ecfa); overflow-wrap:anywhere; }
+.academy-homework > header,.academy-homework .homework-row { display:flex; flex-wrap:wrap; align-items:center; gap:9px 14px; }
+.academy-homework > header { justify-content:space-between; }
+.academy-homework .homework-row > div { flex:1 1 230px; }
+.academy-homework h2,.academy-homework h3,.academy-homework h4 { margin:0; }
+.academy-homework .homework-row h3 { margin-top:5px; }
+.academy-homework article { padding:16px 0; border-top:1px solid var(--m-line,#32445c); }
+.academy-homework > header,.academy-homework .homework-filter { margin-bottom:12px; }
+.academy-homework .homework-filter { display:flex; align-items:center; gap:10px; }
+.academy-homework select { color:inherit; background:#13273c; border:1px solid #445973; border-radius:6px; padding:5px 9px; }
+.academy-homework .homework-detail { display:grid; gap:12px; padding:16px 0 0; }
+.academy-homework .homework-text { white-space:pre-wrap; margin:0; }
+.academy-homework .coursework-fields { display:grid; gap:12px; margin:0; padding:8px 0; min-width:0; border:0; }
+.academy-homework .coursework-fields button { justify-self:start; }
+.academy-homework .homework-detail a { color:var(--m-cyan,#69d7ef); text-decoration:underline; }
+.academy-homework small { color:var(--m-muted,#afc3db); }
+.academy-homework ul { padding-left:20px; margin:4px 0; }

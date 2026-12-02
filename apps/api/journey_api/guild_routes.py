@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from journey_api.auth import Actor, get_actor, get_company_learner_actor, require_role
 from journey_api.db import get_db
+from journey_api.account_learning_owner import archived_owner, current_principal, learning_owner_history
 from journey_api.errors import ApiError
 from journey_api.guild_catalog import HALLS, HALL_BY_ID, TASKS, TASK_VERSIONS
 from journey_api.guild_models import GuildCertificationRequest, GuildMembership, GuildSelection, GuildTaskSubmission
@@ -56,7 +57,8 @@ def current_level(rows):
 def owned_evidence(session, organization_id, user_id):
     """Use immutable redemption snapshots, never today's edited publication or balance."""
     redemptions = session.scalars(select(MedalRedemption).where(
-        MedalRedemption.organization_id == organization_id, MedalRedemption.user_id == user_id,
+        MedalRedemption.organization_id == organization_id,
+        MedalRedemption.user_id.in_(learning_owner_history(session, organization_id, user_id)),
     ).order_by(MedalRedemption.created_at, MedalRedemption.id))
     evidence = []
     for row in redemptions:
@@ -143,6 +145,7 @@ def learner_snapshot(session, actor):
 def admin_snapshot(session, actor):
     rows = list(session.scalars(select(GuildCertificationRequest).where(
         GuildCertificationRequest.organization_id == actor.organization_id,
+        ~archived_owner(GuildCertificationRequest.organization_id, GuildCertificationRequest.user_id),
     ).order_by(GuildCertificationRequest.submitted_at.desc(), GuildCertificationRequest.id)))
     return dict(requests=[serialize(row, admin=True) for row in rows],
                 counts={status: sum(row.status == status for row in rows) for status in ("pending", "approved", "returned")},
@@ -302,6 +305,7 @@ def certification_account_active(session, organization_id, learner_id):
     same-organization code and an active Feishu learner can keep that history
     eligible; an unused code or a disabled/revoked corporate account cannot.
     """
+    learner_id = current_principal(session, organization_id, learner_id) or learner_id
     learner = session.scalar(select(User).where(User.id == learner_id,
         User.organization_id == organization_id, select(RoleAssignment.id).where(
             RoleAssignment.user_id == User.id, RoleAssignment.organization_id == organization_id,
@@ -336,6 +340,8 @@ def review(request_id: uuid.UUID, command: GuildReview, request: Request,
     lock_guild(session, actor.organization_id, row.user_id)
     row = session.scalar(select(GuildCertificationRequest).where(GuildCertificationRequest.id == request_id,
         GuildCertificationRequest.organization_id == actor.organization_id).with_for_update().execution_options(populate_existing=True))
+    if session.scalar(select(archived_owner(actor.organization_id, row.user_id))):
+        fail("该认证申请所属学习档案已归档。", 409, "LEARNING_ROUND_ARCHIVED")
     if row.status != "pending":
         if row.status != command.decision:
             fail("该申请已由管理员处理，请刷新后查看结果。")

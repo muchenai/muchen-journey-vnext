@@ -74,7 +74,7 @@ def test_directory_selects_stable_account_and_requires_super(admin_setup):
     admin,response=login_admin(provider,d.people[1]['open_id']);token=assert_ok(response)['csrf_token']
     assert assert_ok(admin.get('/api/v1/session'))['user_id']==member['id']
     rights=assert_ok(admin.get('/api/v1/review-admin/capabilities'))
-    assert rights=={'canConfigureExperience':False,'canGrantExperience':False,'isSuperAdmin':False,'canGrantSuperAdmins':False,'canPublish':True,'level':'初级','allowedDifficulties':['入门']}
+    assert rights=={'canConfigureExperience':False,'canGrantExperience':False,'isSuperAdmin':False,'canGrantSuperAdmins':False,'canPublish':True,'level':'初级','allowedDifficulties':['入门'],'canResetOwnAccount':False,'canResetOtherAccounts':False}
     for path in ['/members','/directory?q=同名','/directory/status']:
         assert admin.get('/api/v1/review-admin'+path).status_code==403
     assert admin.post('/api/v1/review-admin/directory/refresh',headers={'X-CSRF-Token':token}).status_code==403

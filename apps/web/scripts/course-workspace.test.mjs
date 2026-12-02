@@ -3,14 +3,42 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createAcademyWorkspace } from '../public/review-native/academy-workspace.js';
-import { permissions, chapterReflections, learnerRoster, renderWorkspace } from '../public/review-native/academy-workspace-views.js';
-import { createEditor } from '../public/review-native/academy-workspace-editor.js';
+import {createCourseCompletions} from '../public/review-native/academy-course-completions.js';
+import { permissions, chapterReflections, courseDetail, learnerRoster, renderWorkspace } from '../public/review-native/academy-workspace-views.js';
+import { createEditor, renderEditor } from '../public/review-native/academy-workspace-editor.js';
 import { courseIssues, materialControl } from '../public/review-native/academy-course-validation.js';
 import { renderVillagePublishType } from '../public/review-native/publish-content-type.js';
 import { REVIEW_CAMPS } from '../public/review-native/core.js';
+import { learnerPortalHref } from '../public/review-native/learner-links.js';
 
 const ui = {refresh() {}, icon: () => ''};
 const catalog = {actorId:'owner',actorName:'成员张三',isSuperAdmin:true,canPublish:true,learners:[],tags:[],courses:[],progress:[],canManageLegacy:true};
+
+test('admin opens the learner portal for the active module and camp',()=>{
+  for (const page of ['publish','review','library']) {
+    assert.equal(learnerPortalHref(page,'novice'),'/app?view=village');
+    assert.equal(learnerPortalHref(page,'exploration'),'/app?view=tasks');
+  }
+  assert.equal(learnerPortalHref('academy','novice'),'/app?view=academy');
+  assert.equal(learnerPortalHref('publish/village-courses','exploration'),'/app?view=village');
+  assert.equal(learnerPortalHref('library','all'),'/app?view=dashboard');
+  assert.equal(learnerPortalHref('publications','exploration'),'/app?view=dashboard');
+});
+
+test('only courses with a live edition link to their learner detail in the same catalog',()=>{
+  for (const scope of ['academy','village']) {
+    const courses=[
+      {id:'live 1',status:'published',revision:1},
+      {id:'updated',status:'pending',revision:3,liveRevision:2},
+      {id:'draft',status:'draft',revision:1},
+      {id:'removed',status:'unpublished',revision:1},
+    ];
+    const html=renderWorkspace({...catalog,courses},{tab:'courses',search:''},ui.icon,scope);
+    assert.ok(html.includes('href="/app?view=' + scope + '&amp;course=live%201"'));
+    assert.ok(html.includes('href="/app?view=' + scope + '&amp;course=updated"'));
+    assert.equal((html.match(/在学员端查看/g)||[]).length,2);
+  }
+});
 
 test('only the academy progress toolbar opens the read-only learner roster',()=>{
   const data={...catalog,learners:[{id:'current',name:'示例学员',code:'AC-OLD'}]};
@@ -28,6 +56,61 @@ test('only the academy progress toolbar opens the read-only learner roster',()=>
   assert.match(village,/data-aw-reload="">刷新</);
 });
 
+test('only publishers see copy for visible courses in the academy course list',()=>{
+  const courses=[
+    {id:'mine',status:'pending',author:{id:'owner'}},
+    {id:'public',status:'published',author:{id:'another'}},
+  ];
+  const page=(scope,tab,canPublish)=>renderWorkspace({...catalog,courses,isSuperAdmin:false,canPublish},{tab},ui.icon,scope);
+  const html=page('academy','courses',true);
+  assert.match(html,/data-aw-duplicate="mine">复制</);
+  assert.match(html,/data-aw-duplicate="public">复制</);
+  assert.doesNotMatch(html,/data-aw-edit="public"/);
+  assert.doesNotMatch(page('academy','courses',false),/data-aw-duplicate/);
+  assert.doesNotMatch(page('academy','reviews',true),/data-aw-duplicate/);
+  assert.doesNotMatch(page('village','courses',true),/data-aw-duplicate/);
+});
+
+test('copy opens the returned draft and retries an interrupted copy without creating a second one',async t=>{
+  const source={id:'source',title:'原课程',revision:3,status:'published',tags:[],materials:[]};
+  const saved={id:'copy',title:'原课程（副本）',revision:1,status:'draft',tags:[],materials:[]};
+  const base={...catalog,courses:[source]}, requests=[], messages=[];
+  let disconnect;
+  t.mock.method(globalThis,'fetch',async(path,options)=>{
+    assert.equal(path,'/api/review-native/course-workspace');
+    if(!options.body)return Response.json({ok:true,data:base});
+    requests.push(JSON.parse(options.body));
+    if(requests.length===1)return new Promise((_resolve,reject)=>{disconnect=reject;});
+    return Response.json({ok:true,data:{...base,courses:[source,saved],duplicatedCourseId:saved.id}});
+  });
+  const prevWindow=globalThis.window;
+  globalThis.window={scrollTo(){}};
+  t.after(()=>{if(prevWindow===undefined)delete globalThis.window;else globalThis.window=prevWindow;});
+  const workspace=createAcademyWorkspace({ui:{...ui,toast:message=>messages.push(message)},legacy:{}});
+  await workspace.activate();
+  const copy={dataset:{awDuplicate:source.id}};
+  workspace.bind({querySelectorAll:selector=>selector==='[data-aw-duplicate]'?[copy]:[],querySelector:()=>null});
+  const pending=copy.onclick();
+  assert.ok(copy.disabled);
+  await copy.onclick();
+  assert.equal(requests.length,1);
+  disconnect(new Error('连接中断'));
+  await pending;
+  assert.equal(copy.disabled,false);
+  assert.deepEqual(messages,['连接中断']);
+  await copy.onclick();
+  const [first,retry]=requests;
+  assert.deepEqual(retry,first);
+  assert.match(first.creationId,/^[0-9a-f-]{36}$/);
+  assert.deepEqual(first,{action:'duplicateCourse',id:source.id,revision:3,creationId:first.creationId});
+  assert.equal(workspace.publicationCourse().id,saved.id);
+  assert.equal(workspace.publicationCourse().status,'draft');
+  assert.match(workspace.render(),/编辑课程/);
+  assert.equal(messages.at(-1),'已复制为课程草稿');
+  workspace.publicationCourse().title='独立修改';
+  assert.equal(source.title,'原课程');
+});
+
 test('village progress shows the current directory identity on its own learner row',()=>{
   const progress = {learnerName:'同名学员',courseId:'course',courseTitle:'测试',courseRevision:2,watchedSeconds:72.55,
     percent:1,status:'learning',completedChapters:0,chapterCount:1};
@@ -42,11 +125,28 @@ test('village progress shows the current directory identity on its own learner r
   assert.match(rows[0],/src="https:\/\/example\.com\/photo\.jpg"[^>]+referrerpolicy="no-referrer"/);
   assert.match(rows[0],/<strong>飞书名<\/strong><small>工号：M123<\/small><small>职务：讲师&lt;高级&gt;<\/small><small>部门：研发中心 \/ 开发部；研发中心 \/ 培训部/);
   assert.match(rows[0],/1 分 12 秒/);
-  assert.match(rows[0],/data-aw-reflections="course" data-learner-id="current" data-course-revision="2">查看心得</);
+  assert.match(rows[0],/data-aw-reflections="course" data-learner-id="current" data-course-revision="2">查看提交</);
   assert.match(rows[1],/data-aw-reflections="course" data-learner-id="namesake"/);
   assert.match(rows[1],/<td>同名学员<\/td>/);
   assert.doesNotMatch(rows[1],/飞书名|M123|aw-progress-person/);
   assert.doesNotMatch(render('academy'),/aw-progress-person|飞书名|M123|查看心得/);
+});
+
+test('published course reports list learners in their own state and show both sources of elapsed time',()=>{
+  const names = {completed:'学员甲',learning:'学员乙',not_started:'学员丙'};
+  const data = {...catalog,progressCourses:[{id:'c1',title:'学习材料'}],
+    progress:Object.entries(names).map(([stage,name])=>({courseId:'c1',learnerId:stage,learnerName:name,
+      studyStatus:stage,studySeconds:stage==='not_started'?0:62,linkStudySeconds:stage==='not_started'?0:32,
+      watchedSeconds:stage==='not_started'?0:30,percent:stage==='completed'?100:0}))};
+  for (const scope of ['academy','village']) {
+    const html = renderWorkspace(data,{tab:'progress',search:''},ui.icon,scope);
+    for (const [label,name] of [['已完成','学员甲'],['学习中','学员乙'],['未学习','学员丙']]) {
+      const section = html.split('<section aria-label="' + label + '">')[1].split('</section>')[0];
+      assert.ok(section.includes('<h3>' + label + '（1）</h3>'));
+      assert.ok(section.includes(name));
+      if (label !== '未学习') assert.match(section,/1 分 2 秒<small [^>]*>视频 0 分 30 秒 · 外链 0 分 32 秒/);
+    }
+  }
 });
 
 test('chapter reflections preserve submission order, line breaks and literal markup',()=>{
@@ -77,7 +177,7 @@ test('only a reflection click loads its row and a closed dialog ignores the resp
   workspace.bind({querySelectorAll:selector=>selector==='[data-aw-reflections]'?[button]:[],querySelector:()=>null});
   assert.equal(calls.length,1);
   button.onclick();
-  assert.equal(calls[1].url,'/api/review-native/course-workspace/village-reflections?courseId=course&learnerId=current&courseRevision=3');
+  assert.equal(calls[1].url,'/api/review-native/course-workspace/village-reflections?courseId=course&learnerId=current&camp=village&courseRevision=3');
   assert.equal(calls[1].init.signal.aborted,false);
   modal.dispatchEvent(new Event('review-close'));
   assert.equal(calls[1].init.signal.aborted,true);
@@ -124,14 +224,34 @@ test('course validation orders fields and preserves the different draft and publ
   const editor=createEditor(null,'village');
   editor.course.minutes=0;
   editor.course.rewardXp=-1;
-  assert.deepEqual(courseIssues(editor,false).map(i=>i.selector),['[name=title]','[name=minutes]','[name=rewardXp]']);
+  assert.deepEqual(courseIssues(editor,false).map(i=>i.selector),['[name=title]','[name=hours]','[name=rewardXp]']);
   editor.course.minutes=10;
   editor.course.rewardXp=20;
   editor.course.title='已有标题';
   assert.equal(courseIssues(editor,false).length,0);
   assert.deepEqual(courseIssues(editor,true).map(i=>i.selector),[materialControl]);
   editor.scope='academy';
-  assert.deepEqual(courseIssues(editor,true).map(i=>i.selector),[materialControl,'[name=contentText]','[name=rubric]']);
+  assert.deepEqual(courseIssues(editor,true).map(i=>i.selector),[materialControl]);
+});
+
+test('courses with existing reflection review settings can be published with just their learning material',()=>{
+  for (const scope of ['academy','village']) {
+    const course=createEditor(null,scope).course;
+    course.title='入职学习';
+    course.materials=[{id:'m',title:'入职手册',kind:'link',url:'https://example.com/guide'}];
+    course.chapters[0].sections[0].materialIds=['m'];
+    course.contentText='旧课程讲义';
+    course.rubric='旧心得标准';
+    const editor=createEditor(course,scope);
+    assert.deepEqual(courseIssues(editor,true),[]);
+    assert.ok(!('contentText' in editor.course) && !('rubric' in editor.course));
+    const form=renderEditor(editor,[],true,ui.icon);
+    assert.match(form,/上传学习任务材料/);
+    assert.doesNotMatch(form,/章节心得评审|data-aw-transcript|name="(?:contentText|rubric)"/);
+    const detail=courseDetail(course,scope);
+    assert.match(detail,/入职手册/);
+    assert.doesNotMatch(detail,/课程正文或讲义|心得评审标准|旧课程讲义|旧心得标准/);
+  }
 });
 
 test('incomplete section in another chapter is identified by its stable IDs for focus after navigation',()=>{
@@ -257,4 +377,32 @@ test('member certification controls publishing and approval in academy and villa
     assert.equal(permissions(ordinary).canReview(pending),false);
     assert.equal(permissions(promoted).canReview({...pending,status:'published'}),false);
   }
+});
+test('only academy super admins see the completion queue and its approval sends the displayed learning round', async()=>{
+  const page=(scope,superAdmin)=>renderWorkspace({...catalog,isSuperAdmin:superAdmin},{tab:'completions'},ui.icon,scope,'待审队列');
+  assert.match(page('academy',true),/学习情况[\s\S]+课程完成审核[\s\S]+待审队列/);
+  assert.doesNotMatch(page('village',true),/课程完成审核|待审队列/);
+  assert.doesNotMatch(page('academy',false),/课程完成审核|待审队列/);
+  const row={courseId:'c',learnerId:'u',revision:3,reviewKey:'round-a',courseTitle:'入门',learnerName:'学员甲',
+    status:'pending',materialCount:1,assignmentCount:2,rewardXp:10};
+  const expected={courseId:'c',learnerId:'u',revision:3,reviewKey:'round-a'};
+  const post=[],views=[];
+  const queue=createCourseCompletions({refresh(){},isActive:()=>true,reloadWorkspace:()=>views.push('学情'),toast(){},
+    request:async(path,body)=>{
+      assert.equal(path,'/api/review-native/course-completions');
+      if(body) {post.push(body);return {entries:[{...row,status:'approved',awardedXp:10}]};}
+      return {entries:[row]};
+    }});
+  await queue.load();
+  assert.match(queue.render(),/学员甲[\s\S]+2 \/ 2 项已通过/);
+  const approve={dataset:{completionApprove:JSON.stringify(['c','u',3,'round-a'])}}, approved={dataset:{completionFilter:'approved'}};
+  queue.bind({querySelector:()=>null,querySelectorAll:selector=>selector==='[data-completion-approve]'?[approve]:[approved]});
+  await Promise.all([approve.onclick(),approve.onclick()]);
+  assert.deepEqual(post,[expected]);
+  assert.deepEqual(views,['学情']);
+  assert.match(queue.render(),/暂无待审核/);
+  approved.onclick();
+  assert.match(queue.render(),/已发 10 经验/);
+  queue.reset();
+  assert.doesNotMatch(queue.render(),/学员甲/);
 });

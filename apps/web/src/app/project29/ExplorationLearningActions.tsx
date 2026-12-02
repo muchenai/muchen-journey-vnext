@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { VillageTask, VillageTaskCommand } from "./useVillageTasks";
 import { VillageTaskForm } from "./VillageTaskForm";
-import { needsExplorationClaim } from "./explorationTaskState";
+import { hasExplorationReferenceFiles, needsExplorationClaim } from "./explorationTaskState";
 
 export function ExplorationLearningActions({ task, busy, hasNext, actionsContainer, onComplete, onContinue }: {
   task: VillageTask;
@@ -17,12 +17,13 @@ export function ExplorationLearningActions({ task, busy, hasNext, actionsContain
   const [confirmed, setConfirmed] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const checkin = task.completionMode === "checkin";
+  const referenceFiles = hasExplorationReferenceFiles(task);
   const completed = task.status === "completed";
   const opened = task.openedMaterials ?? [];
   const materialCount = task.materials?.length ?? 0;
   const remaining = task.materials?.filter((_, index) => !opened.includes(index)).length ?? 0;
   const editable = task.status === "available" || task.status === "active" || task.status === "returned";
-  const ready = checkin ? confirmed : materialCount > 0 ? remaining === 0 : confirmed;
+  const ready = referenceFiles || (checkin || !materialCount ? confirmed : remaining === 0);
   const renderAction = (action: ReactNode) => actionsContainer ? createPortal(action, actionsContainer) : action;
   async function finish() {
     if (busy || finishing || !ready || !editable) return;
@@ -39,7 +40,7 @@ export function ExplorationLearningActions({ task, busy, hasNext, actionsContain
     {checkin ? <>
       <p className="ex-learning-guidance">请按以上说明完成签退，并加入项目培训群，再勾选下方确认。</p>
       <label className="ex-learning-confirm"><input type="checkbox" checked={confirmed} disabled={busy || finishing || !editable} onChange={event => setConfirmed(event.target.checked)} /><span>我已完成签退，并成功进入项目培训群</span></label>
-    </> : materialCount ? <>
+    </> : referenceFiles ? null : materialCount ? <>
       <div className="ex-learning-progress"><span>材料打开记录</span><strong>{materialCount - remaining}<small> / {materialCount}</small></strong></div>
       <p className="ex-learning-guidance">{remaining ? `还有 ${remaining} 份材料尚未打开，请先逐份查看。` : "本板块材料均已打开。完成学习后，点击下方按钮进入下一板块。"}</p>
       <p className="ex-learning-disclosure">阅读或观看完成后，即可继续下一板块。</p>
@@ -47,7 +48,7 @@ export function ExplorationLearningActions({ task, busy, hasNext, actionsContain
       <p className="ex-learning-guidance">本板块暂未配置附件，请阅读以上任务说明后确认完成。</p>
       <label className="ex-learning-confirm"><input type="checkbox" checked={confirmed} disabled={busy || finishing || !editable} onChange={event => setConfirmed(event.target.checked)} /><span>我已阅读以上说明，确认完成本板块学习</span></label>
     </>}
-    {renderAction(<button type="button" className="module-primary ex-learning-complete-button" disabled={busy || finishing || !editable || !ready} onClick={() => void finish()}>{busy || finishing ? "正在保存完成记录…" : checkin ? "确认完成签退及入群 →" : hasNext ? "完成学习，进入下一板块 →" : "完成学习，返回任务目录 →"}</button>)}
+    {renderAction(<button type="button" className="module-primary ex-learning-complete-button" disabled={busy || finishing || !editable || !ready} onClick={() => void finish()}>{busy || finishing ? "正在保存完成记录…" : checkin ? "确认完成签退及入群 →" : referenceFiles ? "完成任务" : hasNext ? "完成学习，进入下一板块 →" : "完成学习，返回任务目录 →"}</button>)}
     {checkin && !confirmed && <p className="ex-learning-disclosure">确认完成签退及入群后，即可记录本任务完成。</p>}
   </div>;
 }

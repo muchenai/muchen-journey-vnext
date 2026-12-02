@@ -4,7 +4,7 @@ import type { ModuleStatusName } from "./ModuleShell";
 
 export const VILLAGE_DIRECTIONS = ["产品开发", "数据交付", "技术开发", "PMO", "AI评测", "质量检测", "项目管理", "AI 能力"];
 export type VillageTaskCommand = "claim" | "draft" | "submit" | "cancel";
-export type VillageChapterCourse = {id:string; title:string; summary:string; chapters:number; progress:number; completed:boolean};
+export type VillageChapterCourse = {id:string; title:string; summary:string; chapters:number; progress:number; completed:boolean; studyStatus?:"learning" | "completed" | "not_started"};
 export type VillageTask = PracticeTask & {
   status:ModuleStatusName; versionId:string; assignmentId:string|null; revision:number|null;
   claimed?:boolean;
@@ -21,7 +21,7 @@ export type VillageTask = PracticeTask & {
   unlockTaskPoints:number;
   publishingDepartment:string;
   rewardAllocations?:{id:string; points:number}[];
-  materials:{name:string; type:string; text:string; url:string; mime?:string; size?:number}[];
+  materials:{name:string; type:string; text:string; url:string; poster?:string; mime?:string; size?:number}[];
   taskFiles?: VillageTask["materials"];
   rubric:{id:string; name:string; description:string; points:number}[];
   feedback:{text:string; at:string; decision:string; source?: "AI" | "HUMAN" | "SUBMISSION"}|null;

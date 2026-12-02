@@ -14,7 +14,7 @@ def publishable(camp="exploration"):
     return {**content([attachment()]), "camp": camp, "completionMode": "assessment",
         "title": "发布人员评分配置测试", "summary": "阅读材料后完成作答，并按照本任务的评分标准进行评测。",
         "materials": [{"id": "learning", "name": "学习材料", "type": "link", "url": "https://example.com/read"}],
-        "taskFiles": [{"id": "task", "name": "任务题目", "type": "link", "url": "https://example.com/task"}]}
+        "assessmentUrl": "https://example.com/task"}
 
 
 def test_publishing_rejects_zero_dimension_even_when_other_dimension_totals_100():

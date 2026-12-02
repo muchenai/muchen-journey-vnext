@@ -1,4 +1,4 @@
-import { currentChapter, currentSection } from './academy-chapters.js?v=20261126-task-delivery';
+import { chapterAssignments, currentChapter, currentSection } from './academy-chapters.js?v=20261202-chapter-settings-entry';
 
 const inRange = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
 const length = value => Array.from(value || '').length;
@@ -14,7 +14,7 @@ export function courseIssues(editor, publish) {
   if (!c.title.trim()) add('[name=title]', '请填写课程名称。');
   else if (length(c.title) > 150) add('[name=title]', '课程名称最多 150 字。');
   if (length(c.summary) > 2000) add('[name=summary]', '课程简介最多 2000 字。');
-  if (!inRange(c.minutes,1,100000)) add('[name=minutes]', '预计学习时长须为 1 至 100000 的整数。');
+  if (!inRange(c.minutes,1,100000)) add('[name=hours]', '请填写 0.0167 至 1666.6667 小时的预计学习时长。');
   if (!inRange(c.rewardXp,0,1000000)) add('[name=rewardXp]', '奖励经验值须为 0 至 1000000 的整数。');
   for (const chapter of c.chapters) {
     const chapterId = chapter.id;
@@ -29,16 +29,16 @@ export function courseIssues(editor, publish) {
         add(materialControl, section.chapterLevel ? '请为本章添加学习材料。' : '请为本小节添加学习材料。', chapterId, section.id);
       }
     }
-    if (chapter.homework.trim() && !inRange(chapter.homeworkXp,0,1000000)) {
-      add('[name=homeworkXp]', '作业奖励经验值须为 0 至 1000000 的整数。', chapterId);
+    for (const task of chapterAssignments(chapter)) {
+      const field = `[data-assessment="${task.id}"]`;
+      if (editor.assignmentLinkDrafts?.get(task)?.url?.trim()) {
+        add(field+' [data-brief-url]', '请点击「添加链接」，或取消尚未添加的地址。', chapterId);
+      }
+      if (publish && !task.prompt.trim() && !(editor.scope==='academy' && (task.links?.length || task.files?.length))) {
+        add(field+' [data-assessment-prompt]', editor.scope==='academy' ? '请填写作业要求，或添加云文档、图片或文件。' : '请填写作业题目与要求。', chapterId);
+      }
+      if (editor.scope === 'village' && !inRange(task.xp,0,1000000)) add(field+' [data-assessment-xp]', '作业经验须为 0 至 1000000 的整数。', chapterId);
     }
-  }
-  if (editor.scope !== 'village') {
-    const canExtract = c.materials.some(item => item.assetId && /\.(txt|md|docx)$/i.test(item.name || item.title || ''));
-    if (length(c.contentText) > 48000) add('[name=contentText]', '课程正文最多 48000 字。');
-    else if (publish && !c.contentText.trim() && !canExtract) add('[name=contentText]', '请补充课程正文、字幕或可提取正文的材料，再提交发布。');
-    if (length(c.rubric) > 6000) add('[name=rubric]', '评分细则最多 6000 字。');
-    else if (publish && !c.rubric.trim()) add('[name=rubric]', '请填写评分细则与通过条件，再提交发布。');
   }
   return issues;
 }
@@ -47,7 +47,6 @@ export function courseIssues(editor, publish) {
 export function saveErrorControl(message, intent) {
   if (message.includes('课程标签')) return '[name=tags], [data-aw-tags], .ac-tag-options';
   if (message.includes('课程封面')) return '[data-aw-cover-upload]';
-  if (message.includes('课程正文')) return '[name=contentText]';
   if (message.includes('课程内容范围')) return '[name=requiredTopic]';
   if (/材料|视频时长|章节|小节/.test(message)) return materialControl;
   return `button[type="submit"][value="${intent}"]`;

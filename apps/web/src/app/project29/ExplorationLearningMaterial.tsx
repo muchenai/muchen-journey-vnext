@@ -30,11 +30,12 @@ function readingUrl(value: string) {
   catch { return null; }
 }
 
-export function ExplorationLearningMaterial({ taskId, index, material, group = "learning", opened = false, onOpened }: {
+export function ExplorationLearningMaterial({ taskId, index, material, group = "learning", previewMedia = true, opened = false, onOpened }: {
   taskId: string;
   index: number;
   material: LearningMaterial;
   group?: "learning" | "task";
+  previewMedia?: boolean;
   opened?: boolean;
   onOpened?: () => Promise<VillageTask | null>;
 }) {
@@ -44,8 +45,8 @@ export function ExplorationLearningMaterial({ taskId, index, material, group = "
   const [recordError, setRecordError] = useState(false);
   const opening = useRef(false);
   const file = ["file", "image", "video"].includes(material.type);
-  const image = isInlineImage(material);
-  const video = isInlineVideo(material);
+  const image = previewMedia && isInlineImage(material);
+  const video = previewMedia && isInlineVideo(material);
   const name = material.name || `${group === "task" ? "任务文件" : "学习材料"} ${index + 1}`;
   const downloadUrl = `/api/learner/exploration?task=${encodeURIComponent(taskId)}&material=${index}${group === "task" ? "&group=task" : ""}`;
   const url = file ? null : readingUrl(material.url);
@@ -70,7 +71,7 @@ export function ExplorationLearningMaterial({ taskId, index, material, group = "
         </figure>
       </> : video ? <>
         <div className="ex-material-image-heading"><strong>{name}</strong><a href={downloadUrl} download onClick={() => void markOpened()}>下载视频 ↓</a></div>
-        {failed ? <div className="ex-material-image-fallback" role="status"><p>视频暂时无法播放，请下载后使用本地播放器观看。</p><a href={downloadUrl} download onClick={() => void markOpened()}>下载视频 ↓</a></div> : <video className="ex-material-video" src={`${downloadUrl}&inline=1`} controls playsInline preload="metadata" onPlay={() => void markOpened()} onError={() => setFailed(true)}>当前浏览器不支持播放这份视频，请下载后观看。</video>}
+        {failed ? <div className="ex-material-image-fallback" role="status"><p>视频暂时无法播放，请下载后使用本地播放器观看。</p><a href={downloadUrl} download onClick={() => void markOpened()}>下载视频 ↓</a></div> : <video poster={material.poster || undefined} className="ex-material-video" src={`${downloadUrl}&inline=1`} controls playsInline preload="metadata" onPlay={() => void markOpened()} onError={() => setFailed(true)}>当前浏览器不支持播放这份视频，请下载后观看。</video>}
       </> : file ? <a href={downloadUrl} download onClick={() => void markOpened()}>{name}<span>下载文件 ↓</span></a> : url ? <a href={url} target="_blank" rel="noopener noreferrer" onClick={() => void markOpened()}>{name}<span>打开阅读 ↗</span></a> : <strong>{name}</strong>}
       {material.text && !file && <p>{material.text}</p>}
       {onOpened && !file && !url && material.text && <button type="button" className="ex-material-mark" disabled={opened || recording} onClick={() => void markOpened()}>{opened ? "已确认阅读" : recording ? "正在保存…" : "我已阅读这份材料"}</button>}

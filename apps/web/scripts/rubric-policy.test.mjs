@@ -10,7 +10,7 @@ import {
   validateTask, getReviewCamp, escapeHtml, DIFFICULTY_PRESETS,
 } from '../public/review-native/core.js';
 import {
-  requiresTaskAssessment, explorationTaskResourceErrors, explorationTaskFiles, EXPLORATION_COMPLETION_MODES,
+  requiresTaskAssessment, explorationTaskResourceErrors, explorationTaskFiles, supportsExplorationTaskFiles, EXPLORATION_COMPLETION_MODES,
 } from '../public/review-native/exploration-completion.js';
 import {validateTaskFieldLimits} from '../public/review-native/task-field-limits.js';
 import {isPublishingDepartment} from '../public/review-native/publishing-departments.js';
@@ -46,7 +46,7 @@ function appRender(draft, name) {
     store: {data: {draft}}, requiresTaskAssessment, rubricScoreTotal, usesAnswerDocumentRubric,
     rubricDimensionErrors, ANSWER_DOCUMENT_DIMENSION, getReviewCamp, e: escapeHtml,
     renderRubricAttachments, icon: () => '', cardHeader: (title, suffix = '') => `<h3>${title}${suffix}</h3>`,
-    validateTaskFieldLimits, explorationTaskResourceErrors, explorationTaskFiles, EXPLORATION_COMPLETION_MODES,
+    validateTaskFieldLimits, explorationTaskResourceErrors, explorationTaskFiles, supportsExplorationTaskFiles, EXPLORATION_COMPLETION_MODES,
     DIFFICULTY_PRESETS, isTaskCategory:isPublishingDepartment, isMaterialLink, badgeList: () => [],
   };
   return vm.runInNewContext(`${body}\n${name}();`, context);
@@ -205,8 +205,8 @@ test('exploration review only offers historical self-check results when a record
   assert.match(renderReview(store, {reviewCamp: 'novice'}), /AI 自测结果/);
 });
 
-test('library details display the effective 100-point standard and retain the frozen file and source', () => {
-  const draft = task();
+test('library details for a scored test retain its 100-point standard, frozen file and source', () => {
+  const draft = task({taskFiles: [], assessmentUrl:'https://example.com/test'});
   let html;
   openTask(draft, {data: {tasks: [draft], submissions: []}}, {
     isSuperAdmin: true, openModal: value => {html = value;}, toast() {},
@@ -229,9 +229,10 @@ test('stale exploration drafts cannot open or run the author sandbox', t => {
 test('entry scripts fetch the updated shared policy rather than old cached validation', () => {
   const appVersion = source('index.html').match(/src="\.\/app\.js\?v=(\d{8})-/)?.[1];
   assert.ok(Number(appVersion) >= 20261126);
-  assert.match(source('app.js'), /core.js\?v=20261118-document-rubric/);
+  assert.ok(Number(source('app.js').match(/core\.js\?v=(\d{8})-/)?.[1]) >= 20261118);
   assert.match(source('app.js'), /sandbox.js\?v=20261118-document-rubric/);
-  assert.match(source('app.js'), /library.js\?v=20261127-task-management/);
+  const libraryVersion = source('app.js').match(/library\.js\?v=(\d{8})-/)?.[1];
+  assert.ok(Number(libraryVersion) >= 20261127);
   assert.match(source('core.js'), /rubric-policy.js\?v=20261118-document-rubric/);
   assert.match(source('sandbox.js'), /rubric-policy.js\?v=20261118-document-rubric/);
 });

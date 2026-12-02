@@ -1,17 +1,14 @@
-"""Read-only review projection plus durable, owner-scoped read receipts.
-
-Notifications share a finalized review's ID, so GETs and replayed finalizations
-cannot duplicate reminders. No evaluation feedback is returned by this API.
-"""
+"""Combine finalized task reviews and Academy homework events in the learner's bell."""
 from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy import DateTime, String, and_, cast, func, literal, or_, select, union_all
+from sqlalchemy import JSON, DateTime, String, Uuid, and_, cast, func, literal, null, or_, select, union_all, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from journey_api.auth import Actor, get_learner_actor
+from journey_api.academy_homework_models import AcademyHomeworkNotification
 from journey_api.db import get_db
 from journey_api.errors import ApiError
 from journey_api.exploration_models import ExplorationSelfCheck, ExplorationWork
@@ -27,7 +24,7 @@ def notifications(actor: Actor):
     decision = func.coalesce(Evaluation.decision, CoachingFeedback.decision)
     return (select(Review.id, Review.organization_id, Enrollment.learner_id,
                    Review.assignment_id, TaskVersion.title.label("task_title"),
-                   decision.label("decision"), Review.finalized_at.label("reviewed_at"))
+                   cast(decision, String).label("decision"), Review.finalized_at.label("reviewed_at"))
         .join(Assignment, and_(Assignment.id == Review.assignment_id,
                               Assignment.organization_id == Review.organization_id))
         .join(Enrollment, and_(Enrollment.id == Assignment.enrollment_id,
@@ -83,7 +80,15 @@ def with_read_state(actor: Actor):
             proof["passed"].as_boolean().is_(True), proof["validated"].as_boolean().is_(True),
             proof["assignmentId"].as_string() == cast(Assignment.id, String),
             proof["taskVersionId"].as_string() == cast(Assignment.task_version_id, String)))
-    return union_all(human, ai).subquery()
+    reviews = union_all(human, ai).subquery()
+    historic = select(reviews, cast(null(), JSON).label("details"))
+    if actor.exploration_only:
+        return historic.subquery()
+    notice = AcademyHomeworkNotification
+    academy = select(notice.id, notice.organization_id, notice.learner_id, cast(null(), Uuid).label("assignment_id"),
+                     notice.title, notice.event_type, notice.created_at, notice.read_at, literal("ACADEMY"), notice.details
+                    ).where(notice.organization_id == actor.organization_id, notice.learner_id == actor.id)
+    return union_all(historic, academy).subquery()
 
 
 def envelope(request: Request, data):
@@ -132,11 +137,17 @@ def list_notifications(request: Request, cursor: UUID | None = None,
             and_(feed.c.reviewed_at == anchor.reviewed_at, feed.c.id < anchor.id)))
     rows = session.execute(query.order_by(feed.c.reviewed_at.desc(), feed.c.id.desc()).limit(limit + 1)).all()
     unread = session.scalar(select(func.count()).select_from(feed).where(feed.c.read_at.is_(None)))
-    items = [{"id": str(row.id), "assignmentId": str(row.assignment_id),
-                   "taskTitle": row.task_title, "decision": row.decision,
-                   "reviewedAt": row.reviewed_at.isoformat(),
-                   "readAt": row.read_at.isoformat() if row.read_at else None,
-                   **({"source": "AI"} if row.source == "AI" else {})} for row in rows[:limit]]
+    items = []
+    for row in rows[:limit]:
+        item = dict(id=str(row.id), taskTitle=row.task_title, reviewedAt=row.reviewed_at.isoformat(),
+                    readAt=row.read_at.isoformat() if row.read_at else None)
+        if row.source == "ACADEMY":
+            item.update(row.details, source="ACADEMY", eventType=row.decision)
+        else:
+            item.update(assignmentId=str(row.assignment_id), decision=row.decision)
+            if row.source == "AI":
+                item["source"] = "AI"
+        items.append(item)
     return envelope(request, {
         "items": items,
         "unreadCount": unread,
@@ -149,6 +160,8 @@ def mark_read(request: Request, actor: Actor, session: Session, review_id: UUID 
     query = select(feed.c.id, feed.c.source)
     if review_id:
         query = query.where(feed.c.id == review_id)
+    else:
+        query = query.where(feed.c.read_at.is_(None))
     # One feed snapshot keeps later AI/human results unread. The old review FK
     # receipts remain dedicated to real human reviews.
     targets = session.execute(query).all()
@@ -172,6 +185,13 @@ def mark_read(request: Request, actor: Actor, session: Session, review_id: UUID 
             details = row.details or {}
             if not details.get("notificationReadAt"):
                 row.details = {**details, "notificationReadAt": datetime.now(UTC).isoformat()}
+    academy_ids = [row.id for row in targets if row.source == "ACADEMY"]
+    if academy_ids:
+        session.execute(update(AcademyHomeworkNotification).where(
+            AcademyHomeworkNotification.organization_id == actor.organization_id,
+            AcademyHomeworkNotification.learner_id == actor.id,
+            AcademyHomeworkNotification.id.in_(academy_ids), AcademyHomeworkNotification.read_at.is_(None)
+        ).values(read_at=func.now()))
     session.commit()
     return envelope(request, {"ok": True})
 

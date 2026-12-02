@@ -19,6 +19,7 @@ from journey_api.models import User, UserStatus, Role, RoleAssignment, TaskVersi
 from journey_api.review_admin_models import ReviewAdminTask
 from journey_api.review_admin_access import require_publisher
 from journey_api.video_limits import MAX_VIDEO_SIZE, VIDEO_TYPES, media_signature
+from journey_api.video_posters import video_poster
 from journey_api.community_models import CommunityState, KnowledgeFile, KnowledgeChunk, KnowledgeFavorite, GuildContribution
 
 router = APIRouter(prefix='/api/v1/review-admin/community')
@@ -203,6 +204,8 @@ def knowledge_change(session,actor,data,action,p):
             if not first or not media_signature(first.data, video_mime):
                 fail('文件内容与视频格式不匹配。')
         row=dict(id=str(file.id),kind='file',title=file.metadata_json['fileName'][:120],**file.metadata_json,categoryId=category(data,p.get('categoryId')),description=text(p.get('description',''),'资料说明'),createdAt=timestamp(),updatedAt=timestamp(),createdBy=editor)
+        if 'poster' in p and row['mimeType'].startswith('video/'):
+            row['poster'] = video_poster(p['poster'])
         row.update(knowledge_publication(p))
         file.complete=True;data['items'].insert(0,row);return row
     if action=='setItemStatus':
@@ -213,6 +216,8 @@ def knowledge_change(session,actor,data,action,p):
     row=find(data['items'],p['id']) if p.get('id') else None
     if action=='updateItem' and not row:fail('请选择资料。')
     fields=dict(title=text(p.get('title'),'资料名称',120,True),description=text(p.get('description',''),'资料说明'),categoryId=category(data,p.get('categoryId')),updatedAt=timestamp())
+    if 'poster' in p and row and row.get('mimeType','').startswith('video/'):
+        fields['poster'] = video_poster(p['poster'])
     fields.update(knowledge_publication(p, row))
     if not row or row['kind']=='link':fields['url']=url(p.get('url',row.get('url') if row else ''))
     if row:row.update(fields)

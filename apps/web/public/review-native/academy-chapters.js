@@ -1,13 +1,24 @@
 import { escapeHtml as e } from './core.js?v=20261030-member-action-spacing';
 import { taskAction, taskNumber, taskMaterialType } from './academy-task-label.js?v=20261126-task-delivery';
-import { kindLabel } from './academy-workspace-views.js?v=20261126-task-delivery';
+import { kindLabel } from './academy-workspace-views.js?v=20261202-chapter-settings-entry';
+
+import { assignmentMaterials } from './assignment-materials.js';
 
 const newSection = title => ({id:crypto.randomUUID(), title, materialIds:[]});
 const chapterSection = () => ({...newSection('整章材料'), chapterLevel:true});
-const newChapter = title => ({id:crypto.randomUUID(), title, sections:[chapterSection()], exam:'', homework:'', homeworkXp:0});
+const newChapter = title => ({id:crypto.randomUUID(), title, sections:[chapterSection()], assessments:[]});
+
+export function chapterAssignments(chapter) {
+  return chapter.assessments ?? ['exam','homework'].filter(id=>chapter[id]).map(id=>({
+    id, prompt:chapter[id], xp:id === 'exam' ? 10 : chapter.homeworkXp || 0,
+  }));
+}
 
 export function prepareChapters(course) {
-  if (course.chapters?.length) return;
+  if (course.chapters?.length) {
+    for (const chapter of course.chapters) chapter.assessments = chapterAssignments(chapter);
+    return;
+  }
   const chapter = newChapter('课程学习');
   chapter.id = 'chapter-1';
   chapter.sections[0] = {
@@ -66,18 +77,31 @@ function mediaList(section, materials, offset) {
   }).join('');
 }
 
-function assessmentFields(chapter) {
-  return `<details class="aw-assessments series-assessments" ${chapter.exam || chapter.homework ? 'open' : ''}><summary>本章课后作业与考试（选填）</summary>
-    <label class="ac-field"><span>考试题目 · 首次提交另发 10 经验</span><textarea name="chapterExam" rows="2" maxlength="4000">${e(chapter.exam)}</textarea></label>
-    <label class="ac-field"><span>作业要求</span><textarea name="chapterHomework" rows="2" maxlength="4000">${e(chapter.homework)}</textarea></label>
-    <label class="ac-field"><span>作业首次提交奖励（经验，单独发放）</span><input name="homeworkXp" type="number" min="0" max="1000000" value="${Number(chapter.homeworkXp) || 0}"></label></details>`;
+function assessmentFields(chapter, materials, editor) {
+  const {scope} = editor;
+  const tasks = chapterAssignments(chapter);
+  const videos = scope === 'village'
+    ? chapter.sections.flatMap(s=>s.materialIds).map(id=>materials.get(id)).filter(m=>m?.kind === 'video') : [];
+  const missing = videos.filter(video=>!tasks.some(task=>task.materialId === video.id));
+  return `<details class="aw-assessments series-assessments" ${tasks.length ? 'open' : ''}>
+    <summary>课后作业与考试（${tasks.length} 项）</summary>
+    ${tasks.map((task,i)=>`<fieldset data-assessment="${e(task.id)}"><legend>作业 ${i+1}</legend>
+      <label class="ac-field"><span>题目与提交要求</span><textarea data-assessment-prompt rows="2" maxlength="4000">${e(task.prompt)}</textarea></label>
+      ${scope === 'academy' ? assignmentMaterials() : ''}
+      ${videos.length ? `<label class="ac-field"><span>关联视频</span><select data-assessment-video>
+        <option value="">整章</option>${videos.map(video=>`<option value="${e(video.id)}" ${task.materialId === video.id ? 'selected' : ''}>${e(video.title)}</option>`).join('')}</select></label>` : ''}
+      ${scope === 'village' ? `<label class="ac-field"><span>首次提交奖励经验</span><input data-assessment-xp type="number" step="1" min="0" max="1000000" value="${e(String(task.xp ?? 0))}"></label>` : ''}
+      <button type="button" class="series-text" data-series-action="remove-assessment" aria-label="移除作业 ${i+1}">移除作业</button></fieldset>`).join('')}
+    <button type="button" class="ac-btn ac-btn-secondary" data-series-action="add-assessment" ${tasks.length >= 40 ? 'disabled' : ''}>添加作业</button>
+    ${videos.length ? `<button type="button" class="ac-btn ac-btn-secondary" data-series-action="video-assessments" ${!missing.length || tasks.length >= 40 ? 'disabled' : ''}>按视频补齐作业</button>` : ''}
+    </details>`;
 }
 
 function removableChapter(chapter) {
-  return !chapter.sections.some(section => section.materialIds.length) && !chapter.exam && !chapter.homework;
+  return !chapter.sections.some(section => section.materialIds.length) && !chapterAssignments(chapter).length;
 }
 
-function renderChapter(chapter, index, chapters, selectedChapter, selectedSection, materials, uploadHtml) {
+function renderChapter(chapter, index, chapters, selectedChapter, selectedSection, materials, uploadHtml, editor) {
   const active = chapter.id === selectedChapter.id;
   const number = `第 ${index + 1} 章`;
   const count = chapter.sections.reduce((n,section)=>n+section.materialIds.length,0);
@@ -111,7 +135,7 @@ function renderChapter(chapter, index, chapters, selectedChapter, selectedSectio
     <div class="series-chapter-body">${sections}
       ${active ? `<div class="series-chapter-tools">${!isChapterSection(chapter, selectedSection) ? '<button type="button" class="series-text" data-series-action="select-direct">编辑章内材料</button>' : ''}<button type="button" class="series-text" data-series-action="add-section">添加小节</button>
         ${chapters.length > 1 && removableChapter(chapter) ? '<button type="button" class="series-text" data-series-action="remove-chapter">删除空章节</button>' : ''}
-      </div>${assessmentFields(chapter)}` : ''}</div></article>`;
+      </div>${assessmentFields(chapter, materials, editor)}` : ''}</div></article>`;
 }
 
 export function structureFields(editor, uploadHtml = '') {
@@ -121,16 +145,25 @@ export function structureFields(editor, uploadHtml = '') {
   return `<section class="aw-section series-directory" data-series-directory>
     <header class="series-heading"><div><h2>课程目录</h2><p>${chapters.length} 个章节 · ${materials.length} 个学习任务</p></div>
       <button type="button" class="ac-btn ac-btn-secondary" data-series-action="add-chapter">＋ 新增章节</button></header>
-    <div class="series-chapters">${chapters.map((chapter, i) => renderChapter(chapter, i, chapters, active, section, byId, uploadHtml)).join('')}</div></section>`;
+    <div class="series-chapters">${chapters.map((chapter, i) => renderChapter(chapter, i, chapters, active, section, byId, uploadHtml, editor)).join('')}</div></section>`;
 }
 
 export function captureStructure(editor, form) {
   const chapter = currentChapter(editor), fields = form.elements;
   chapter.title = fields.chapterTitle.value;
   if (fields.sectionTitle) currentSection(editor).title = fields.sectionTitle.value;
-  chapter.exam = fields.chapterExam.value;
-  chapter.homework = fields.chapterHomework.value;
-  chapter.homeworkXp = Number(fields.homeworkXp.value);
+  for (const field of form.querySelectorAll('[data-assessment]')) {
+    const task = chapter.assessments.find(item => item.id === field.dataset.assessment);
+    if (!task) continue;
+    task.prompt = field.querySelector('[data-assessment-prompt]').value;
+    if (editor.scope === 'village') {
+      const xp = field.querySelector('[data-assessment-xp]').value;
+      task.xp = xp === '' ? null : Number(xp);
+      const video = field.querySelector('[data-assessment-video]')?.value;
+      if (video) task.materialId = video;
+      else delete task.materialId;
+    }
+  }
 }
 
 function move(items, item, direction) {
@@ -155,6 +188,27 @@ export function bindStructure(editor, form, refresh) {
     const section = chapter?.sections.find(item => item.id === sectionId);
     let focus = '';
     switch (action) {
+      case 'add-assessment':
+        if (chapter.assessments.length >= 40) return;
+        chapter.assessments.push({id:crypto.randomUUID(),prompt:'',...(editor.scope === 'village' ? {xp:0} : {})});
+        focus = `[data-assessment="${chapter.assessments.at(-1).id}"] [data-assessment-prompt]`;
+        break;
+      case 'remove-assessment':
+        chapter.assessments = chapter.assessments.filter(item=>item.id !== control.closest('[data-assessment]').dataset.assessment);
+        focus = '[data-series-action="add-assessment"]';
+        break;
+      case 'video-assessments': {
+        if (editor.scope !== 'village') return;
+        const byId = new Map(editor.course.materials.map(item=>[item.id,item]));
+        for (const id of chapter.sections.flatMap(s=>s.materialIds)) {
+          const video = byId.get(id);
+          if (video?.kind === 'video' && chapter.assessments.length < 40 && !chapter.assessments.some(task=>task.materialId === id)) {
+            chapter.assessments.push({id:crypto.randomUUID(),materialId:id,prompt:`结合《${video.title}》，提交一个实际应用案例。`,xp:0});
+          }
+        }
+        focus = '[data-assessment-prompt]';
+        break;
+      }
       case 'add-chapter': {
         const next = newChapter('未命名章节');
         chapters.push(next);

@@ -7,6 +7,7 @@ from journey_api.config import get_settings
 from journey_api.db import Base
 from journey_api import models, review_admin_models, directory_cache_models, community_models, academy_models, guild_models  # noqa: F401
 from journey_api import exploration_models, course_workspace_models, management_access_models  # noqa: F401
+from journey_api import academy_homework_models, academy_homework_files  # noqa: F401
 
 config = context.config
 config.set_main_option("sqlalchemy.url", get_settings().database_url)

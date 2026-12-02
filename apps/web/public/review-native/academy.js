@@ -1,3 +1,5 @@
+import { estimatedTime, hoursFromMinutes, minutesFromHours } from "./learning-duration.js";
+import { chooseVideoFrame } from './video-frame.js';
 import { validateExternalUrl } from './academy-store.js?v=20261021-academy-management';
 import { ACADEMY_TAGS } from './academy-api.js?v=20261105-sources';
 import {bindFieldFeedback, clearFieldErrors, showFieldError} from './field-feedback.js';
@@ -35,7 +37,7 @@ export function createAcademyController({ academy, ui }) {
   function courseTable() {
     const list = managed();
     if (!list.length) return `<div class="ac-empty"><strong>${academy.getAdminStats().total ? '没有找到相关课程' : '暂无课程'}</strong><p>${academy.getAdminStats().total ? '试试其他标签或搜索词。' : '发布课程后，学员即可在 AI 学院查看和学习。'}</p></div>`;
-    return `<div class="ac-table-wrap"><table class="ac-table"><thead><tr><th>课程名称</th><th>课程来源</th><th>课程标签</th><th>发布人 / 分享人</th><th>状态</th><th>更新时间</th><th>操作</th></tr></thead><tbody>${list.map(course => `<tr><td><button type="button" class="ac-row-title" data-ac-preview="${e(course.id)}">${e(course.title)}</button><span class="ac-row-summary">${e(course.summary)}</span></td><td>${sourceLabel(course.type)}</td><td><div class="ac-course-tags">${course.tags?.length ? course.tags.map(tag=>`<span class="ac-badge">${e(tag)}</span>`).join('') : '—'}</div></td><td>${e(course.author?.name || '管理员')}</td><td>${courseStatus(course)}</td><td>${date(course.updatedAt || course.createdAt)}</td><td><div class="ac-row-actions"><button type="button" class="ac-btn ac-btn-ghost" data-ac-preview="${e(course.id)}">查看</button><button type="button" class="ac-btn ac-btn-ghost" data-ac-edit="${e(course.id)}">编辑</button><button type="button" class="ac-btn ac-btn-ghost" data-ac-visibility="${e(course.id)}">${visibility(course) ? '下架' : '上架'}</button></div></td></tr>`).join('')}</tbody></table></div>`;
+    return `<div class="ac-table-wrap"><table class="ac-table"><thead><tr><th>课程名称</th><th>课程来源</th><th>课程标签</th><th>发布人 / 分享人</th><th>状态</th><th>更新时间</th><th>操作</th></tr></thead><tbody>${list.map(course => `<tr><td><button type="button" class="ac-row-title" data-ac-preview="${e(course.id)}">${e(course.title)}</button><span class="ac-row-summary">${e(course.summary)}</span></td><td>${sourceLabel(course.type)}</td><td><div class="ac-course-tags">${course.tags?.length ? course.tags.map(tag=>`<span class="ac-badge">${e(tag)}</span>`).join('') : '—'}</div></td><td>${e(course.author?.name || '管理员')}</td><td>${courseStatus(course)}</td><td>${date(course.updatedAt || course.createdAt)}</td><td><div class="ac-row-actions"><button type="button" class="ac-btn ac-btn-ghost" data-ac-preview="${e(course.id)}">查看</button><button type="button" class="ac-btn ac-btn-ghost" data-ac-edit="${e(course.id)}">编辑</button><button type="button" class="ac-btn ac-btn-ghost" data-ac-visibility="${e(course.id)}">${visibility(course) ? '下架' : '上架'}</button><button type="button" class="ac-btn ac-btn-ghost" data-ac-delete="${e(course.id)}">删除课程</button></div></td></tr>`).join('')}</tbody></table></div>`;
   }
 
   function reviewTable() {
@@ -55,7 +57,9 @@ export function createAcademyController({ academy, ui }) {
     const d=state.draft;
     const sourceField = `<label class="ac-field"><span>课程来源</span>${state.editId ? `<input value="${sourceLabel(d.type)}" readonly aria-label="课程来源">` : `<select name="type" data-ac-source aria-label="课程来源"><option value="link" ${d.type==='link'?'selected':''}>外部链接</option><option value="video" ${d.type==='video'?'selected':''}>内部视频</option></select>`}</label>`;
     const fileField=d.type==='video'?`<div class="ac-field"><span>视频文件 ${state.editId?'':'*'}</span><label class="ac-upload">${ic('upload',26)}<strong class="ac-upload-name">${e(d.file?.name||d.videoName||'选择本地视频')}</strong><span>${d.file?(d.file.size/1024/1024).toFixed(1)+' MB':state.editId?'重新选择可替换视频':'上传 MP4、WebM 等视频文件'}</span><input type="file" accept="video/mp4,video/webm,video/ogg,video/quicktime,.mp4,.m4v,.webm,.ogv,.ogg,.mov" data-ac-file aria-label="选择课程视频"></label><small>支持最大 2 GB 的视频，发布后学员可在站内观看。</small></div>`:`<label class="ac-field"><span>课程链接 *</span><input name="url" type="url" value="${e(d.url)}" placeholder="https://" required><small>支持飞书文档、网页及外部视频链接。</small></label>`;
-    return `<header class="ac-heading"><h1>${state.editId?'编辑课程':'新增课程'}</h1><button type="button" class="ac-btn ac-btn-secondary" data-ac-cancel ${state.busy?'disabled':''}>返回课程管理</button></header><section class="ac-form-card"><form class="ac-form" data-ac-form novalidate><fieldset class="ac-form-fields" ${state.busy?'disabled':''}>${sourceField}<label class="ac-field"><span>课程名称 *</span><input name="title" maxlength="100" value="${e(d.title)}" placeholder="填写课程名称" required></label><label class="ac-field"><span>课程简介 *</span><textarea name="summary" rows="4" maxlength="1200" placeholder="填写课程内容与适用场景" required>${e(d.summary)}</textarea></label>${fileField}<fieldset class="ac-field ac-tag-options"><legend>课程标签（可多选）</legend><div>${tags().map(tag=>`<label><input type="checkbox" name="tags" value="${e(tag)}" ${d.tags.includes(tag)?'checked':''}><span>${e(tag)}</span></label>`).join('')}</div></fieldset><label class="ac-field"><span>预计时长（分钟）</span><input name="minutes" type="number" min="1" max="1440" value="${e(d.minutes)}"></label></fieldset>${state.busy?`<div class="ac-upload-progress" role="status" aria-live="polite"><progress max="100" value="${state.progress}" data-ac-progress></progress><span data-ac-progress-label>${d.type==='video'&&d.file?'正在上传视频 '+state.progress+'%':'正在保存课程…'}</span></div>`:''}<div class="ac-form-footer"><button type="button" class="ac-btn ac-btn-secondary" data-ac-cancel ${state.busy?'disabled':''}>取消</button><button type="submit" class="ac-btn ac-btn-primary" ${state.busy?'disabled':''}>${state.busy?'保存中…':state.editId?'保存修改':'发布课程'}</button></div></form></section>`;
+    return `<header class="ac-heading"><h1>${state.editId?'编辑课程':'新增课程'}</h1><button type="button" class="ac-btn ac-btn-secondary" data-ac-cancel ${state.busy?'disabled':''}>返回课程管理</button></header><section class="ac-form-card"><form class="ac-form" data-ac-form novalidate><fieldset class="ac-form-fields" ${state.busy?'disabled':''}>${sourceField}<label class="ac-field"><span>课程名称 *</span><input name="title" maxlength="100" value="${e(d.title)}" placeholder="填写课程名称" required></label><label class="ac-field"><span>课程简介 *</span><textarea name="summary" rows="4" maxlength="1200" placeholder="填写课程内容与适用场景" required>${e(d.summary)}</textarea></label>${fileField}${d.type==='video' && (d.file || state.editId) ? `<div class="ac-field"><span>视频封面</span>
+      ${d.poster ? `<img class="video-poster-thumb" alt="所选封面" src="${e(d.poster)}">` : ''}
+      <button type="button" class="ac-btn ac-btn-secondary" data-ac-frame>选取视频帧并裁剪封面</button></div>` : ''}<fieldset class="ac-field ac-tag-options"><legend>课程标签（可多选）</legend><div>${tags().map(tag=>`<label><input type="checkbox" name="tags" value="${e(tag)}" ${d.tags.includes(tag)?'checked':''}><span>${e(tag)}</span></label>`).join('')}</div></fieldset><label class="ac-field"><span>预计时长（小时）</span><input name="hours" type="number" min="0.0167" max="24" step="any" value="${e(hoursFromMinutes(d.minutes))}"></label></fieldset>${state.busy?`<div class="ac-upload-progress" role="status" aria-live="polite"><progress max="100" value="${state.progress}" data-ac-progress></progress><span data-ac-progress-label>${d.type==='video'&&d.file?'正在上传视频 '+state.progress+'%':'正在保存课程…'}</span></div>`:''}<div class="ac-form-footer"><button type="button" class="ac-btn ac-btn-secondary" data-ac-cancel ${state.busy?'disabled':''}>取消</button><button type="submit" class="ac-btn ac-btn-primary" ${state.busy?'disabled':''}>${state.busy?'保存中…':state.editId?'保存修改':'发布课程'}</button></div></form></section>`;
   }
 
   function render() {
@@ -65,7 +69,9 @@ export function createAcademyController({ academy, ui }) {
   }
 
   function capture(form) {
-    for (const key of ['title','summary','url','minutes']) { const field = form.elements.namedItem(key); if (field) state.draft[key] = field.value; }
+    const hours = form.elements.namedItem('hours');
+    if (hours) state.draft.minutes = hours.value === '' ? '' : minutesFromHours(hours.value, 1);
+    for (const key of ['title','summary','url']) { const field = form.elements.namedItem(key); if (field) state.draft[key] = field.value; }
     state.draft.tags = [...form.querySelectorAll('input[name="tags"]:checked')].map(input => input.value);
   }
 
@@ -74,7 +80,7 @@ export function createAcademyController({ academy, ui }) {
     const course = academy.getManagedCourse(id);
     if (!course) { ui.toast('未找到课程','error'); return; }
     const link = validateExternalUrl(course.url);
-    ui.openModal(`<div class="ac-modal-heading"><h2>课程详情</h2></div><div class="ac-modal-body"><dl class="ac-detail-list">${[['课程名称',course.title],['课程简介',course.summary],['课程来源',sourceLabel(course.type)],['课程标签',(course.tags||[]).join('、')||'未设置'],['发布人 / 分享人',course.author?.name || '管理员'],['预计时长',`${course.minutes} 分钟`],['状态',visibility(course)?'已上架':'已下架']].map(([key,value])=>`<div><dt>${e(key)}</dt><dd>${e(value)}</dd></div>`).join('')}</dl>${course.demo?'<div class="ac-notice">演示内容，外链仅用于跳转示例。</div>':''}${course.type === 'video' ? `<div class="ac-media-preview" data-ac-media><p class="ac-muted">正在读取视频文件…</p></div>` : `<div class="ac-notice ${course.linkState==='expired'?'ac-notice-warning':''}">${course.linkState==='expired'?'链接已标记失效，可编辑课程更新链接。':e(course.url)}</div>${link.valid ? `<a class="ac-btn ac-btn-secondary" href="${e(link.url)}" target="_blank" rel="noopener noreferrer">检查原链接 ${ic('external')}</a>`:''}`}</div><div class="ac-modal-footer"><button type="button" class="ac-btn ac-btn-secondary" data-ac-modal-close>关闭</button><button type="button" class="ac-btn ac-btn-primary" data-ac-modal-edit>编辑课程</button></div>`,modal=>{
+    ui.openModal(`<div class="ac-modal-heading"><h2>课程详情</h2></div><div class="ac-modal-body"><dl class="ac-detail-list">${[['课程名称',course.title],['课程简介',course.summary],['课程来源',sourceLabel(course.type)],['课程标签',(course.tags||[]).join('、')||'未设置'],['发布人 / 分享人',course.author?.name || '管理员'],['预计时长',estimatedTime(course.minutes)],['状态',visibility(course)?'已上架':'已下架']].map(([key,value])=>`<div><dt>${e(key)}</dt><dd>${e(value)}</dd></div>`).join('')}</dl>${course.demo?'<div class="ac-notice">演示内容，外链仅用于跳转示例。</div>':''}${course.type === 'video' ? `<div class="ac-media-preview" data-ac-media><p class="ac-muted">正在读取视频文件…</p></div>` : `<div class="ac-notice ${course.linkState==='expired'?'ac-notice-warning':''}">${course.linkState==='expired'?'链接已标记失效，可编辑课程更新链接。':e(course.url)}</div>${link.valid ? `<a class="ac-btn ac-btn-secondary" href="${e(link.url)}" target="_blank" rel="noopener noreferrer">检查原链接 ${ic('external')}</a>`:''}`}</div><div class="ac-modal-footer"><button type="button" class="ac-btn ac-btn-secondary" data-ac-modal-close>关闭</button><button type="button" class="ac-btn ac-btn-primary" data-ac-modal-edit>编辑课程</button></div>`,modal=>{
       modal.querySelector('[data-ac-modal-close]').onclick=ui.closeModal;
       modal.querySelector('[data-ac-modal-edit]').onclick=()=>{ui.closeModal();formFor(course);};
       if(course.type==='video') {
@@ -116,6 +122,21 @@ export function createAcademyController({ academy, ui }) {
     root.querySelectorAll('[data-ac-preview]').forEach(button=>button.onclick=()=>previewCourse(button.dataset.acPreview));
     root.querySelectorAll('[data-ac-edit]').forEach(button=>button.onclick=()=>formFor(academy.getManagedCourse(button.dataset.acEdit)));
     root.querySelectorAll('[data-ac-review]').forEach(button=>button.onclick=()=>reviewShare(button.dataset.acReview));
+    root.querySelectorAll('[data-ac-delete]').forEach(button => button.onclick = () => {
+      const course = academy.getManagedCourse(button.dataset.acDelete);
+      if (!guard() || !course) return;
+      ui.openModal(`<h2>删除课程</h2><p>确认将「${e(course.title)}」从管理台和学员列表移除？</p>
+        <footer class="ac-modal-footer"><button type="button" class="ac-btn ac-btn-secondary" data-cancel>取消</button>
+        <button type="button" class="ac-btn ac-btn-danger" data-confirm>确认删除</button></footer>`, modal => {
+        modal.querySelector('[data-cancel]').onclick = ui.closeModal;
+        const confirm = modal.querySelector('[data-confirm]');
+        confirm.onclick = async () => {
+          confirm.disabled = true;
+          try { await academy.deleteCourse(course.id, course.revision); ui.closeModal(); ui.refresh(); ui.toast('课程已删除'); }
+          catch (error) { ui.toast(errorText(error), 'error'); confirm.disabled = false; }
+        };
+      });
+    });
     root.querySelectorAll('[data-ac-visibility]').forEach(button=>button.onclick=async()=>{
       if(!guard())return;
       const course=academy.getManagedCourse(button.dataset.acVisibility);
@@ -148,7 +169,19 @@ export function createAcademyController({ academy, ui }) {
       state.draft.type=event.target.value==='video'?'video':'link';
       ui.refresh();
     });
-    form.querySelector('[data-ac-file]')?.addEventListener('change',event=>{capture(form);state.draft.file=event.target.files?.[0]||state.draft.file;ui.refresh();});
+    form.querySelector('[data-ac-frame]')?.addEventListener('click', async event => {
+      capture(form);
+      const button = event.currentTarget;
+      try {
+        const source = state.draft.file || await academy.getVideoUrl(state.editId);
+        if (!form.isConnected) return;
+        const image = await chooseVideoFrame(source);
+        if (image && form.isConnected) { state.draft.poster = image; ui.refresh(); }
+      } catch (error) {
+        if (form.isConnected) showFieldError(button,errorText(error));
+      }
+    });
+    form.querySelector('[data-ac-file]')?.addEventListener('change',event=>{capture(form);if(event.target.files?.[0]) {state.draft.file=event.target.files[0];delete state.draft.poster;}ui.refresh();});
     form.onsubmit=async event=>{
       event.preventDefault();if(state.busy||!guard())return;capture(form);
       const d=state.draft;
@@ -164,7 +197,7 @@ export function createAcademyController({ academy, ui }) {
         if (!link.valid) errors.push(['url', link.message]);
       }
       if (!Number.isFinite(Number(d.minutes)) || Number(d.minutes) < 1 || Number(d.minutes) > 1440) {
-        errors.push(['minutes', '预计时长需为 1～1440 分钟。']);
+        errors.push(['hours', '预计时长需为 0.0167 至 24 小时。']);
       }
       if (errors.length) {
         errors.forEach(([field, message], index) => {

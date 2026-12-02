@@ -50,16 +50,34 @@ test('permission history shows the operator, slot and previous and next assignee
   assert.match(html, /未指定<\/td><td>李四/);
 });
 
-test('opening an experience deep link uses the server capabilities before constructing the workspace or opening a demo', () => {
+function openAdminPage(suffix, capabilities={}, draft={}) {
   const entry = readFileSync(new URL('../public/review-native/app.js',import.meta.url),'utf8');
   const code = entry.slice(entry.indexOf('function initialPage()'),entry.indexOf('let page = initialPage();'));
-  function initial(capabilities) {
-    const location=new URL('http://localhost:3000/review?demo=single#experience');
-    const history={replaceState:(_state,_title,url)=>{location.href=url.href;}};
-    const store={capabilities,data:{draft:{id:'d'}},getTask:()=>null};
-    const result=vm.runInNewContext(code+'\ninitialPage()', {location,history,URL,store,legacyTaskPage:'publish/saved-task',villagePublishPage:'publish/village-courses'});
-    return {result,location};
+  const location=new URL('http://localhost:3000/review'+suffix);
+  const history={replaceState:(_state,_title,url)=>{location.href=url.href;}};
+  const store={capabilities,data:{draft},getTask:()=>null};
+  const result=vm.runInNewContext(code+'\ninitialPage()', {location,history,URL,store,legacyTaskPage:'publish/saved-task',villagePublishPage:'publish/village-courses'});
+  return {result,location};
+}
+
+test('ordinary management entry lands on task publishing and explicit admin links keep their destination',()=>{
+  for (const draft of [{camp:'novice'},{camp:'exploration'},{camp:'novice',title:'未完草稿'}]) {
+    for(const suffix of ['','#publish','#unknown']) {
+      const page=openAdminPage(suffix,{},draft);
+      assert.equal(page.result,'publish');
+      assert.equal(page.location.hash,'#publish');
+    }
   }
+  for(const [suffix,target] of [
+    ['?section=homework&queue=history','academy'],['?section=completions','academy'],['?review=record','review'],
+    ['?review=record#academy','academy'],['?section=homework#publish','publish'],['#medals/records','medals'],
+    ['#publish/saved-task','publish'],['#village-courses','publish/village-courses'],
+    ['#publish/village-courses/list','publish/village-courses'],['#library','library'],
+  ])assert.equal(openAdminPage(suffix).result,target,suffix);
+});
+
+test('opening an experience deep link uses the server capabilities before constructing the workspace or opening a demo', () => {
+  const initial=caps=>openAdminPage('?demo=single#experience',caps);
   for(const caps of [{},{isSuperAdmin:true,canConfigureExperience:true},{canGrantExperience:false}]) {
     const {result,location}=initial(caps);
     assert.equal(result,'review');
@@ -67,4 +85,24 @@ test('opening an experience deep link uses the server capabilities before constr
     assert.equal(location.searchParams.has('demo'),false);
   }
   assert.equal(initial({canGrantExperience:true}).result,'experience');
+});
+
+test('same-document destinations use normal navigation and keep the current address during a busy operation',()=>{
+  const entry=readFileSync(new URL('../public/review-native/app.js',import.meta.url),'utf8');
+  const source=entry.match(/^function followHash\(event\) \{[\s\S]*?^\}/m)[0];
+  assert.match(entry,/addEventListener\('hashchange',followHash\)/);
+  const changes=[],oldURL='https://example.test/review#library';
+  let next,allowed=true;
+  const location={hash:''}, env={location,initialPage:()=>next,legacyTaskPage:'publish/saved-task',villagePublishPage:'publish/village-courses',
+    navigate:(page,action)=>{changes.push([page,action]);return allowed;},history:{replaceState:(_s,_t,url)=>changes.push(url)},
+    medals:{selectTab:tab=>changes.push(tab)},ui:{medalTabChanged:tab=>changes.push('#medals/'+tab)},render(){}};
+  const follow=vm.runInNewContext(source+'\nfollowHash',env);
+  for(const [hash,page,action] of [
+    ['#publish','publish','home'],['#academy','academy',undefined],['#publish/saved-task','publish','saved-task'],
+    ['#publish/village-courses/list','publish/village-courses','list'],
+  ]){location.hash=hash;next=page;follow({oldURL});assert.deepEqual(changes.pop(),[page,action]);}
+  location.hash='#medals/records';next='medals';follow({oldURL});
+  assert.deepEqual(changes.splice(0),[['medals',undefined],'records','#medals/records']);
+  allowed=false;location.hash='#publish';next='publish';follow({oldURL});
+  assert.deepEqual(changes,[['publish','home'],oldURL]);
 });

@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { academyVideoProgressPercent, type AcademyWatchSnapshot } from "./academyVideoProgress";
 import { AcademyLegacyVideo } from "./AcademyLegacyVideo";
 import { AcademyStudyLayout } from "./AcademyStudyLayout";
+import { ExternalLinkStudy } from "./ExternalLinkStudy";
 import type { AcademyItem } from "./useAcademy";
 
 type Props = {
@@ -30,7 +31,7 @@ function externalCourseUrl(value: string) {
 export function AcademyLegacyStudyPage({ course, villageCourse, onClose, onProgress, onFavorite }: Props) {
   const section = useRef<HTMLElement>(null);
   const startVideo = useRef<(() => void) | null>(null);
-  const link = useRef<HTMLAnchorElement>(null);
+  const startLink = useRef<(() => void) | null>(null);
   const [busy, setBusy] = useState(false);
   const [favoriting, setFavoriting] = useState(false);
   const [favoriteError, setFavoriteError] = useState("");
@@ -54,7 +55,7 @@ export function AcademyLegacyStudyPage({ course, villageCourse, onClose, onProgr
     setBusy(true);
     try {
       const duration = course.minutes * 60;
-      await onProgress(course.id, duration, duration, true, course.revision);
+      await onProgress(course.id, Math.min(duration, course.seconds), duration, true, course.revision);
       setError("");
     } catch (failure) { setError(errorMessage(failure)); }
     finally { setBusy(false); }
@@ -75,20 +76,20 @@ export function AcademyLegacyStudyPage({ course, villageCourse, onClose, onProgr
     if (isVideo) {
       startVideo.current?.();
     } else {
-      link.current?.click();
+      startLink.current?.();
     }
   }
 
   return <AcademyStudyLayout course={course} villageCourse={villageCourse} overallPercent={overallPercent} videoLearning={videoLearning} onClose={onClose} sectionLinks={sectionLinks}
     onFavorite={favoriteCourse} favoriteBusy={favoriting} favoriteError={favoriteError}
-    actionLabel={course.completed ? "复习课程" : course.seconds > 0 ? "继续学习" : "开始学习"} onStart={start}>
+    actionLabel={course.completed ? "复习课程" : course.studyStatus === "learning" || course.seconds > 0 ? "继续学习" : "开始学习"} onStart={start}>
     <section ref={section} id={materialId} tabIndex={-1} className="academy-study-section">
       <h2>学习材料</h2>
       {isVideo ? <AcademyLegacyVideo course={course} startRef={startVideo} overallPercent={overallPercent}
         onProgress={onProgress} onLearningProgress={setVideoWatch} /> : <div className="academy-link-actions">
-        {externalUrl ? <a ref={link} className="module-primary" href={externalUrl} target="_blank" rel="noopener noreferrer"
-          onClick={() => { void onProgress(course.id, Math.max(course.seconds, 1), course.minutes * 60, undefined, course.revision)
-            .catch(failure => setError(errorMessage(failure))); }}>打开课程内容 ↗</a>
+        {externalUrl ? <ExternalLinkStudy key={course.id+":"+course.revision} startRef={startLink}
+          target={{scope:"legacy",courseId:course.id,revision:course.revision,materialId:"link"}}
+          href={externalUrl} label="打开课程内容" savedSeconds={course.linkStudySeconds ?? 0} />
           : <p role="alert" className="academy-error">课程链接无效，请联系发布人更新。</p>}
         <button type="button" className="module-secondary" disabled={busy || course.completed} onClick={complete}>
           {busy ? "正在保存…" : course.completed ? "已完成学习" : "我已完成学习"}

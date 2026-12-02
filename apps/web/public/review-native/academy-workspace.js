@@ -1,8 +1,10 @@
 import { escapeHtml as e } from './core.js?v=20261030-member-action-spacing';
-import { bindEditor, createEditor, renderCourseActions, renderEditor } from './academy-workspace-editor.js?v=20261127-member-publication';
+import { bindEditor, createEditor, renderCourseActions, renderEditor } from './academy-workspace-editor.js?v=20261202-chapter-settings-entry';
 import { renderCoursePreview } from './village-course-preview.js?v=20261126-task-delivery';
-import { chapterReflections, courseDetail, learnerRoster, permissions, renderWorkspace } from './academy-workspace-views.js?v=20261127-task-management';
+import { chapterReflections, courseDetail, learnerRoster, permissions, renderWorkspace } from './academy-workspace-views.js?v=20261202-chapter-settings-entry';
+import { createHomeworkAdmin } from './academy-homework.js?v=20261202-homework-publisher-filter';
 import { bindFieldFeedback, showFieldError } from './field-feedback.js';
+import { createCourseCompletions } from './academy-course-completions.js';
 
 const initialFilters=()=>({tab:'courses',tag:'',status:'',search:'',progressCourse:''});
 
@@ -29,8 +31,39 @@ export function createAcademyWorkspace({ui,legacy,scope='academy',onNewPublicati
   let permissionsStale=false;
   let reflectionModal=null;
   const suspendedEditors=new Map();
-  let state=initialFilters();
+  const duplicateAttempts=new Map();
+  function initialState() {
+    const filters=initialFilters();
+    if(!village && typeof location!=='undefined'){
+      const section=new URLSearchParams(location.search).get('section');
+      if (section==='homework' || section==='completions') filters.tab=section;
+    }
+    return filters;
+  }
+  let state=initialState();
   const refresh=()=>ui.refresh();
+  const viewingHomework=()=>active && !historyView && !editor && state.tab==='homework';
+  const viewingCourses=()=>active && !historyView && !editor && state.tab==='courses';
+  const viewingCompletions=()=>active && !historyView && !editor && state.tab==='completions' && !!data?.isSuperAdmin;
+  const completions=village?null:createCourseCompletions({request:requestCourseWorkspace,refresh,isActive:viewingCompletions,
+    reloadWorkspace:()=>active && activate(),toast:message=>ui.toast(message)});
+  const homework = village ? null : createHomeworkAdmin({request:requestCourseWorkspace,dialog,ui,isActive:()=>viewingHomework()||viewingCourses()});
+  async function openHomework() {
+    if (!data?.canPublish || !homework) return;
+    state={...initialFilters(),tab:'homework'};
+    refresh();
+    await homework.load();
+    if (!viewingHomework()) return;
+    refresh();
+  }
+  async function manageHomework(button) {
+    if (!viewingCourses() || !homework || !data?.canPublish || button.disabled) return;
+    button.disabled=true;
+    try {
+      await homework.load();
+      if (viewingCourses())homework.manage();
+    } finally {button.disabled=false;}
+  }
   function takeEditor(course){
     const key=course?.id || '';
     const saved=suspendedEditors.get(key);
@@ -47,9 +80,18 @@ export function createAcademyWorkspace({ui,legacy,scope='academy',onNewPublicati
     try{
       const result=await requestCourseWorkspace(endpoint);
       if(key!==epoch)return;
-      if(data && data.actorId!==result.actorId){suspendedEditors.clear();editor=null;}
+      if(data && data.actorId!==result.actorId){suspendedEditors.clear();duplicateAttempts.clear();editor=null;homework?.reset();completions?.reset();}
       data=result;error='';
       const rights=permissions(data);
+      if (state.tab==='completions') {
+        if(rights.isSuperAdmin) await completions?.load();
+        else {completions?.reset();state=initialFilters();}
+        if(key!==epoch)return;
+      }
+      if (state.tab==='homework' && homework) {
+        if (rights.canPublish) await homework.load(); else {homework.reset();state=initialFilters();}
+        if(key!==epoch)return;
+      }
       const canEdit=id=>{
         if(!id)return rights.canPublish;
         const course=data.courses.find(item=>item.id===id);
@@ -73,14 +115,23 @@ export function createAcademyWorkspace({ui,legacy,scope='academy',onNewPublicati
           data=null;
           editor=null;
           suspendedEditors.clear();
+          duplicateAttempts.clear();
           historyView=false;
+          homework?.reset();
+          completions?.reset();
         }
       }
     }
-    finally{loading=false;if(active && permissionsStale)void activate();else if(active)refresh();}
+    finally{
+      loading=false;
+      if(active && permissionsStale) void activate();
+      else if(active)refresh();
+    }
   }
   function refreshPermissions(){
     closeReflections();
+    homework?.reset();
+    completions?.reset();
     permissionsStale=true;
     if(active)return activate();
   }
@@ -108,9 +159,42 @@ export function createAcademyWorkspace({ui,legacy,scope='academy',onNewPublicati
   }
   async function mutate(body) {
     if(writing)throw new Error('正在保存，请稍候。');
-    writing=true;epoch++;
-    try{data=await requestCourseWorkspace(endpoint,body);error='';}
+    writing=true;
+    const key=++epoch;
+    try{
+      const result=await requestCourseWorkspace(endpoint,body);
+      if(key!==epoch)return;
+      data=result;error='';
+      return result;
+    }
     finally{writing=false;if(active && permissionsStale)void activate();}
+  }
+  async function duplicateCourse(button) {
+    if(village || !data?.canPublish || editor || state.tab!=='courses' || writing)return;
+    const course=data.courses.find(row=>row.id===button.dataset.awDuplicate);
+    if(!course)return;
+    let attempt=duplicateAttempts.get(course.id);
+    if(!attempt || attempt.revision!==course.revision) {
+      attempt={action:'duplicateCourse',id:course.id,revision:course.revision,creationId:crypto.randomUUID()};
+      duplicateAttempts.set(course.id,attempt);
+    }
+    button.disabled=true;
+    button.textContent='复制中…';
+    try {
+      const result=await mutate(attempt);
+      if(!result)return;
+      const draft=result.courses.find(row=>row.id===result.duplicatedCourseId);
+      if(!draft)throw new Error('未能打开课程副本，请重试。');
+      duplicateAttempts.delete(course.id);
+      if(active && state.tab==='courses' && !editor)edit(draft);
+      ui.toast('已复制为课程草稿');
+    } catch(err) {
+      ui.toast(err.message);
+      if(err.status===409 && active)await activate();
+    } finally {
+      button.disabled=false;
+      button.textContent='复制';
+    }
   }
   function edit(course) {
     editor=takeEditor(course);
@@ -125,7 +209,8 @@ export function createAcademyWorkspace({ui,legacy,scope='academy',onNewPublicati
   function render({externalControls = false} = {}) {
     if(historyView) return `<div class="aw-legacy"><button type="button" class="ac-btn ac-btn-secondary" data-aw-current>返回学院工作台</button>${legacy.render()}</div>`;
     const warning=error?`<div class="ac-notice ac-notice-warning" role="alert">${e(error)} <button type="button" class="ac-btn ac-btn-secondary" data-aw-reload>重试</button></div>`:'';
-    const content=!data || requestedRequired!==null?(!error?`<div class="ac-empty" role="status">正在加载${title}…</div>`:''):editor?renderEditor(editor,data.tags,permissions(data).isSuperAdmin,ui.icon,externalControls):renderWorkspace(data,state,ui.icon,scope);
+    const tabContent=state.tab==='completions' && data?.isSuperAdmin ? completions?.render() : state.tab==='homework' ? homework?.render() : '';
+    const content=!data || requestedRequired!==null?(!error?`<div class="ac-empty" role="status">正在加载${title}…</div>`:''):editor?renderEditor(editor,data.tags,permissions(data).isSuperAdmin,ui.icon,externalControls):renderWorkspace(data,state,ui.icon,scope,tabContent);
     return `<div class="academy-page">${warning}${content}</div>`;
   }
   function dialog(html,onReady){
@@ -141,8 +226,9 @@ export function createAcademyWorkspace({ui,legacy,scope='academy',onNewPublicati
   }
   function showReflections(button) {
     const query=new URLSearchParams({courseId:button.dataset.awReflections,learnerId:button.dataset.learnerId});
+    query.set('camp',scope);
     if (button.dataset.courseRevision) query.set('courseRevision',button.dataset.courseRevision);
-    dialog('<h2 id="aw-reflections-title">章节心得</h2><div class="ac-modal-body" data-aw-reflection-body><p role="status">正在读取心得…</p></div>',async modal=>{
+    dialog('<h2 id="aw-reflections-title">学员提交</h2><div class="ac-modal-body" data-aw-reflection-body><p role="status">正在读取提交内容…</p></div>',async modal=>{
       reflectionModal=modal;
       modal.setAttribute('aria-labelledby','aw-reflections-title');
       const controller=new AbortController();
@@ -153,7 +239,7 @@ export function createAcademyWorkspace({ui,legacy,scope='academy',onNewPublicati
       const body=modal.querySelector('[data-aw-reflection-body]');
       try {
         const detail=await requestCourseWorkspace('/api/review-native/course-workspace/village-reflections?'+query,undefined,controller.signal);
-        if (!controller.signal.aborted) body.innerHTML=chapterReflections(detail);
+        if (!controller.signal.aborted) body.innerHTML=chapterReflections(detail,scope);
       } catch (err) {
         if (!controller.signal.aborted) {
           body.setAttribute('role','alert');
@@ -194,6 +280,18 @@ export function createAcademyWorkspace({ui,legacy,scope='academy',onNewPublicati
     });
   }
   function courseDialog(c,mode) {
+    if (mode === 'delete') {
+      dialog(`<h2>删除课程</h2><p>确认删除「${e(c.title)}」？课程将从管理台和学员列表移除，已获得的经验会保留。</p>
+        <p class="ac-inline-error" role="alert" data-aw-error></p><footer class="ac-modal-footer">
+        <button type="button" class="ac-btn ac-btn-secondary" data-aw-close>取消</button>
+        <button type="button" class="ac-btn ac-btn-danger" data-aw-delete-confirm>确认删除</button></footer>`, modal => {
+        const button=modal.querySelector('[data-aw-delete-confirm]');
+        button.onclick=()=>dialogAction(modal,button,()=>mutate({action:'deleteCourse',id:c.id,revision:c.revision}),()=>{
+          suspendedEditors.delete(c.id); finish('课程已删除');
+        });
+      });
+      return;
+    }
     const reviewing=mode==='decide', remove=mode==='unpublish';
     const contents=remove?`<div class="ac-modal-heading"><h2>下架课程</h2><p>${e(c.liveTitle || c.title)} · 在架版本 ${Number(c.liveRevision||c.revision)}</p></div>`:courseDetail(c,scope);
     const controls=reviewing?`<label class="ac-field"><span>退回原因（退回时必填）</span><textarea name="reason" maxlength="1200" placeholder="指出需要修改的材料或评审规则"></textarea></label><footer class="ac-modal-footer"><button class="ac-btn ac-btn-secondary" data-aw-choice="return">退回修改</button><button class="ac-btn ac-btn-primary" data-aw-choice="approve">通过并上架</button></footer>`:remove?'<p class="ac-muted">下架后，学员将无法继续打开这门课程。</p><footer class="ac-modal-footer"><button class="ac-btn ac-btn-secondary" data-aw-close>取消</button><button class="ac-btn ac-btn-primary" data-aw-choice="unpublish">确认下架</button></footer>':'';
@@ -238,11 +336,20 @@ export function createAcademyWorkspace({ui,legacy,scope='academy',onNewPublicati
     });
     const listen=(selector,callback)=>root.querySelectorAll(selector).forEach(button=>{button.onclick=()=>callback(button);});
     listen('[data-aw-new]',village ? onNewPublication : ()=>edit(null));
+    listen('[data-aw-duplicate]',duplicateCourse);
+    listen('[data-hw-new]',manageHomework);
     listen('[data-aw-learners]',()=>dialog(learnerRoster(data)));
-    if(village)listen('[data-aw-reflections]',showReflections);
+    listen('[data-aw-reflections]',showReflections);
     listen('[data-aw-legacy]',()=>{historyView=true;refresh();void legacy.activate();});
-    listen('[data-aw-tab]',b=>{state={...initialFilters(),tab:b.dataset.awTab};refresh();});
-    for(const key of ['detail','edit','decide','unpublish']){
+    listen('[data-aw-tab]',b=>{
+      if (b.dataset.awTab==='homework') { void openHomework();return; }
+      if (b.dataset.awTab==='completions' && (!data.isSuperAdmin || village)) return;
+      state={...initialFilters(),tab:b.dataset.awTab};refresh();
+      if(viewingCompletions())void completions.load().then(()=>{if(viewingCompletions())refresh();});
+    });
+    if (viewingHomework()) homework?.bind(root);
+    if (viewingCompletions()) completions?.bind(root);
+    for(const key of ['detail','edit','decide','unpublish','delete']){
       listen(`[data-aw-${key}]`,b=>{
         const c=data.courses.find(c=>c.id===b.getAttribute('data-aw-'+key));
         if(c){if(key==='edit')edit(c);else courseDialog(c,key);}
@@ -259,7 +366,7 @@ export function createAcademyWorkspace({ui,legacy,scope='academy',onNewPublicati
     };
     if(search){search.oninput=()=>{state.search=search.value;filterRows();};filterRows();}
   }
-  function reset(){closeReflections();epoch++;data=null;historyView=false;active=false;error='';editor=null;requestedRequired=null;permissionsStale=false;suspendedEditors.clear();state=initialFilters();if(!village)legacy.reset();}
+  function reset(){closeReflections();homework?.reset();completions?.reset();epoch++;data=null;historyView=false;active=false;error='';editor=null;requestedRequired=null;permissionsStale=false;suspendedEditors.clear();duplicateAttempts.clear();state=initialState();if(!village)legacy.reset();}
   function deactivate(){closeReflections();active=false;if(historyView)legacy.deactivate();}
   function canRefresh(){return historyView?legacy.canRefresh():!editor&&!writing&&!loading;}
   function isBusy(){return Boolean(editor?.busy||writing);}

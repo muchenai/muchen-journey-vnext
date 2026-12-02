@@ -1,3 +1,4 @@
+import {chooseVideoFrame} from './video-frame.js';
 import {fileUploadLimit, isUploadVideo} from './course-asset-upload.js';
 import { validateKnowledgeUrl, knowledgeFileType } from './knowledge-store.js?v=20261103-module-publication';
 
@@ -116,10 +117,11 @@ export function createKnowledgeController({ knowledge, ui }) {
   }
   function uploadForm() {
     let files = [];
+    const posters = new Map();
     modal('上传文件', `<form class="kb-form" data-kb-upload-form><div class="kb-dropzone" data-kb-drop>${ic('upload',30)}<strong>拖动文件到这里</strong><span>视频、PPT、Word、PDF、表格、图片等文件</span><button type="button" class="kb-btn kb-btn-secondary" data-kb-choose>选择文件</button><input type="file" multiple data-kb-file hidden><small>视频单个最多 2 GB，其他文件最多 100 MB，每次最多 20 个</small></div><div class="kb-upload-list" data-kb-file-list aria-live="polite"></div><label class="kb-field"><span>资料分类</span><select name="categoryId">${categoryOptions(defaultCategory())}</select></label>${publicationFields()}<label class="kb-field"><span>资料说明 <small>选填</small></span><textarea name="description" rows="3" maxlength="1000" placeholder="介绍这批资料的内容或使用场景"></textarea></label><p class="kb-error" data-kb-error role="alert"></p><footer class="kb-form-actions"><button type="button" class="kb-btn kb-btn-secondary" data-kb-cancel>取消</button><button type="submit" class="kb-btn kb-btn-primary">保存资料</button></footer></form>`, node => {
       bindPublication(node);
       const fileInput = node.querySelector('[data-kb-file]'), list = node.querySelector('[data-kb-file-list]'), drop = node.querySelector('[data-kb-drop]');
-      const paint = () => { list.innerHTML = files.map((file,index)=>`<div><span>${ic('file')}<strong>${e(file.name)}</strong><small>${bytes(file.size)}</small></span><button type="button" class="kb-icon-button" data-kb-remove-file="${index}" aria-label="移除 ${e(file.name)}">${ic('close')}</button></div>`).join(''); };
+      const paint = () => { list.innerHTML = files.map((file,index)=>`<div><span>${posters.has(file) ? `<img class="video-cover-thumbnail" src="${e(posters.get(file))}" alt="已选视频封面">` : ic('file')}<strong>${e(file.name)}</strong><small>${bytes(file.size)}</small></span>${isUploadVideo(file)?`<button type="button" class="kb-btn kb-btn-secondary" data-kb-poster="${index}">${posters.has(file)?'更换封面':'选取视频封面'}</button>`:''}<button type="button" class="kb-icon-button" data-kb-remove-file="${index}" aria-label="移除 ${e(file.name)}">${ic('close')}</button></div>`).join(''); };
       const addFiles = incoming => {
         const next = [...files];
         for (const file of incoming) if (!next.some(other => other.name === file.name && other.size === file.size && other.lastModified === file.lastModified)) next.push(file);
@@ -133,21 +135,47 @@ export function createKnowledgeController({ knowledge, ui }) {
       drop.ondragover = event => { event.preventDefault(); if (node.dataset.kbBusy !== 'true') drop.classList.add('dragging'); };
       drop.ondragleave = () => drop.classList.remove('dragging');
       drop.ondrop = event => { event.preventDefault(); drop.classList.remove('dragging'); if (node.dataset.kbBusy !== 'true') addFiles([...event.dataTransfer.files]); };
-      list.onclick = event => { const button=event.target.closest('[data-kb-remove-file]'); if (button && node.dataset.kbBusy !== 'true') { files.splice(Number(button.dataset.kbRemoveFile),1); paint(); } };
+      list.onclick = async event => {
+        if (node.dataset.kbBusy === 'true') return;
+        const remove = event.target.closest('[data-kb-remove-file]');
+        if (remove) { posters.delete(files[Number(remove.dataset.kbRemoveFile)]); files.splice(Number(remove.dataset.kbRemoveFile),1); paint(); return; }
+        const pick = event.target.closest('[data-kb-poster]');
+        if (!pick) return;
+        const file = files[Number(pick.dataset.kbPoster)];
+        const image = await chooseVideoFrame(file, {defaultRatio:'original'});
+        if (image && node.isConnected) { posters.set(file,image); paint(); }
+      };
       node.querySelector('form').onsubmit = event => {
         event.preventDefault(); if (!files.length) { formError(node,'请先选择至少一个文件'); return; }
         const values = new FormData(event.currentTarget);
         if (!values.getAll('modules').length) { formError(node,'请至少选择一个发布模块'); return; }
-        perform(node, () => knowledge.uploadFiles(files,{categoryId:values.get('categoryId'),description:values.get('description'),modules:values.getAll('modules'),status:values.get('status')}),`已保存 ${files.length} 份资料`);
+        perform(node, () => knowledge.uploadFiles(files,{posters,categoryId:values.get('categoryId'),description:values.get('description'),modules:values.getAll('modules'),status:values.get('status')}),`已保存 ${files.length} 份资料`);
       };
     });
   }
   function itemForm(item = null) {
     const isLink = !item || item.kind === 'link';
-    modal(item ? '编辑资料' : '添加在线文档', `<form class="kb-form"><label class="kb-field"><span>资料名称 <i>*</i></span><input name="title" required maxlength="120" value="${e(item?.title || '')}" placeholder="填写资料名称"></label>${isLink ? `<label class="kb-field"><span>文档链接 <i>*</i></span><input name="url" type="url" required value="${e(item?.url || '')}" placeholder="https://"><small>支持飞书、在线文档和其他网页链接。</small></label>` : `<div class="kb-file-summary">${ic('file',22)}<span>${e(item.fileName)}<small>${bytes(item.size)}</small></span></div>`}<label class="kb-field"><span>资料分类</span><select name="categoryId">${categoryOptions(item?.categoryId || defaultCategory())}</select></label>${publicationFields(item)}<label class="kb-field"><span>资料说明 <small>选填</small></span><textarea name="description" maxlength="1000" rows="3" placeholder="介绍资料内容或适用场景">${e(item?.description || '')}</textarea></label><p class="kb-error" data-kb-error role="alert"></p><footer class="kb-form-actions"><button type="button" class="kb-btn kb-btn-secondary" data-kb-cancel>取消</button><button type="submit" class="kb-btn kb-btn-primary">${item ? '保存修改' : '添加文档'}</button></footer></form>`, node => {
+    let replacementPoster;
+    const videoCover = item?.mimeType?.startsWith('video/')
+      ? `<div class="kb-video-cover-field"><img class="video-cover-thumbnail" data-kb-current-poster alt="已选视频封面" ${item.poster ? `src="${e(item.poster)}"` : 'hidden'}>
+          <button type="button" class="kb-btn kb-btn-secondary" data-kb-reframe>${item.poster ? '更换封面' : '选取视频封面'}</button></div>`
+      : '';
+    modal(item ? '编辑资料' : '添加在线文档', `<form class="kb-form"><label class="kb-field"><span>资料名称 <i>*</i></span><input name="title" required maxlength="120" value="${e(item?.title || '')}" placeholder="填写资料名称"></label>${isLink ? `<label class="kb-field"><span>文档链接 <i>*</i></span><input name="url" type="url" required value="${e(item?.url || '')}" placeholder="https://"><small>支持飞书、在线文档和其他网页链接。</small></label>` : `<div class="kb-file-summary">${ic('file',22)}<span>${e(item.fileName)}<small>${bytes(item.size)}</small></span></div>`}${videoCover}<label class="kb-field"><span>资料分类</span><select name="categoryId">${categoryOptions(item?.categoryId || defaultCategory())}</select></label>${publicationFields(item)}<label class="kb-field"><span>资料说明 <small>选填</small></span><textarea name="description" maxlength="1000" rows="3" placeholder="介绍资料内容或适用场景">${e(item?.description || '')}</textarea></label><p class="kb-error" data-kb-error role="alert"></p><footer class="kb-form-actions"><button type="button" class="kb-btn kb-btn-secondary" data-kb-cancel>取消</button><button type="submit" class="kb-btn kb-btn-primary">${item ? '保存修改' : '添加文档'}</button></footer></form>`, node => {
       bindPublication(node);
+      node.querySelector('[data-kb-reframe]')?.addEventListener('click',async event => {
+        const button = event.currentTarget;
+        const image = await chooseVideoFrame('/api/review-native/content-assets/knowledge/'+encodeURIComponent(item.id)+'?inline=1', {defaultRatio:'original'});
+        if (image && node.isConnected) {
+          replacementPoster=image;
+          const preview=node.querySelector('[data-kb-current-poster]');
+          preview.src=image;
+          preview.hidden=false;
+          button.textContent='更换封面';
+        }
+      });
       node.querySelector('form').onsubmit = event => {
-        event.preventDefault(); const values=new FormData(event.currentTarget); const fields=Object.fromEntries(values); fields.modules=values.getAll('modules');
+        event.preventDefault(); const values=new FormData(event.currentTarget); const fields=Object.fromEntries(values);
+        if (replacementPoster) fields.poster=replacementPoster; fields.modules=values.getAll('modules');
         if (!fields.modules.length) { formError(node,'请至少选择一个发布模块'); return; }
         if (!fields.title.trim()) { formError(node,'请填写资料名称'); return; }
         if (isLink) { const result=validateKnowledgeUrl(fields.url.trim()); if (!result.valid) { formError(node,result.message); return; } fields.url=result.url; }
@@ -203,7 +231,7 @@ export function createKnowledgeController({ knowledge, ui }) {
       node.querySelector('[data-kb-download]').onclick=event=>download(item,event.currentTarget);
       const target=node.querySelector('[data-kb-preview-content]');
       if(item.mimeType?.startsWith('video/')) {
-        const video=document.createElement('video'); video.controls=true; video.preload='metadata'; video.style.maxWidth='100%';
+        const video=document.createElement('video'); video.controls=true; if(item.poster) video.poster=item.poster; video.preload='metadata'; video.style.maxWidth='100%';
         video.src='/api/review-native/content-assets/knowledge/'+encodeURIComponent(item.id)+'?inline=1';
         target.replaceChildren(video); return;
       }

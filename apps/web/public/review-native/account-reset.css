@@ -1,0 +1,34 @@
+.account-reset-dialog { max-width: min(560px, calc(100vw - 24px)); }
+.account-reset-body { display: grid; gap: 16px; color: var(--ink); }
+.account-reset-body h3 { margin: 0 0 8px; font-size: 15px; }
+.account-reset-hint, .account-reset-status { margin: 0; color: var(--text); font-size: 13px; line-height: 1.65; }
+.account-reset-status:empty, .account-reset-results:empty { display: none; }
+.account-reset-status[role="alert"] { color: var(--red); }
+.account-reset-search label { display: block; margin-bottom: 7px; font-size: 13px; font-weight: 600; }
+.account-reset-search > div, .account-reset-confirm { display: flex; align-items: center; gap: 10px; }
+.account-reset-search input { flex: 1; min-width: 0; }
+.account-reset-search button { flex: none; }
+.account-reset-results { display: grid; gap: 8px; max-height: 45vh; overflow-y: auto; }
+.account-reset-account, .account-reset-selected {
+  padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-alt); color: var(--ink);
+}
+.account-reset-account { display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; }
+.account-reset-account:hover, .account-reset-account:focus-visible { border-color: var(--primary); }
+.account-reset-body small { display: block; color: var(--text); line-height: 1.6; overflow-wrap: anywhere; }
+.account-reset-action { flex: none; font-size: 12px; color: var(--primary-dark); }
+.account-reset-sections { margin: 0; }
+.account-reset-sections div { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.account-reset-sections dd { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.account-reset-confirm { line-height: 1.6; font-size: 13px; cursor: pointer; }
+.account-reset-confirm input { width: 17px; height: 17px; flex: none; accent-color: var(--primary); }
+.account-reset-body .modal-actions { margin-top: 0; flex-wrap: wrap; }
+.account-reset-body [hidden] { display: none; }
+.account-reset-body .account-reset-submit { background: var(--red-soft); color: var(--red); border: 1px solid var(--red-border); }
+.account-reset-submit:disabled { opacity: .5; }
+@media (max-width: 760px) {
+  #account-reset-btn { width: 32px; padding-inline: 0; }
+  #account-reset-btn span { display: none; }
+}
+@media (max-width: 440px) {
+  .topbar:has(#account-reset-btn) .brand > .brand-wordmark { display: none; }
+}

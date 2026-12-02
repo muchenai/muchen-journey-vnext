@@ -618,10 +618,10 @@ test('the current station shows the opened task and the same live completion cou
   h.unmount();
 });
 
-test('learning and signout never expose stale question files or count them as reading materials', async () => {
+test('reference tasks show unclaimed files immediately while signout hides them and both keep learning-material indices', async () => {
   for (const completionMode of ['learning', 'checkin']) {
-    const current = { ...task, completionMode, materials: [{ name: '学习说明', type: 'link' }],
-      taskFiles: [{ name: '旧题目.pdf', type: 'file' }], assessmentUrl: 'https://example.com/old-test' };
+    const current = { ...task, completionMode, claimed:false, assignmentId:null, materials: [{ name: '学习说明', type: 'link' }],
+      taskFiles: [{ name: '入营手册.pdf', type: 'file' }], assessmentUrl: 'https://example.com/old-test' };
     const reads = [];
     const h = detailHarness([current], current.id, {
       readMaterial: async (selected, index) => { reads.push({ id: selected.id, index }); return current; },
@@ -629,9 +629,17 @@ test('learning and signout never expose stale question files or count them as re
     const tree = h.render();
     assert.equal(find(tree, node => node.type === h.Entry), undefined);
     const files = find(tree, node => node.props?.className?.includes('ex-task-files-section'));
-    assert.match(renderToStaticMarkup(files), /本任务暂无任务文件/);
-    assert.doesNotMatch(renderToStaticMarkup(files), /旧题目|old-test/);
-    assert.equal(find(tree, node => node.type === h.Material && node.props.group === 'task'), undefined);
+    const handout = find(files, node => node.type === h.Material && node.props.group === 'task');
+    if (completionMode === 'learning') {
+      assert.equal(handout.props.material.name, '入营手册.pdf');
+      assert.equal(handout.props.previewMedia, false);
+      assert.equal(handout.props.onOpened, undefined);
+      assert.equal(find(files, node => node.type === 'button'), undefined);
+      assert.equal(find(files, node => node.type === 'a').props.href, current.assessmentUrl);
+    } else {
+      assert.match(renderToStaticMarkup(files), /本任务暂无任务文件/);
+      assert.equal(handout, undefined);
+    }
     await find(tree, node => node.type === h.Material).props.onOpened();
     assert.deepEqual(reads, [{ id: task.id, index: 0 }]);
     assert.equal(find(tree, node => node.type === h.Assessment), undefined);

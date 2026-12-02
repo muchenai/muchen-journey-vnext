@@ -1,3 +1,4 @@
+import { estimatedTime } from "../../../public/review-native/learning-duration.js";
 import { ModulePanel, ModuleStatus } from "./ModuleShell"
 import type { VillageTask } from "./useVillageTasks"
 
@@ -18,7 +19,7 @@ export function VillageTaskCard({ task, onOpen, locked=false }: { task: VillageT
     <button className="module-card-title" onClick={onOpen} disabled={locked}>{task.title}</button>
     <time className="module-small module-muted" dateTime={task.publishedAt}>{new Date(task.publishedAt).toLocaleString("zh-CN")}</time>
     <p className="module-card-description">{task.description}</p>
-    <div className="module-meta"><span>{task.category}</span><span>{task.level}</span><span>{task.minutes} 分钟</span><span>{task.review}</span></div>
+    <div className="module-meta"><span>{task.category}</span><span>{task.level}</span><span>{estimatedTime(task.minutes)}</span><span>{task.review}</span></div>
     <div className="module-reward-box">
       <div className="module-rewards">
         <div><small>经验值</small><strong>+{task.experience} XP</strong></div>

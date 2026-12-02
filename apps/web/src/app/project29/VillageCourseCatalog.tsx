@@ -2,6 +2,7 @@ import { ModuleStatus } from "./ModuleShell"
 import type { VillageChapterCourse, VillageTask } from "./useVillageTasks"
 
 function CourseRow({ course, required = false, locked = false }: { course: VillageChapterCourse; required?: boolean; locked?: boolean }) {
+  const learning = course.studyStatus === "learning" || course.progress > 0
   return <li>
     <div>
       <span className="module-tag">{required ? "必修课程" : "普通任务"}</span>
@@ -9,11 +10,11 @@ function CourseRow({ course, required = false, locked = false }: { course: Villa
       {course.summary && <p>{course.summary}</p>}
     </div>
     <div className="village-required-action">
-      <small>{course.chapters} 章 · {course.completed ? "已完成" : `已学 ${course.progress}%`}</small>
+      <small>{course.chapters} 章 · {course.completed ? "已完成" : learning ? `学习中 ${course.progress}%` : "未学习"}</small>
       {locked && !course.completed
         ? <button type="button" className="module-secondary" disabled>待解锁</button>
         : <a className="module-secondary" href={`/app?view=village&course=${encodeURIComponent(course.id)}`}>
-            {required ? (course.completed ? "回看课程" : course.progress > 0 ? "继续学习" : "开始学习") : (course.completed ? "回看任务" : course.progress > 0 ? "继续任务" : "开始任务")} →
+            {required ? (course.completed ? "回看课程" : learning ? "继续学习" : "开始学习") : (course.completed ? "回看任务" : learning ? "继续任务" : "开始任务")} →
           </a>}
     </div>
   </li>

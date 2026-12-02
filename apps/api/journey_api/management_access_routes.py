@@ -9,7 +9,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from journey_api.academy_routes import TAGS, require_staff_entry
-from journey_api.auth import Actor, get_actor
+from journey_api.auth import Actor, get_actor, inherited_learner_ids
 from journey_api.db import get_db
 from journey_api.experience_permissions import (
     ISSUER_CHANGE, eligible_issuer_ids, issuer_history, issuer_names, require_issuer,
@@ -17,7 +17,8 @@ from journey_api.experience_permissions import (
 )
 from journey_api.management_access import fail
 from journey_api.management_access_models import CourseManagementSettings, ExperienceRosterSnapshot, OfflineExperienceGrant
-from journey_api.models import CompletionCode, ExternalIdentity, Role, RoleAssignment, User, UserStatus
+from journey_api.models import ExternalIdentity, Role, RoleAssignment, User, UserStatus
+from journey_api.account_learning_owner import lock_learning_round
 from journey_api.review_admin_routes import audit, cached_directory_profiles, directory_for, directory_subject, envelope
 
 router = APIRouter(prefix="/api/v1/ops", dependencies=[Depends(require_staff_entry)])
@@ -204,9 +205,9 @@ def issue_grants(session, actor, body):
         fail("同一名单中不能重复发放给同一位学员。")
     # Staff requests already lock their own user row; the organization lock serializes
     # batches without locking another staff member who is also receiving XP.
-    owners = dict(session.execute(select(CompletionCode.migrated_to_user_id, CompletionCode.user_id).where(
-        CompletionCode.organization_id == actor.organization_id, CompletionCode.migrated_to_user_id.in_(ids),
-        CompletionCode.used_at.is_not(None))).all())
+    for principal_id in sorted(ids):
+        lock_learning_round(session, principal_id, wait=False)
+    owners = inherited_learner_ids(session, actor.organization_id, ids)
     recipients = {p["id"]:p for p in learner_directory(session, actor, ids)}
     if len(recipients) != len(ids):
         fail("部分学员已停用或不属于当前组织。", 409)

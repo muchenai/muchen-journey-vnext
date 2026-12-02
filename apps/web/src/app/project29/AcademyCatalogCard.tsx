@@ -1,5 +1,6 @@
 "use client";
 
+import { estimatedTime } from "../../../public/review-native/learning-duration.js";
 import { useEffect, useId, useRef, useState } from "react";
 import { AcademyCourseCover, academyArtworkIndex } from "./AcademyCourseCover";
 import { ModuleIcon } from "./ModuleShell";
@@ -47,7 +48,7 @@ export function AcademyCatalogCard({ course, category, learningStatus, busyFavor
           <span className="academy-catalog-status">
             <ModuleIcon file="42cb2" size={14} />{learningStatus(course)}
           </span>
-          <span>{course.minutes} 分钟</span>
+          <span>{estimatedTime(course.minutes)}</span>
         </footer>
       </div>
       <button type="button" className="academy-catalog-save" disabled={Boolean(busyFavorite)}

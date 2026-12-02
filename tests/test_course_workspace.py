@@ -2,7 +2,8 @@
 
 import uuid
 from datetime import timedelta
-from types import SimpleNamespace
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,7 +12,8 @@ from sqlalchemy import select
 from journey_api.academy_routes import now
 from journey_api.config import get_settings
 from journey_api.course_learning import new_state
-from journey_api.course_workspace_models import CourseRosterCode, CourseStudyRecord
+from journey_api.course_workspace_content import chapter_assessments, retired_learning
+from journey_api.course_workspace_models import CourseRosterCode, CourseStudyRecord, WorkspaceCourse
 from journey_api.management_access_models import CourseManagementSettings
 from journey_api.db import SessionLocal
 from journey_api.directory_cache_models import DirectoryMember
@@ -92,19 +94,54 @@ def data(response):
     return response.json()["data"]
 
 
-def draft(*, title="课程", video=False):
+def approve_completion(supervisor, course_id, learner_id):
+    path = "/api/v1/ops/course-completions"
+    entry = next(e for e in data(supervisor.get(path))["entries"]
+                 if e["courseId"] == course_id and e["learnerId"] == str(learner_id))
+    assert entry["status"] == "pending"
+    return data(supervisor.post(path, json=entry))
+
+
+def assign_reviewer(course, reviewer):
+    reviewer_id = data(reviewer.get(OPS))["actorId"]
+    for chapter in course["chapters"]:
+        tasks = chapter.setdefault("assessments", [
+            dict(id=key, prompt=chapter[key], xp=10 if key == "exam" else chapter.get("homeworkXp", 0))
+            for key in ("exam", "homework") if chapter.get(key)])
+        for task in tasks:
+            task["reviewerId"] = reviewer_id
+    return course
+
+
+def restore_legacy_question_settings(course_id, original):
+    """Build a course as stored before per-question settings left the Academy editor."""
+    old_tasks = {(ch["id"], task["id"]): task for ch in original["chapters"] for task in chapter_assessments(ch)}
+    with SessionLocal.begin() as session:
+        row = session.get(WorkspaceCourse, uuid.UUID(course_id))
+        for field in ("draft", "live"):
+            version = deepcopy(getattr(row, field))
+            if not version:
+                continue
+            for ch in version["chapters"]:
+                for task in ch["assessments"]:
+                    old = old_tasks.get((ch["id"], task["id"]), {})
+                    task.update({key: old[key] for key in ("xp", "reviewerId", "reviewerName", "materialId") if key in old})
+                    if task["id"] == "homework":
+                        ch["homeworkXp"] = task["xp"]
+            setattr(row, field, version)
+
+
+def draft(*, title="课程", video=False, reviewer=None):
     material = dict(
         id="m1", title="学习材料", kind="video" if video else "link", url="https://example.com/material"
     )
     if video:
         material["durationSeconds"] = 100
-    return dict(
+    course = dict(
         title=title,
         summary="练习",
         minutes=12,
         tags=[],
-        contentText="发布人讲义",
-        rubric="正确陈述核心概念",
         materials=[material],
         chapters=[
             dict(
@@ -117,11 +154,101 @@ def draft(*, title="课程", video=False):
             )
         ],
     )
+    return assign_reviewer(course, reviewer) if reviewer else course
 
 
-def test_publish_review_live_version_and_real_learning(people, monkeypatch):
-    owner, admin, student, uid = people
+def test_teacher_chapter_homework_materials_publish_download_and_retire(people):
+    owner, teacher, learner, _ = people
+    assets = "/api/v1/review-admin/content-assets"
+    name, content = "练习模板.drawio", b"local assignment template"
+    ref = data(teacher.post(assets, json={"purpose": "coursework", "name": name, "size": len(content)}))["id"]
+    data(teacher.put(f"{assets}/{ref}/chunks/0", content=content))
+    data(teacher.post(f"{assets}/{ref}/complete"))
+    path = f"/api/v1/me/course-assets/{ref}"
+    assert learner.get(path).status_code == 404
+    assert owner.get(f"{assets}/{ref}").status_code == 404
+
     course = draft()
+    url = "https://training.feishu.cn/docx/teacher-handout"
+    course["chapters"][0]["assessments"] = [
+        {"id": "reading", "xp": 5, "links": [url]},
+        {"id": "practice", "xp": 10, "files": [{"id": ref, "name": "untrusted", "size": 0, "url": url}]},
+    ]
+    def save(client, edition, intent):
+        return client.post(OPS, json={"action": "saveCourse", "course": edition, "intent": intent})
+
+    assert save(owner, course, "draft").status_code == 403
+    assign_reviewer(course, teacher)
+    pending = data(save(teacher, course, "publish"))["courses"][0]
+    staff_tasks = pending["chapters"][0]["assessments"]
+    assert staff_tasks[0]["links"] == [url]
+    assert staff_tasks[1]["files"] == [dict(id=ref, name=name, size=len(content),
+                                            url=f"/api/review-native/content-assets/{ref}")]
+    assert owner.get(f"{assets}/{ref}").content == content
+    assert learner.get(path).status_code == 404
+    data(owner.post(OPS, json=dict(action="reviewCourse", decision="approve", id=pending["id"],
+                                   revision=pending["revision"])))
+    published = data(learner.get(ME))["courses"][0]
+    assert published["chapters"][0]["assessments"][0]["links"] == [url]
+    assert published["chapters"][0]["assessments"][1]["files"][0]["url"] == f"/api/learner/course-assets/{ref}"
+    response = learner.get(path)
+    assert response.content == content and response.headers["content-type"] == "application/octet-stream"
+    assert response.headers["content-disposition"].startswith("attachment;")
+    other_org = uuid.uuid4()
+    with SessionLocal.begin() as session:
+        session.add(Organization(id=other_org, name="其他单位"))
+    outsider, _ = identity(other_org, Role.LEARNER, "其他学员")
+    assert outsider.get(path).status_code == 404
+    command = dict(id=published["id"], revision=published["revision"], chapterId="ch")
+    data(learner.post(ME, json={**command, "command": "readMaterial", "materialId": "m1"}))
+    result = data(learner.post(ME, json={**command, "command": "assessment", "assessmentId": "practice",
+                                         "text": "已使用附件完成练习"}))
+    answer = result["chapterProgress"]["ch"]["assessments"]["practice"]
+    assert answer["status"] == "submitted" and answer["awardedXp"] == 0
+    current = data(owner.get(OPS))["courses"][0]
+    renamed = data(save(owner, {**current, "title": "课程更名"}, "publish"))["courses"][0]
+    assert data(learner.get(ME))["courses"][0]["revision"] == published["revision"]
+    renamed["chapters"][0]["assessments"][1] = {**renamed["chapters"][0]["assessments"][1], "prompt": "更新的作业", "files": []}
+    data(save(owner, renamed, "publish"))
+    assert data(learner.get(ME))["courses"][0]["revision"] != published["revision"]
+    assert learner.get(path).status_code == 404
+
+
+def test_chapter_homework_resource_validation(people):
+    owner, _, _, _ = people
+    assets = "/api/v1/review-admin/content-assets"
+    for purpose in ("course", "exploration", "novice"):
+        assert owner.post(assets, json=dict(purpose=purpose, name="template.drawio", size=1)).status_code == 422
+    assert owner.post(assets, json=dict(purpose="coursework", name="图.png", size=4*1024*1024+1)).status_code == 413
+    def save(task, camp="academy", **extra):
+        course = {**draft(), **extra}
+        course["chapters"][0]["assessments"] = [{"id": "a", "xp": 1, **task}]
+        return owner.post(OPS, params={"camp": camp}, json={"action": "saveCourse", "course": course, "intent": "publish"})
+
+    assert save({}).status_code == 422
+    assert save({"links": ["invalid"]}).status_code == 422
+    assert save({"links": ["https://example.org"]}, "village").status_code == 422
+    assert save({"links": [f"https://example.org/{i}" for i in range(9)]}).status_code == 422
+    name = "作业.html"
+    content = b"x" * (2*1024*1024+1)
+    refs = []
+    for _ in range(2):
+        upload = data(owner.post(assets, json=dict(purpose="coursework", name=name, size=len(content))))
+        ref, chunk = upload["id"], upload["chunkSize"]
+        refs.append({"id": ref})
+        assert save({"files": [{"id": ref}]}).status_code == 404
+        for n, start in enumerate(range(0, len(content), chunk)):
+            data(owner.put(f"{assets}/{ref}/chunks/{n}", content=content[start:start+chunk]))
+        data(owner.post(f"{assets}/{ref}/complete"))
+    assert save({"files": refs}).status_code == 413
+    assert save({"files": [refs[0], refs[0]]}).status_code == 422
+    assert save({"files": [refs[0]] * 9}).status_code == 422
+    assert save({"files": [refs[0]]}, materials=[dict(id="m1", title="资料", assetId=refs[0]["id"])]).status_code == 404
+
+
+def test_publish_review_live_version_and_real_learning(people):
+    owner, admin, student, uid = people
+    course = draft(reviewer=admin)
     course["creationId"] = str(uuid.uuid4())
     pending = data(admin.post(OPS, json={"action": "saveCourse", "course": course, "intent": "publish"}))[
         "courses"
@@ -161,21 +288,24 @@ def test_publish_review_live_version_and_real_learning(people, monkeypatch):
     result = data(
         student.post(ME, json={**cmd, "command": "assessment", "kind": "homework", "text": "第一步"})
     )
-    assert result["chapterProgress"]["ch"]["homework"]["awardedXp"] == 5
+    sub = result["chapterProgress"]["ch"]["homework"]
+    assert sub["status"] == "submitted" and sub["awardedXp"] == 0
     data(student.post(ME, json={**cmd, "command": "assessment", "kind": "homework", "text": "重复"}))
-
-    class Reviewer:
-        def review(self, system, evidence):
-            assert evidence["lecture"] == course["contentText"] and evidence["rubric"] == course["rubric"]
-            return '{"score":94,"passed":true,"feedback":"能将概念应用于练习。"}'
-
-    monkeypatch.setattr("journey_api.course_learning.get_reviewer", lambda: Reviewer())
-    monkeypatch.setattr(
-        "journey_api.course_learning.get_settings", lambda: SimpleNamespace(ai_self_check_enabled=True)
-    )
-    graded = data(student.post(ME, json={**cmd, "command": "reflection", "text": "我的心得"}))
-    assert graded["completed"] and graded["progress"] == 100
-    assert data(student.get(ME))["academyXp"] == 25
+    assert student.post(ME, json={**cmd, "command": "reflection", "text": "我的心得"}).status_code == 409
+    assert data(student.get(ME))["academyXp"] == 0 and not result["completed"]
+    review_path = "/api/v1/ops/academy-homework"
+    review = dict(learnerId=str(uid), courseId=learner["id"], chapterId="ch", assessmentId="homework",
+                  courseRevision=cmd["revision"], submissionId=sub["id"], revision=sub["revision"])
+    data(owner.post(review_path, json={**review, "action":"gradeChapter", "decision":"pass"}))
+    assert data(student.get(ME))["academyXp"] == 0
+    assert owner.post(review_path, json={**review, "revision":sub["revision"]+1, "action":"awardChapter", "approvedXp":5}).status_code == 409
+    pending_completion = data(student.get(ME))["courses"][0]
+    assert not pending_completion["completed"] and pending_completion["completionStatus"] == "pending"
+    approve_completion(owner, learner["id"], uid)
+    saved = data(student.get(ME))["courses"][0]
+    assert saved["completed"] and saved["progress"] == 100
+    assert "reflection" not in saved["chapterProgress"]["ch"]
+    assert data(student.get(ME))["academyXp"] == 20
     legacy_code = "AC-" + uuid.uuid4().hex[:16].upper()
     with SessionLocal.begin() as session:
         org = session.get(User, uid).organization_id
@@ -217,8 +347,13 @@ def test_publish_review_live_version_and_real_learning(people, monkeypatch):
     ][0]
     learner = data(student.get(ME))["courses"][0]
     assert learner["revision"] == cmd["revision"] and learner["completed"]
-    assert data(student.get(ME))["academyXp"] == 25
-    changed = {**republished, "contentText": "更新了实际教学内容"}
+    assert data(student.get(ME))["academyXp"] == 20
+    # Older clients may still send the removed settings. They cannot change learning progress.
+    republished = data(owner.post(OPS, json={"action": "saveCourse", "intent": "publish",
+                            "course": {**republished, "contentText": "旧版讲义", "rubric": "旧版评分规则"}}))["courses"][0]
+    assert "contentText" not in republished and "rubric" not in republished
+    assert data(student.get(ME))["courses"][0]["completed"]
+    changed = {**republished, "materials": [{**m, "url": "https://example.com/new"} for m in republished["materials"]]}
     data(owner.post(OPS, json={"action": "saveCourse", "course": changed, "intent": "publish"}))
     learner = data(student.get(ME))["courses"][0]
     assert learner["revision"] != cmd["revision"] and not learner["completed"]
@@ -255,7 +390,7 @@ def test_progress_visible_only_to_course_author_or_organization_super_admin(peop
 
     def publish(client, title):
         catalog = data(client.post(path, json={
-            "action": "saveCourse", "intent": "publish", "course": {**draft(title=title), "required": True},
+            "action": "saveCourse", "intent": "publish", "course": {**draft(title=title, reviewer=client), "required": True},
         }))["courses"]
         return next(course for course in catalog if course["title"] == title)
 
@@ -326,7 +461,7 @@ def test_super_admin_manages_another_publishers_course(people, camp):
         session.add(Organization(id=foreign_org, name="独立组织"))
     ordinary, _ = identity(org, Role.REVIEWER, "另一发布人", "admin")
     foreign_super, _ = identity(foreign_org, Role.REVIEWER, "管理员", "super_admin")
-    created = data(publisher.post(path, json={"action": "saveCourse", "intent": "draft", "course": draft()}))["courses"][0]
+    created = data(publisher.post(path, json={"action": "saveCourse", "intent": "draft", "course": draft(reviewer=publisher)}))["courses"][0]
     publish = {"action": "saveCourse", "intent": "publish", "course": {**created, "title": "更新后的课程"}}
     assert ordinary.post(path, json=publish).status_code == 403
     assert foreign_super.post(path, json=publish).status_code == 404
@@ -346,7 +481,7 @@ def test_super_admin_manages_another_publishers_course(people, camp):
 def test_pending_course_follows_role_changes_and_records_a_required_return_reason(people, camp):
     supervisor, publisher, _, _ = people
     path = f"{OPS}?camp={camp}"
-    submitted = data(publisher.post(path, json={"action": "saveCourse", "intent": "publish", "course": draft()}))
+    submitted = data(publisher.post(path, json={"action": "saveCourse", "intent": "publish", "course": draft(reviewer=publisher)}))
     course = submitted["courses"][0]
     command = {"action": "reviewCourse", "id": course["id"], "revision": course["revision"], "decision": "return"}
     assert publisher.post(path, json={**command, "reason": "补充讲义"}).status_code == 403
@@ -442,6 +577,7 @@ def test_village_reflections_show_exact_submissions_for_current_course_and_inher
     command = {"id": published["id"], "revision": published["revision"], "chapterId": "ch"}
     answer = "第一行 <示例> & 观察\n  第二行保留缩进。"
     data(source.post(learner_path, json={**command, "command": "readMaterial", "materialId": "m1"}))
+    data(source.post(learner_path, json={**command, "command": "assessment", "kind": "homework", "text": "本章作业"}))
     saved = data(source.post(learner_path, json={**command, "command": "reflection", "text": answer}))
     submitted = saved["chapterProgress"]["ch"]["reflection"]
     with SessionLocal() as session:
@@ -483,7 +619,7 @@ def test_staff_reports_migrated_video_progress_under_the_current_learner(people,
     staff_path = f"{OPS}?camp={camp}"
     learner_path = f"{ME}?camp={camp}"
     published = data(owner.post(staff_path, json={
-        "action": "saveCourse", "intent": "publish", "course": {**draft(video=True), "required": True},
+        "action": "saveCourse", "intent": "publish", "course": {**draft(video=True, reviewer=owner), "required": True},
     }))["courses"][0]
     with SessionLocal() as session:
         org = session.get(User, source_id).organization_id
@@ -551,7 +687,7 @@ def test_staff_reports_migrated_video_progress_under_the_current_learner(people,
 @pytest.mark.parametrize("link", ["unused", "foreign_org", "staff_only"])
 def test_staff_report_does_not_inherit_from_ineligible_links(people, link):
     owner, _, learner, current_id = people
-    publish = dict(action="saveCourse", intent="publish", course=draft(video=True))
+    publish = dict(action="saveCourse", intent="publish", course=draft(video=True, reviewer=owner))
     course = data(owner.post(OPS, json=publish))["courses"][0]
     with SessionLocal.begin() as session:
         org = session.get(User, current_id).organization_id
@@ -596,7 +732,7 @@ def test_private_course_attachment_reaches_only_a_live_course(people):
     data(owner.post(f"{endpoint}/{asset}/complete"))
     private_url = f"/api/v1/me/course-assets/{asset}"
     assert learner.get(private_url).status_code == 404
-    course = draft()
+    course = draft(reviewer=owner)
     course["contentText"] = ""
     course["materials"] = [
         {"id": "m1", "title": "讲义", "assetId": asset, "url": "https://example.com/replaced"}
@@ -610,36 +746,98 @@ def test_private_course_attachment_reaches_only_a_live_course(people):
     ][0]
     item = data(learner.get(ME))["courses"][0]
     assert item["materials"][0]["url"] == f"/api/learner/course-assets/{asset}"
-    assert "核心概念" in item["contentText"]
+    assert "contentText" not in item and "rubric" not in item
     assert learner.get(private_url).content == source
     data(owner.post(OPS, json={"action": "unpublish", "id": row["id"], "revision": row["revision"]}))
     assert learner.get(private_url).status_code == 404
 
 
-def test_reflection_keeps_concurrently_submitted_chapter_work(people, monkeypatch):
+def test_concurrent_submissions_to_two_chapters_are_preserved(people):
     owner, _, student, _ = people
     course = draft()
-    data(owner.post(OPS, json={"action": "saveCourse", "course": course, "intent": "publish"}))
+    course["materials"].append({**course["materials"][0], "id":"m2"})
+    course["chapters"].append({"id":"second","title":"第二章","homework":"第二章作业","homeworkXp":7,
+                               "sections":[{"id":"second-section","title":"练习","materialIds":["m2"]}]})
+    data(owner.post(OPS, json={"action": "saveCourse", "course": assign_reviewer(course, owner), "intent": "publish"}))
     published = data(student.get(ME))["courses"][0]
     cmd = dict(id=published["id"], revision=published["revision"], chapterId="ch")
     data(student.post(ME, json={**cmd, "command": "readMaterial", "materialId": "m1"}))
+    data(student.post(ME, json={**cmd, "command": "readMaterial", "materialId": "m2"}))
 
-    class Reviewer:
-        def review(self, system, evidence):
-            # Another request commits to the same learner record while the model is running.
-            submission = data(
-                student.post(
-                    ME, json={**cmd, "command": "assessment", "kind": "homework", "text": "并行提交的作业"}
-                )
-            )
-            assert submission["chapterProgress"]["ch"]["homework"]["awardedXp"] == 5
-            return '{"score":90,"passed":true,"feedback":"通过"}'
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        posts = [pool.submit(student.post, ME, json={**cmd, **operation}) for operation in [
+            {"chapterId": "second", "command": "assessment", "kind": "homework", "text": "并行提交的作业"},
+            {"command": "assessment", "kind": "homework", "text": "第一章作业"},
+        ]]
+        for response in posts:
+            data(response.result())
+    done = data(student.get(ME))["courses"][0]
+    assert done["chapterProgress"]["ch"]["homework"]["text"] == "第一章作业"
+    assert not done["completed"]
+    assert done["chapterProgress"]["second"]["homework"]["text"] == "并行提交的作业"
+    assert data(student.get(ME))["academyXp"] == 0
 
-    monkeypatch.setattr("journey_api.course_learning.get_reviewer", lambda: Reviewer())
-    monkeypatch.setattr(
-        "journey_api.course_learning.get_settings", lambda: SimpleNamespace(ai_self_check_enabled=True)
-    )
-    done = data(student.post(ME, json={**cmd, "command": "reflection", "text": "学习心得"}))
-    assert done["completed"]
-    assert done["chapterProgress"]["ch"]["homework"]["text"] == "并行提交的作业"
-    assert data(student.get(ME))["academyXp"] == 25
+
+def test_academy_course_without_assignments_requires_completion_approval(people):
+    owner, _, student, uid = people
+    course = draft()
+    course["chapters"][0]["assessments"] = []
+    live = data(owner.post(OPS, json={"action":"saveCourse", "course":course, "intent":"publish"}))["courses"][0]
+    assert not data(student.get(ME))["courses"][0]["completed"]
+    viewed = data(student.post(ME, json={"command":"readMaterial", "id":live["id"],
+                                        "revision":live["learningRevision"], "materialId":"m1"}))
+    assert not viewed["completed"] and viewed["completionStatus"] == "pending"
+    assert data(student.get(ME))["academyXp"] == 0
+    approve_completion(owner, live["id"], uid)
+    viewed = data(student.get(ME))["courses"][0]
+    assert viewed["completed"] and viewed["progress"] == 100
+    assert viewed["completedChapters"] == 1 and data(student.get(ME))["academyXp"] == 20
+
+
+@pytest.mark.parametrize("old_status", ["pending", "retry", "passed"])
+def test_historical_reflections_are_preserved_without_becoming_academy_requirements(people, old_status):
+    owner, _, student, uid = people
+    course = data(owner.post(OPS, json={"action": "saveCourse", "course": draft(reviewer=owner), "intent": "publish"}))["courses"][0]
+    cmd = dict(id=course["id"], revision=course["revision"], chapterId="ch")
+    data(student.post(ME, json={**cmd, "command": "readMaterial", "materialId": "m1"}))
+    timestamp = now().isoformat()
+    with SessionLocal.begin() as session:
+        record = session.get(CourseStudyRecord, (uuid.UUID(course["id"]), uid, cmd["revision"]))
+        state = deepcopy(record.state)
+        state["chapters"]["ch"] = {"reflection": {"text": "旧版心得", "time": timestamp, "score": 84,
+                                                  "status": old_status, "feedback": "旧版评审结果", "attempt": "old"}}
+        record.state = state
+    current = data(student.get(ME))["courses"][0]
+    assert "reflection" not in current["chapterProgress"]["ch"] and not current["completed"]
+    assert student.post(ME, json={**cmd, "command": "reflection", "text": "重复提交"}).status_code == 409
+    with SessionLocal.begin() as session:
+        record = session.get(CourseStudyRecord, (uuid.UUID(course["id"]), uid, cmd["revision"]))
+        assert record.state["chapters"]["ch"]["reflection"]["time"] == timestamp
+        assert record.state["chapters"]["ch"]["reflection"]["text"] == "旧版心得"
+        state = deepcopy(record.state)
+        # Pre-review answers were final, including those from before this change.
+        state["chapters"]["ch"]["homework"] = {"text":"原作业", "time":timestamp, "awardedXp":5}
+        record.state = state
+    assert data(student.get(ME))["courses"][0]["completionStatus"] == "pending"
+    approve_completion(owner, course["id"], uid)
+    assert data(student.get(ME))["courses"][0]["completed"]
+    assert data(owner.get(OPS))["progress"][0]["studyStatus"] == "completed"
+
+
+
+def test_legacy_unpublished_edition_fingerprint_is_preserved(people):
+    owner, _, student, _ = people
+    course = data(owner.post(OPS, json={"action": "saveCourse", "course": draft(reviewer=owner), "intent": "publish"}))["courses"][0]
+    with SessionLocal.begin() as session:
+        row = session.get(WorkspaceCourse, uuid.UUID(course["id"]))
+        previous = {**row.draft, "rubric": "旧评分细则", "contentText": "旧版讲义"}
+        previous["_retiredLearning"] = retired_learning(previous, legacy=True)
+        previous.pop("learningRevision")
+        row.draft = {**previous, "status": "unpublished"}
+        row.live = None
+    listed = data(owner.get(OPS))["courses"][0]
+    assert "rubric" not in listed and "contentText" not in listed
+    saved = data(owner.post(OPS, json={"action":"saveCourse", "course":{**listed, "title":"新课程名称"},
+                                      "intent":"draft"}))["courses"][0]
+    data(owner.post(OPS, json={"action":"saveCourse", "course":saved, "intent":"publish"}))
+    assert data(student.get(ME))["courses"][0]["revision"] == course["revision"]

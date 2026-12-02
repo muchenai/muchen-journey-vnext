@@ -56,7 +56,7 @@ export function DashboardMain({ decoration, stageDecoration, identity }: { decor
                 ◷ 预计用时
               </p>
               <p className="absolute font-['Source_Han_Sans_SC'] font-black leading-[normal] left-[970px] text-[#ebf5ff] text-[14.907px] top-[502.39px] whitespace-nowrap" data-node-id="2047:4434">
-                30 分钟
+                0.5 小时
               </p>
               <p className="absolute font-['Source_Han_Sans_SC'] font-normal leading-[normal] left-[970px] text-[#9ab0c6] text-[12.777px] top-[533.58px] whitespace-nowrap" data-node-id="2047:4435">
                 ▣ 截止时间

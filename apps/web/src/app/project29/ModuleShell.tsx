@@ -151,7 +151,7 @@ export function ModuleHeader({
     guild: "公会大厅",
   }
   const page =
-    ({ mine: "我的任务", tasks: "我的任务", saved: "我的收藏", badges: "我的徽章", profile: "个人主页", map: "世界地图", knowledge: "知识库", lab: "模拟实验室", certification: "能力地图", "capability-map": "能力地图", arena: "认证竞技场" } as Record<string, string>)[menu] ||
+    ({ mine: "我的任务", tasks: "我的任务", saved: "我的收藏", homework: "我的作业", badges: "我的徽章", profile: "个人主页", map: "世界地图", knowledge: "知识库", lab: "模拟实验室", certification: "能力地图", "capability-map": "能力地图", arena: "认证竞技场" } as Record<string, string>)[menu] ||
     (menu === "course" ? "课程学习" : hall[module])
   return (
     <header className="module-header">
@@ -228,6 +228,7 @@ export function ModuleSidebar({
       : module === "academy"
         ? [
             ["hall", "学院大厅", "8c48a"],
+            ["homework", "我的作业", "eec40"],
             ["saved", "我的收藏", "eec40"],
           ]
         : module === "village"

@@ -15,6 +15,11 @@ ASSETS = "/api/v1/review-admin/content-assets"
 ACADEMY = "/api/v1/ops/academy/uploads"
 KNOWLEDGE = "/api/v1/review-admin/community/knowledge"
 VIDEO = b"\x00\x00\x00\x18ftypisom" + bytes(180)
+# A generated 8 x 8 JPEG still.
+VIDEO_POSTER = ('data:image/jpeg;base64,/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYzLjI0LjEwMAD/2wBD'
+                'AAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg'
+                '4RERT/xABMAAEBAAAAAAAAAAAAAAAAAAAABgEBAQAAAAAAAAAAAAAAAAAABgcQAQAAAAAAAAAAAAAAAAAAAAARAQ'
+                'AAAAAAAAAAAAAAAAAAAAD/wAARCAAIAAgDASIAAhEAAxEA/9oADAMBAAIRAxEAPwCLAE1/f//Z')
 
 
 @pytest.fixture
@@ -115,6 +120,7 @@ def test_published_novice_video_gets_scoped_learner_player_and_ranges():
     task = content()
     task.update(domain="项目管理", badges=[{"id":"project","weight":100}])
     task["materials"].append({k:asset[k] for k in ("id","name","mime","type","size","url")})
+    task["materials"][-1]["poster"] = VIDEO_POSTER
     staff_path = "/api/v1/review-admin/tasks/" + task_id
     draft = assert_ok(write(publisher, "put", staff_path, {"id":task_id, "expected_revision":0, "content":task}))
     assert_ok(post(publisher, f"review-admin/tasks/{task_id}/publish",
@@ -122,6 +128,7 @@ def test_published_novice_video_gets_scoped_learner_player_and_ranges():
     learner, _ = identity(ORGANIZATION_ID, Role.LEARNER, "Video playback learner")
     view = assert_ok(learner.get(f"/api/v1/me/novice/tasks/{task_id}"))
     index = len(task["materials"])-1
+    assert draft["materials"][index]["poster"] == view["materials"][index]["poster"] == VIDEO_POSTER
     assert view["materials"][index]["url"] == f"/api/learner/village?task={task_id}&material={index}&stream=1"
     player = learner.get(f"/api/v1/me/novice/tasks/{task_id}/materials/{index}?inline=1", headers={"Range":"bytes=3-13"})
     assert player.status_code == 206 and player.content == VIDEO[3:14]

@@ -1,3 +1,4 @@
+import { estimatedTime } from "../../../public/review-native/learning-duration.js";
 import { type AcademyCourse } from "./moduleDemoData";
 import { ModuleIcon, ModulePanel } from "./ModuleShell";
 
@@ -37,7 +38,7 @@ export function FavoriteKnowledge({ courses, favoriteIds, query = "", compact = 
     <div className="favorite-knowledge-list">
       {visible.map((course, index) => <article className="favorite-knowledge-row" key={course.id}>
         <span className="favorite-knowledge-index">{String(index + 1).padStart(2, "0")}</span>
-        <div className="favorite-knowledge-copy"><button onClick={() => onOpen(course)}>{course.title}</button><p>AI 学院 · {course.domain} · {course.minutes} 分钟{course.unavailable ? " · 内容暂不可用" : ""}</p></div>
+        <div className="favorite-knowledge-copy"><button onClick={() => onOpen(course)}>{course.title}</button><p>AI 学院 · {course.domain} · {estimatedTime(course.minutes)}{course.unavailable ? " · 内容暂不可用" : ""}</p></div>
         <button className="favorite-knowledge-read" onClick={() => onOpen(course)}>查看 <span aria-hidden="true">→</span></button>
         <KnowledgeSaveButton course={course} saved onToggle={onToggle} />
       </article>)}

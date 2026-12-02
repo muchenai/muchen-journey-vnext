@@ -13,11 +13,13 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     String,
     Text,
     UniqueConstraint,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -250,6 +252,29 @@ class User(Base):
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
     display_name: Mapped[str] = mapped_column(String(120))
     status: Mapped[UserStatus] = mapped_column(Enum(UserStatus, native_enum=False), default=UserStatus.ACTIVE)
+
+
+class AccountLearningRound(Base):
+    """Current and previous record owners of a login account. Owners cannot sign in."""
+    __tablename__ = "account_learning_rounds"
+    __table_args__ = (
+        ForeignKeyConstraint(["principal_id", "organization_id"], ["users.id", "users.organization_id"]),
+        ForeignKeyConstraint(["owner_id", "organization_id"], ["users.id", "users.organization_id"]),
+        ForeignKeyConstraint(["previous_owner_id", "organization_id"], ["users.id", "users.organization_id"]),
+        CheckConstraint("owner_id <> principal_id AND owner_id <> previous_owner_id", name="ck_learning_round_owner"),
+        Index("uq_learning_round_active_principal", "principal_id", unique=True,
+              postgresql_where=text("ended_at IS NULL"), sqlite_where=text("ended_at IS NULL")),
+        Index("uq_learning_round_active_owner", "owner_id", unique=True,
+              postgresql_where=text("ended_at IS NULL"), sqlite_where=text("ended_at IS NULL")),
+        Index("ix_learning_round_previous", "organization_id", "previous_owner_id"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    principal_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    owner_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    previous_owner_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class RoleAssignment(Base):

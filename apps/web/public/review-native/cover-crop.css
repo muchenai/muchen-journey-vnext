@@ -1,0 +1,63 @@
+.journey-crop-dialog {
+  box-sizing: border-box;
+  width: min(680px, 94vw);
+  max-height: 94dvh;
+  overflow-y: auto;
+  padding: clamp(16px, 3vw, 26px);
+  color: var(--ink, #202124);
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #dadee4);
+  border-radius: 16px;
+  box-shadow: var(--modal-shadow, 0 18px 70px #15243b40);
+}
+.journey-crop-dialog::backdrop { background: #101826a3; }
+.journey-crop-dialog h2 { margin: 0; font-size: 20px; }
+.journey-crop-dialog .crop-help { margin: 6px 0 14px; color: var(--text, #54565b); font-size: 13px; line-height: 1.55; }
+.journey-crop-dialog canvas {
+  display: block;
+  width: 100%;
+  height: clamp(165px, 43vh, 380px);
+  background: #1c222b;
+  border-radius: 8px;
+  touch-action: none;
+  user-select: none;
+}
+.journey-crop-dialog canvas:focus-visible { outline: 2px solid var(--primary, #2270e3); outline-offset: 2px; }
+.journey-crop-dialog canvas[data-intent="move"] { cursor: grab; }
+.journey-crop-dialog canvas[data-intent="moving"] { cursor: grabbing; }
+.journey-crop-dialog canvas:is([data-intent="nw"], [data-intent="se"]) { cursor: nwse-resize; }
+.journey-crop-dialog canvas:is([data-intent="ne"], [data-intent="sw"]) { cursor: nesw-resize; }
+.journey-crop-dialog .crop-controls {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr 1fr;
+  gap: 10px 14px;
+  padding: 0;
+  margin: 16px 0 0;
+  min-width: 0;
+  border: none;
+}
+.journey-crop-dialog label { display: grid; gap: 4px; min-width: 0; font-size: 13px; color: var(--text, #54565b); }
+.journey-crop-dialog select,
+.journey-crop-dialog input[type="number"] {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 5px 8px;
+  background: var(--surface, #fff);
+  color: var(--ink, #202124);
+  border: 1px solid var(--border, #dadee4);
+  border-radius: 7px;
+  font: inherit;
+}
+.journey-crop-dialog .crop-zoom { grid-column: 1 / -1; grid-template-columns: auto 1fr; align-items: center; }
+.journey-crop-dialog .crop-zoom output { justify-self: end; font-variant-numeric: tabular-nums; }
+.journey-crop-dialog input[type="range"] { grid-column: 1 / -1; width: 100%; min-height: 24px; margin: 0; accent-color: var(--primary, #2270e3); }
+.journey-crop-dialog .crop-status { color: var(--text, #54565b); font-size: 13px; }
+.journey-crop-dialog .crop-status:empty { display: none; }
+.journey-crop-dialog footer { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 9px; margin-top: 14px; }
+@media (max-width: 440px) {
+  .journey-crop-dialog .crop-controls { grid-template-columns: 1fr 1fr; }
+  .journey-crop-dialog .crop-controls label:first-child { grid-column: 1 / -1; }
+  .journey-crop-dialog canvas { height: clamp(150px, 35vh, 310px); }
+}

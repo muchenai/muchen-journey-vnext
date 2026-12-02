@@ -1,6 +1,6 @@
 // Translate the existing server contract without changing the supplied view's design.
 import { learnerTaskTitle } from './task-titles.js';
-import { explorationCompletionMode } from './exploration-completion.js';
+import { explorationCompletionMode, explorationTaskFiles, explorationTestLink } from './exploration-completion.js?v=20261202-file-tasks-reviews';
 const toBadge = { tech: 'dev', 'ai-eval': 'evaluation' };
 const fromBadge = { dev: 'tech', evaluation: 'ai-eval' };
 export const reasonNames = { materials_incomplete: '提交材料不完整', incorrect_answer: '答案错误', requirements_not_met: '未达到任务要求', insufficient_evidence: '依据或论证不足', other: '其他' };
@@ -15,8 +15,7 @@ export function taskView(task) {
   return { ...task, ...(task.camp==='exploration'?{reviewMode:'manual',completionMode:explorationCompletionMode(task),assessmentUrl:task.assessmentUrl||'',taskFiles:task.taskFiles||[]}:{}), title: learnerTaskTitle(task.stableKey, task.title), badges: (task.badges || []).map(b => ({ ...b, id: toBadge[b.id] || b.id })), questions: task.questions || [], rubric: task.rubric || [], rubricAttachments: task.rubricAttachments || [], materials: task.materials || [], participants: task.participants ?? 0, completions: task.completions ?? 0 };
 }
 export function taskWrite(task) {
-  const assessment = explorationCompletionMode(task) === 'assessment';
-  return { ...task, ...(task.camp==='exploration'?{reviewMode:'manual',completionMode:explorationCompletionMode(task),assessmentUrl:assessment?String(task.assessmentUrl||'').trim():'',taskFiles:assessment?(task.taskFiles||[]):[]}:{}), passScore: task.passScore ?? 60, revision: task.revision || 0, badges: (task.badges || []).map(b => ({ ...b, id: fromBadge[b.id] || b.id })) };
+  return { ...task, ...(task.camp==='exploration'?{reviewMode:'manual',completionMode:explorationCompletionMode(task),assessmentUrl:explorationTestLink(task),taskFiles:explorationTaskFiles(task)}:{}), passScore: task.passScore ?? 60, revision: task.revision || 0, badges: (task.badges || []).map(b => ({ ...b, id: fromBadge[b.id] || b.id })) };
 }
 export function reviewView(item, task) {
   return { id: item.id, taskId: item.task_id, taskStableKey: task?.stableKey, studentId: item.learner_id, studentName: item.learner_name,

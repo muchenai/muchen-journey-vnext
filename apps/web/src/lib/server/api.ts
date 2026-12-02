@@ -939,9 +939,15 @@ export async function identityPageRequest<T>(
   }
 }
 
+export async function hasLearnerRequestIdentity(): Promise<boolean> {
+  return Boolean((await cookies()).get(SESSION_COOKIE)?.value)
+    || (process.env.APP_ENV === "local"
+      && process.env.ALLOW_FIXTURE_IDENTITY === "true"
+      && process.env.LOCAL_LEARNER_PREVIEW === "true");
+}
+
 export async function learnerPageRequest<T>(path: string): Promise<T> {
-  const cookieStore = await cookies();
-  if (!cookieStore.get(SESSION_COOKIE)?.value) {
+  if (!(await hasLearnerRequestIdentity())) {
     redirect("/?auth_error=LEARNER_SESSION_EXPIRED");
   }
   try {
