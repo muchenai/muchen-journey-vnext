@@ -103,7 +103,7 @@ class ReadOnlySession:
         pass
 
     def execute(self, query):
-        return SimpleNamespace(one=lambda: (0, 0))
+        return SimpleNamespace(first=lambda: None, one=lambda: (0, 0))
 
     def commit(self):
         raise AssertionError("Invalid content must not commit")
@@ -165,7 +165,6 @@ def test_admin_http_paths_return_chinese_422_for_legacy_overlong_content(monkeyp
 def test_legacy_task_read_preserves_overlong_content(monkeypatch):
     content = {**valid_content(), "title": "字" * 180, "summary": "字" * 2000}
     _, definition, _, _, session = request_fixture(monkeypatch, "read", content)
-    monkeypatch.setattr(admin, "latest_version", lambda *args: None)
     result = admin.task_data(session, definition)
     assert result["title"] == content["title"] and result["summary"] == content["summary"]
 
