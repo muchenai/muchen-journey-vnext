@@ -89,12 +89,12 @@ export function AcademyHomework({ courseId, chapterId, targetWorkId, query="", o
     }
   },[]);
   useEffect(()=>{
-    void refresh();
+    const initial=window.setTimeout(()=>void refresh(),0);
     const visible=()=>{if (document.visibilityState==="visible") void refresh();};
     window.addEventListener("focus",visible);
     document.addEventListener("visibilitychange",visible);
     const timer=window.setInterval(visible,30000);
-    return ()=>{request.current?.abort();window.clearInterval(timer);window.removeEventListener("focus",visible);document.removeEventListener("visibilitychange",visible);};
+    return ()=>{window.clearTimeout(initial);request.current?.abort();window.clearInterval(timer);window.removeEventListener("focus",visible);document.removeEventListener("visibilitychange",visible);};
   },[refresh]);
   const needle=query.trim().toLowerCase();
   const list=(works || []).filter(w=>(!courseId || w.courseId===courseId) && (!chapterId || w.chapterId===chapterId)

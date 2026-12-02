@@ -26,4 +26,6 @@ def upgrade():
 
 
 def downgrade():
+    if op.get_bind().scalar(sa.text("SELECT EXISTS (SELECT FROM course_link_timers)")):
+        raise RuntimeError("Preserve existing external course study time before downgrade.")
     op.drop_table("course_link_timers")

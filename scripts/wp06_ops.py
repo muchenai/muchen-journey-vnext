@@ -36,7 +36,7 @@ LOCAL_DATABASE = "journey_next_dev"
 LOCAL_DATABASE_USER = "journey_next"
 TEST_DATABASE_USER = "journey_next"
 TEST_DATABASE_PASSWORD = "journey_next_test"
-EXPECTED_MIGRATION_HEAD = "0065_submit_completion_source"
+EXPECTED_MIGRATION_HEAD = "0072_academy_homework_notices"
 AI_BASE_REVISION = "0035_phone_password_login"
 AI_TABLES = ("ai_self_checks",)
 REVIEW_TABLES = (
@@ -64,9 +64,15 @@ COURSE_WORKSPACE_TABLES = (
     "course_study_awards", "exploration_material_chunks",
 )
 PROFILE_TABLES = ("mall_point_exchanges",)
+ACADEMY_HOMEWORK_TABLES = (
+    "account_learning_rounds", "course_link_timers", "course_answer_files",
+    "academy_homeworks", "academy_homework_recipients", "academy_homework_submissions",
+    "academy_homework_files", "academy_homework_notifications",
+)
 POST_AI_BASE_TABLES = (
     *AI_TABLES, *REVIEW_TABLES, "learner_notification_reads",
     *ADMIN_COMMUNITY_TABLES, *ACADEMY_TABLES, *GUILD_TABLES, *EXPLORATION_TABLES, *COURSE_WORKSPACE_TABLES, *PROFILE_TABLES,
+    *ACADEMY_HOMEWORK_TABLES,
 )
 SAFE_ROLLBACK_REVISION = "0025_formal_result_gate"
 PHONE_LOGIN_TABLES = (
@@ -75,6 +81,7 @@ PHONE_LOGIN_TABLES = (
     "phone_password_credentials",
 )
 ROLLBACK_OWNED_FACT_TABLES = (
+    *ACADEMY_HOMEWORK_TABLES,
     *ADMIN_COMMUNITY_TABLES,
     *ACADEMY_TABLES,
     *GUILD_TABLES,
@@ -89,6 +96,7 @@ ROLLBACK_OWNED_FACT_TABLES = (
     *REVIEW_TABLES,
 )
 CURRENT_FACT_TABLES = (
+    *ACADEMY_HOMEWORK_TABLES,
     *ADMIN_COMMUNITY_TABLES,
     *ACADEMY_TABLES,
     *GUILD_TABLES,

@@ -1,4 +1,6 @@
 """Preserve completion for Academy learners who had finished and already received the series award."""
+from datetime import timezone
+
 from alembic import op
 import sqlalchemy as sa
 
@@ -44,7 +46,8 @@ def upgrade():
         course, state = row["edition"], row["state"]
         if state.get("completionReview") or not course or row["revision"] != course.get("learningRevision") or not _finished(course, state):
             continue
-        receipt = dict(legacy=True, reviewedAt=row["created_at"].isoformat(), rewardXp=row["xp"], awardedXp=row["xp"])
+        receipt = dict(legacy=True, reviewedAt=row["created_at"].astimezone(timezone.utc).isoformat(),
+                       rewardXp=row["xp"], awardedXp=row["xp"])
         db.execute(update, dict(course=row["course_id"], learner=row["user_id"], rev=row["revision"],
                                 state={**state, "completionReview":receipt}))
 

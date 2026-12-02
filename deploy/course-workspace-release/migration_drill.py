@@ -13,9 +13,10 @@ from sqlalchemy.engine import make_url
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from facts_guard import snapshot
-from grant_runtime import grant_read_access
+from grant_runtime import TABLE_ACCESS, grant_homework_access, grant_read_access
 from journey_api.fixtures import ASSIGNMENT_ID, LEARNER_ID, OPERATOR_ID, ORGANIZATION_ID
 from scripts.wp06_ops import COURSE_WORKSPACE_TABLES as TABLES
+from scripts.wp06_ops import ACADEMY_HOMEWORK_TABLES, EXPECTED_MIGRATION_HEAD
 
 SOURCE = "0060_migrated_ai_ownership"
 TARGET = "0063_admin_video_storage"
@@ -170,7 +171,7 @@ with engine.begin() as conn:
     """), params)
 old_facts = facts()
 completion_head = "0065_submit_completion_source"
-alembic("upgrade", "head")
+alembic("upgrade", completion_head)
 with engine.connect() as conn:
     assert conn.scalar(text("SELECT version_num FROM alembic_version")) == completion_head
     assert conn.execute(text("SELECT completion_source FROM submission_versions WHERE id=:version"), params).one() == (None,)
@@ -189,3 +190,94 @@ assert guard.returncode != 0 and "Cannot remove recorded submission completion s
 assert facts() == populated
 print("0064 -> 0065: old answers and wallet ledger retained, nullable column replay passed, "
       "recorded completion provenance prevents a destructive downgrade.", flush=True)
+
+# Model records already present on the exact 0065 baseline. Only a completed
+# current edition with a matching series award should acquire a legacy receipt.
+edition = {"learningRevision": 2, "materials": [{"kind": "video", "id": "v"}, {"kind": "link", "id": "link"}],
+           "chapters": [{"id": "old", "exam": True}, {"id": "new", "assessments": [{"id": "assignment"}]}]}
+finished = {"opened": ["link"], "watches": {"v": {"completed": True}}, "chapters": {
+    "old": {"exam": {"answer": "saved"}}, "new": {"assessments": {"assignment": {"status": "passed"}}}}}
+manual = {"status": "approved", "reviewedBy": "prior-staff"}
+cases = [
+    ("academy", 2, finished, True),
+    ("academy", 1, finished, True),
+    ("academy", 2, finished, False),
+    ("academy", 2, {**finished, "opened": []}, True),
+    ("academy", 2, {**finished, "chapters": {}}, True),
+    ("academy", 2, {**finished, "completionReview": manual}, True),
+    ("village", 2, finished, True),
+]
+study_ids = []
+with engine.begin() as conn:
+    for scope, revision, state, credited in cases:
+        course_id = uuid.uuid4()
+        study_ids.append(course_id)
+        values = {**params, "course": course_id, "edition": json.dumps(edition), "state": json.dumps(state),
+                  "rev": revision, "scope": scope, "award": uuid.uuid4()}
+        conn.execute(text("""INSERT INTO workspace_courses (id, organization_id, author_id, scope, draft, live)
+            VALUES (:course, :org, :issuer, :scope, '{}', CAST(:edition AS json))"""), values)
+        conn.execute(text("""INSERT INTO course_study_records (course_id, user_id, revision, state)
+            VALUES (:course, :learner, :rev, CAST(:state AS json))"""), values)
+        if credited:
+            conn.execute(text("""INSERT INTO course_study_awards
+                (id, organization_id, user_id, course_id, scope, title, award_key, xp, created_at)
+                VALUES (:award, :org, :learner, :course, :scope, 'Series', 'series-completion',
+                        31, '2026-01-01T12:00:00.123400+00:00')"""), values)
+
+before_homework = facts()
+assert set(TABLE_ACCESS) == set(ACADEMY_HOMEWORK_TABLES)
+# Exercise receipt timestamps with a non-UTC PostgreSQL session, including
+# fractional seconds, while preserving the caller's connection settings.
+os.environ["PGOPTIONS"] = os.environ.get("PGOPTIONS", "") + " -c timezone=Asia/Shanghai"
+for attempt in range(2):
+    alembic("upgrade", "head")
+    after = facts()
+    assert set(after) - set(before_homework) == set(ACADEMY_HOMEWORK_TABLES)
+    assert all(after[name][0] == 0 for name in ACADEMY_HOMEWORK_TABLES)
+    assert {name: after[name] for name in before_homework} == before_homework, "UNEXPECTED_HOMEWORK_MIGRATION_CHANGE"
+    with engine.begin() as conn:
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == EXPECTED_MIGRATION_HEAD
+        for i, course_id in enumerate(study_ids):
+            expected = dict(cases[i][2])
+            if i == 0:
+                expected["completionReview"] = {"legacy": True, "rewardXp": 31, "awardedXp": 31,
+                                                "reviewedAt": "2026-01-01T12:00:00.123400+00:00"}
+            assert conn.scalar(text("SELECT state FROM course_study_records WHERE course_id=:id"),
+                               {"id": course_id}) == expected
+        grant_homework_access(conn)
+        grant_read_access(conn)
+    if attempt == 0:
+        alembic("downgrade", completion_head)
+        assert facts() == before_homework
+        with engine.connect() as conn:
+            for i, course_id in enumerate(study_ids):
+                assert conn.scalar(text("SELECT state FROM course_study_records WHERE course_id=:id"),
+                                   {"id": course_id}) == cases[i][2]
+
+with engine.begin() as conn:
+    conn.execute(text("""INSERT INTO academy_homework_notifications
+        (id, organization_id, learner_id, title, event_type, details)
+        VALUES (:id, :org, :learner, 'Preserve this notice', 'review', '{}')"""), {**params, "id": uuid.uuid4()})
+protected = facts()
+refused = subprocess.run(["alembic", "downgrade", completion_head], capture_output=True, text=True)
+assert refused.returncode != 0 and "已有学员作业通知" in refused.stderr
+assert facts() == protected, "REFUSED_HOMEWORK_DOWNGRADE_CHANGED_RECORDS"
+# Verify the timer's own downgrade guard independently of later tables.
+with engine.begin() as conn:
+    conn.execute(text("DELETE FROM academy_homework_notifications"))
+alembic("downgrade", "0067_course_link_timers")
+with engine.begin() as conn:
+    conn.execute(text("""INSERT INTO course_link_timers
+        (id, organization_id, user_id, scope, course_id, revision, material_id, started_at,
+         last_seen_at, elapsed_ms, active)
+        VALUES (:id, :org, :learner, 'academy', :course, 2, 'link', now(), now(), 1500, false)"""),
+        {**params, "id": uuid.uuid4(), "course": study_ids[0]})
+timer_facts = facts()
+refused = subprocess.run(["alembic", "downgrade", completion_head], capture_output=True, text=True)
+assert refused.returncode != 0 and "Preserve existing external course study time" in refused.stderr
+assert facts() == timer_facts, "REFUSED_TIMER_DOWNGRADE_CHANGED_RECORDS"
+alembic("upgrade", "head")
+with engine.connect() as conn:
+    assert conn.scalar(text("SELECT sum(elapsed_ms) FROM course_link_timers")) == 1500
+print("0065 -> 0072: verified all eight tables, exact legacy completion receipts, original course data, "
+      "runtime grants, clean downgrade/replay and populated downgrade refusal.", flush=True)
