@@ -4,7 +4,7 @@ import type { MouseEvent, ReactNode } from "react";
 import type { VillageTask } from "./useVillageTasks";
 import type { ExplorationTreasures } from "@/lib/exploration-treasures";
 import { ExplorationGraduationTaskCard } from "./ExplorationGraduationTaskCard";
-import { canOpenExplorationTask, explorationTaskProgress, explorationStatusLabels, needsExplorationClaim } from "./explorationTaskState";
+import { canOpenExplorationTask, explorationTaskProgress, explorationStatusLabels, hasExplorationReferenceFiles, needsExplorationClaim } from "./explorationTaskState";
 import "./explorationTaskList.css";
 
 type PublishedTask = VillageTask & { order?: number };
@@ -26,6 +26,7 @@ function taskCopy(task: PublishedTask) {
   if (status === "completed") return { note: assessment ? "本关已完成" : task.completionMode === "checkin" ? "已确认培训签退" : "学习已完成", action: "回看任务 →" };
   if (status === "pending") return { note: task.assessmentProgressionOnSubmit ? "已提交，审核期间可继续下一关" : "已提交，等待审核", action: "回看任务 →" };
   if (status === "returned") return { note: "请按评语修改后重新提交", action: "去修改 →" };
+  if (hasExplorationReferenceFiles(task) && (status === "available" || status === "active")) return { note: "任务文件可供查阅", action: "查看任务 →" };
   if (status === "active" && !needsExplorationClaim(task)) return { note: assessment ? assessmentNote : task.completionMode === "checkin" ? "签退并成功进入项目培训群" : "打开材料后，进入下一板块", action: "继续任务 →" };
   if (status === "locked") return { note: "上一任务提交后解锁", action: "等待上一任务提交" };
   if (status === "unavailable") return { note: "该任务当前暂不可用", action: "暂不可用" };

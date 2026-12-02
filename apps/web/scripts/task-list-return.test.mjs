@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import ts from 'typescript';
+import * as learningDuration from '../public/review-native/learning-duration.js';
 
 const nativeRequire = createRequire(import.meta.url);
 const moduleAccess = { exports: {} };
@@ -305,6 +306,7 @@ function createModuleFlow(moduleName = 'dashboard', { simulateEffects = false, t
       useEffect(callback, dependencies) { registerEffect(effects, callback, dependencies); },
       useLayoutEffect(callback, dependencies) { registerEffect(layoutEffects, callback, dependencies); },
     },
+    '../../../public/review-native/learning-duration.js': learningDuration,
     './useVillageTasks': { useVillageTasks: () => ({ tasks, loading: false, error: null, requiredCourses: [], electiveCourses: [], requiredTotal: 0, requiredRemaining: 0, ready: true }),
       isVillageTaskClaimed: task => task.claimed ?? task.status !== 'available' },
     './useCanvasScale': { useCanvasScale: () => 0.8 },

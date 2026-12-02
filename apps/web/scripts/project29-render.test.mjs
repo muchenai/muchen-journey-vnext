@@ -255,6 +255,21 @@ test('review notification panel contains only reminders and independent read act
   const allRead=renderToStaticMarkup(React.createElement(ReviewNotificationPanel,{...props,items:[props.items[1]],unread:0,cursor:null}));
   assert.match(allRead,/暂无未读通知/);assert.doesNotMatch(allRead,/宝藏一测试任务|标为已读/);
 });
+test('academy notifications distinguish a receipt, a revision, approval and XP and open only their scoped work',()=>{
+  const {learnerNotificationHref}=load(path.join(root,'lib/learner-notifications.ts'));
+  const common={courseId:'c-1',courseTitle:'协作训练',taskTitle:'写下复盘建议',source:'ACADEMY',reviewedAt:'2026-12-02T03:00:00Z',readAt:null};
+  const chapter={...common,chapterId:'chapter_2',assessmentId:'assignment_3',learningRevision:4};
+  const returned={...chapter,id:'return',eventType:'RETURNED',feedback:'请补充一个实际案例。'};
+  const work={...common,workId:'work-1',id:'reward',eventType:'XP_APPROVED',awardedXp:6};
+  const props={panelId:'bell',unread:4,busy:false,loading:false,loaded:true,error:'',cursor:null,
+    items:[{...chapter,id:'send',eventType:'SUBMITTED'},returned,{...chapter,id:'pass',eventType:'APPROVED'},work],mark(){},refresh(){}};
+  const html=renderToStaticMarkup(React.createElement(ReviewNotificationPanel,props));
+  for(const label of ['协作训练','作业提交成功 · 待审核','审核未通过 · 需修改','请补充一个实际案例。','作业审核通过','经验审核通过 · 已发放 6 经验'])assert.ok(html.includes(label));
+  const link=item=>new URL(learnerNotificationHref(item),'http://localhost');
+  assert.deepEqual(Object.fromEntries(link(returned).searchParams),{view:'academy',course:'c-1',studyTab:'academy-chapter-assignments',studyChapter:'chapter_2',studyAssessment:'assignment_3',studyRevision:'4'});
+  assert.deepEqual(Object.fromEntries(link(work).searchParams),{view:'academy',course:'c-1',studyTab:'academy-course-assignments',studyWork:'work-1'});
+  assert.equal(learnerNotificationHref({assignmentId:'id-9',source:'HUMAN'}),'/app/tasks/id-9?view=review');
+});
 const data={assignmentId:'a1',status:'IN_PROGRESS',revision:3,taskVersion:2,title:'真实任务',purpose:'学习',shortDescription:'学习',learnerOutcome:'记录',referenceMaterials:[],estimatedMinutes:10,stageKind:'DAY_0',stageKey:'DAY-0',stagePosition:1,currentAssignmentId:'a1',currentStagePosition:1,allowedCommands:['submit'],materials:[],draftBody:'',completedStages:0,totalStages:8,reviewerDisplayName:'真实审核员',latestSubmissionBody:null,latestSubmissionVersion:null,latestSubmissionCreatedAt:null,latestFeedback:null,latestFeedbackAt:null,pendingReviewAssignmentId:null,activityRecords:[],reviewFeedback:[],journeyTasks:Array.from({length:8},(_,i)=>({assignmentId:'a'+(i+1),position:i+1,status:i===0?'CURRENT':'LOCKED',assignmentStatus:i===0?'IN_PROGRESS':'AVAILABLE',title:executionTasks[i].title,shortDescription:''}))};
 const value={initialScreen:'dashboard',learnerName:'真实姓名',experience:data,joinPhase:'feishu',joinError:'',configurableExploration:false};
 const inside=(component,experience=data)=>renderToStaticMarkup(React.createElement(JourneyProvider,{value:{...value,experience}},component));

@@ -36,7 +36,7 @@ function allowed(parts: string[], method: string) {
   if (parts.length === 1) return ["courses", "uploads"].includes(parts[0]) && method === "POST";
   if (!uuid.test(parts[1] || "")) return false;
   if (parts.length === 2) return (parts[0] === "courses" && method === "PATCH") || (parts[0] === "uploads" && method === "DELETE");
-  if (parts.length === 3) return (parts[0] === "courses" && parts[2] === "visibility" && method === "POST")
+  if (parts.length === 3) return (parts[0] === "courses" && ["visibility", "delete"].includes(parts[2]) && method === "POST")
     || (parts[0] === "shares" && parts[2] === "review" && method === "POST")
     || (parts[0] === "uploads" && parts[2] === "complete" && method === "POST")
     || (parts[0] === "courses" && ["video", "cover"].includes(parts[2]) && ["GET", "HEAD"].includes(method));
@@ -63,7 +63,7 @@ async function handle(request: NextRequest, context: Context) {
       init.body = content.buffer as ArrayBuffer; init.headers = { "Content-Type": "application/octet-stream" };
     } else if (write && method !== "DELETE") {
       if (!request.headers.get("content-type")?.startsWith("application/json")) return reply({ ok: false, error: "请求格式不正确。" }, 415);
-      const content = await readLimited(request, 16000);
+      const content = await readLimited(request, 144000);
       if (!content) return reply({ ok: false, error: "课程信息过长。" }, 413);
       const raw = new TextDecoder().decode(content);
       let body;

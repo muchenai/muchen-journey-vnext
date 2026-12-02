@@ -1,7 +1,7 @@
 import {isMaterialLink} from './material-validation.js';
 import {validateTaskFieldLimits as fieldLimits, issueMessage, taskSummaryLabel} from './task-field-limits.js';
 import {isTaskCategory as isPublishingDepartment} from './publishing-departments.js';
-import { EXPLORATION_COMPLETION_MODES, requiresTaskAssessment, explorationTaskResourceErrors } from './exploration-completion.js';
+import { EXPLORATION_COMPLETION_MODES, requiresTaskAssessment, explorationTaskResourceErrors } from './exploration-completion.js?v=20261202-file-tasks-reviews';
 import {rubricDimensionErrors} from './rubric-policy.js?v=20261118-document-rubric';
 /** JOURNEY prototype domain model. All persistence stays in this browser. */
 export const BADGES = Object.freeze([

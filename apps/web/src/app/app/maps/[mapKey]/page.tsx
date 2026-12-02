@@ -1,3 +1,4 @@
+import { estimatedTime } from "../../../../../public/review-native/learning-duration.js";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
@@ -67,7 +68,7 @@ export default async function JourneyModulePage({
         </header>
         <dl className="module-binding-facts">
           <div><dt>适用身份</dt><dd>已获当前模块 Enrollment 的学员</dd></div>
-          <div><dt>学习输入预计</dt><dd>{contentBinding.contentEstimatedMinutes} 分钟；实操时间以固定任务版本为准</dd></div>
+          <div><dt>学习输入预计</dt><dd>{estimatedTime(contentBinding.contentEstimatedMinutes)}；实操时间以固定任务版本为准</dd></div>
           <div><dt>正式产出</dt><dd>{journeyModule.output}</dd></div>
           <div><dt>Reviewer 配置</dt><dd>{contentBinding.reviewerPoolRef} · 主 Reviewer {contentBinding.primaryReviewers.join("、")} · 备用 {contentBinding.backupReviewers.join("、")}</dd></div>
           <div><dt>数据边界</dt><dd>禁止生产写入；禁止原始客户数据；AI 不得作高影响决定；保留策略 {contentBinding.dataPolicy.retentionPolicy}</dd></div>

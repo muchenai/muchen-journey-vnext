@@ -1,12 +1,13 @@
 """Task question files stay separate from learning evidence and obey version gates."""
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from journey_api.db import SessionLocal
-from journey_api.models import Review
+from journey_api.models import Review, Submission, TaskVersion
 from journey_api.review_admin_models import PublishedTaskContent
 from test_dynamic_exploration import command, exploration, finish_for_unlock, post, publish, read
 from test_wp09_feishu_identity import assert_ok
@@ -23,7 +24,22 @@ def save(staff, task_id, revision, content):
         json={'id': task_id, 'expected_revision': revision, 'content': content})
 
 
-def test_uploaded_task_file_is_independent_and_review_uses_pinned_evidence(exploration):
+def test_video_poster_survives_save_publish_and_learner_projection(exploration):
+    from test_admin_video_size import ASSETS, VIDEO, VIDEO_POSTER, chunk, write
+    staff, learner, _ = exploration
+    upload = assert_ok(write(staff, 'post', ASSETS, {'name': 'lesson.mp4', 'purpose': 'exploration', 'size': len(VIDEO)}))
+    path = ASSETS + '/' + upload['id']
+    assert_ok(chunk(staff, path, 0, VIDEO))
+    uploaded = assert_ok(write(staff, 'post', path + '/complete', {}))
+    video = {key: uploaded[key] for key in ('id', 'name', 'mime', 'type', 'size', 'url')}
+    video['poster'] = VIDEO_POSTER
+    task_id, published_task, _ = publish(exploration, 'assessment', materials=[video], taskFiles=[video])
+    assert published_task['materials'][0]['poster'] == VIDEO_POSTER
+    task = read(learner, task_id)
+    assert task['materials'][0]['poster'] == task['taskFiles'][0]['poster'] == VIDEO_POSTER
+
+
+def test_uploaded_handout_is_independent_and_completed_course_keeps_pinned_files(exploration):
     staff, learner, author = exploration
     raw = b'Question 1: explain your answer.\n' * 100000
     old_file = upload(staff, raw=raw)
@@ -49,8 +65,8 @@ def test_uploaded_task_file_is_independent_and_review_uses_pinned_evidence(explo
     assert learner[0].head(path).headers['content-length'] == str(len(raw))
     task = assert_ok(command(learner, task, 'claim'))
     assert task['openedMaterials'] == []
-    my_draft = '尚未提交，保留已写的作答草稿。'
-    task = assert_ok(command(learner, task, 'draft', answer=my_draft))
+    assert task['completionMode'] == 'learning' and task['reviewMode'] == 'NONE'
+    assert command(learner, task, 'draft', answer='不需要作答').status_code == 409
     new_file = upload(staff, 'revised-questions.docx', b'New questions')
     updated = {**content, 'taskFiles': [new_file]}
     draft = assert_ok(save(staff, task_id, live['revision'], updated))
@@ -60,24 +76,20 @@ def test_uploaded_task_file_is_independent_and_review_uses_pinned_evidence(explo
         'verified_material_urls': ['https://example.com/learning']}))
     revised = read(learner, task_id)
     assert revised['assignmentId'] == task['assignmentId'] and revised['versionId'] != task['versionId']
-    assert revised['answer'] == my_draft
+    assert revised['answer'] == ''
     assert revised['taskFiles'][0]['id'] == new_file['id']
     new_path = '/api/v1/me/exploration/materials/' + new_file['id']
     assert learner[0].get(path).status_code == 404
     assert learner[0].get(new_path).content == b'New questions'
-    task = assert_ok(command(learner, revised, 'submit', answer='已按照新版题目文件完成测试，提交答案供审核。'))
+    task = assert_ok(command(learner, revised, 'completeLearning'))
     draft = assert_ok(save(staff, task_id, draft['revision'], {**updated, 'completionMode': 'learning'}))
     assert_ok(post(staff, f'review-admin/tasks/{task_id}/publish', {
         'expected_revision': draft['revision'], 'reviewed_by': str(author),
         'verified_material_urls': ['https://example.com/learning']}))
     assert read(learner, task_id)['versionId'] == revised['versionId']
     with SessionLocal() as session:
-        review_id = session.scalar(select(Review.id).where(Review.assignment_id == uuid.UUID(task['assignmentId'])))
-    detail = assert_ok(staff[0].get('/api/v1/review-admin/reviews/' + str(review_id)))
-    assert detail['task_task_files'][0]['id'] == new_file['id']
-    assert detail['task_assessment_url'] == ''
-    assert detail['task_completion_mode'] == 'assessment'
-    assert any(item['source_label'] == '任务题目文件' for item in detail['task_learning_materials'])
+        assert not session.scalar(select(Review.id).where(Review.assignment_id == uuid.UUID(task['assignmentId'])))
+        assert any(item['source_label']=='任务讲义' for item in session.get(TaskVersion, uuid.UUID(revised['versionId'])).learning_materials)
     archived = assert_ok(post(staff, f'review-admin/tasks/{task_id}/archive',
         {'expected_revision': draft['revision'], 'archived': True}))
     assert read(learner, task_id)['taskFiles'] == revised['taskFiles']
@@ -112,11 +124,10 @@ def test_locked_task_file_is_hidden_and_cannot_be_downloaded_by_id(exploration):
     assert learner[0].get(path).status_code == 200
 
 
-@pytest.mark.parametrize('mode', ['learning', 'checkin'])
-def test_no_task_mode_clears_question_files_and_test_link(exploration, mode):
+def test_checkin_clears_question_files_and_test_link(exploration):
     staff, learner, _ = exploration
     question_file = upload(staff)
-    task_id, _, _ = publish(exploration, mode, taskFiles=[question_file,
+    task_id, _, _ = publish(exploration, 'checkin', taskFiles=[question_file,
         {'id': 'unused-question-link', 'name': '已取消的题目链接', 'type': 'link', 'url': 'https://example.com/questions'}],
         assessmentUrl='not-a-valid-url')
     task = read(learner, task_id)
@@ -131,6 +142,42 @@ def test_no_task_mode_clears_question_files_and_test_link(exploration, mode):
         published = session.get(PublishedTaskContent, uuid.UUID(task['versionId']))
         assert published.content['taskFiles'] == [] and published.content['assessmentUrl'] == ''
     assert finish_for_unlock(learner, task_id)['status'] == 'completed'
+
+
+@pytest.mark.parametrize('extra_material', [False, True])
+def test_handout_task_completes_directly_and_retries_only_once(exploration, extra_material):
+    staff, learner, _ = exploration
+    handout = upload(staff, name='课程讲义.docx', raw=b'course handout')
+    path = '/api/v1/me/exploration/materials/' + handout['id']
+    assert learner[0].get(path).status_code == 404
+    materials = [dict(id='extra', name='补充视频', type='link', url='https://example.test/watch')] if extra_material else []
+    link = dict(id='cloud', name='云端讲义', type='link', url='https://example.test/handout')
+    reference = 'https://example.test/optional-test'
+    task_id, _, _ = publish(exploration, 'learning', materials=materials, taskFiles=[handout, link], assessmentUrl=reference)
+    next_id, _, _ = publish(exploration, 'assessment')
+    task = read(learner, task_id)
+    assert not task['claimed'] and not task['openedMaterials'] and task['assessmentUrl'] == reference
+    assert [file['name'] for file in task['taskFiles']] == ['课程讲义.docx','云端讲义']
+    assert task['reviewMode'] == 'NONE' and task['requirements'] == ['阅读任务文件中的讲义，学完后点击「完成任务」。']
+    metadata = assert_ok(learner[0].get('/api/v1/me/exploration', params=dict(command='material',taskId=task_id,group='task',index=0)))
+    assert metadata['id'] == handout['id'] and learner[0].get(path).content == b'course handout'
+    assert learner[0].get('/api/v1/me/exploration', params={'command':'task','taskId':next_id}).status_code == 409
+    command_body = dict(command='completeLearning', taskId=task_id, versionId=task['versionId'], revision=None)
+    retry = str(uuid.uuid4())
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        completed, again = list(pool.map(lambda _: assert_ok(post(learner, 'me/exploration', command_body, retry)), range(2)))
+    assert completed['status'] == again['status'] == 'completed' and completed['revision'] == again['revision']
+    assert completed['claimed'] and completed['feedbackRecords'] == [] and completed['submissionCount'] == 0
+    assert completed['openedMaterials'] == [] and completed['points'] == completed['experience'] == 0
+    assert read(learner,next_id)['status'] == 'active'
+    assert assert_ok(command(learner, completed, 'completeLearning'))['revision'] == completed['revision']
+    with SessionLocal() as session:
+        assignment_id = uuid.UUID(completed['assignmentId'])
+        assert not session.scalar(select(Submission).where(Submission.assignment_id==assignment_id))
+        assert not session.scalar(select(Review).where(Review.assignment_id==assignment_id))
+        edition = session.get(TaskVersion, uuid.UUID(task['versionId']))
+        assert len(edition.learning_materials) == 3 + len(materials)
+        assert edition.learning_materials[-2]['source_label'] == '任务讲义'
 
 
 def test_new_assessment_requires_questions_and_verifies_all_resource_links(exploration):
@@ -157,6 +204,64 @@ def test_new_assessment_requires_questions_and_verifies_all_resource_links(explo
         {'expected_revision': draft['revision'], 'verified_material_urls': links}))
     assert published['status'] == 'published'
     assert published['taskFiles'][0]['url'] == content['taskFiles'][0]['url']
+
+
+@pytest.mark.parametrize("state", ["pending", "reviewing", "returned", "approved"])
+def test_old_fixed_file_assessment_keeps_history_and_can_complete_without_resubmission(exploration, monkeypatch, state):
+    from journey_api import exploration_service, exploration_routes
+    from journey_api.models import Evaluation, ReviewStatus
+
+    staff, learner, _ = exploration
+    file = upload(staff, '历史讲义.docx', b'handout')
+    url = 'https://example.test/old-exam'
+    # Model the old release while assembling its immutable snapshot and records.
+    def include_legacy_file(session, *_):
+        for row in session.new:
+            if isinstance(row, PublishedTaskContent):
+                row.content = {**row.content, 'completionMode':'assessment', 'taskFiles':[file]}
+    event.listen(Session, 'before_flush', include_legacy_file)
+    try:
+        task_id, _, _ = publish(exploration, 'assessment', assessmentUrl=url)
+    finally:
+        event.remove(Session, 'before_flush', include_legacy_file)
+    feedback = '历史评审记录，反馈继续保留在该学员的提交记录中。'
+    with monkeypatch.context() as old_release:
+        for module in (exploration_service, exploration_routes):
+            old_release.setattr(module, 'completion_mode', lambda content: content.get('completionMode') or 'assessment')
+        task = assert_ok(command(learner, read(learner,task_id), 'claim'))
+        task = assert_ok(command(learner, task, 'submit', answer='上线前的答卷正文'))
+        with SessionLocal() as session:
+            review_id = session.scalar(select(Review.id).where(Review.assignment_id == uuid.UUID(task['assignmentId'])))
+        review_path = f'review-admin/reviews/{review_id}'
+        if state != 'pending':
+            detail = assert_ok(staff[0].get('/api/v1/' + review_path))
+            lease = assert_ok(post(staff,review_path + '/claim',dict(action='acquire',expected_revision=detail['revision'])))
+            if state != 'reviewing':
+                decision = 'REQUEST_REVISION' if state == 'returned' else 'APPROVE'
+                assert_ok(post(staff,review_path + '/decision',dict(expected_revision=lease['revision'],
+                    claim_token=lease['token'], decision=decision, feedback=feedback,
+                    reasons=['依据或论证不足'] if state=='returned' else [])))
+    task = read(learner,task_id)
+    assert task['completionMode'] == 'learning' and task['versionId']
+    assert task['assessmentUrl'] == url and task['taskFiles'][0]['id'] == file['id']
+    assert task['answer'] == '上线前的答卷正文' and not task['progressionSubmitted'] and task['minimumAnswerLength'] == 0
+    assert task['status'] == ('completed' if state == 'approved' else 'active')
+    assert command(learner, task, 'submit', answer='再次提交').status_code == 409
+    finished = assert_ok(command(learner,task,'completeLearning'))
+    assert finished['status'] == 'completed' and finished['submissionCount'] == 1
+    assert finished['submissionHistory'][0]['body'] == finished['answer'] == '上线前的答卷正文'
+    assert assert_ok(command(learner,finished,'completeLearning'))['revision'] == finished['revision']
+    with SessionLocal() as session:
+        review = session.get(Review,review_id)
+        if state in ('returned','approved'):
+            assert review.status == ReviewStatus.FINALIZED
+            assert finished['feedbackRecords'][0]['text'] == feedback
+            assert len(list(session.scalars(select(Evaluation.id).where(Evaluation.review_id==review_id)))) == 1
+        else:
+            assert review.status == ReviewStatus.SUPERSEDED
+            assert not session.scalar(select(Evaluation.id).where(Evaluation.review_id==review_id))
+    if state == 'approved':
+        assert finished['revision'] == task['revision']
 
 
 def test_legacy_assessment_without_new_fields_remains_submittable(exploration):

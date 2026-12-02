@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { markAllLearnerNotificationsRead, markLearnerNotificationRead } from "../actions";
-import type { LearnerNotification, LearnerNotificationPage } from "@/lib/learner-notifications";
+import { homeworkNotificationEvent, learnerNotificationHref, notificationStatus, type LearnerNotification, type LearnerNotificationPage } from "@/lib/learner-notifications";
 
 export function ReviewNotificationBell({ children }: { children: ReactNode }) {
   const panelId = useId();
@@ -30,7 +30,12 @@ export function ReviewNotificationBell({ children }: { children: ReactNode }) {
         const response = await fetch(`/api/learner/notifications${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
           { cache: "no-store", signal: pending.signal });
         const page = await response.json() as LearnerNotificationPage & { error?: string };
-        if (!response.ok) throw new Error(page.error || "通知读取失败，请重试。");
+        if (!response.ok) {
+          if (!pending.signal.aborted && (response.status === 401 || response.status === 403)) {
+            setItems([]); setCursor(null); setUnread(0); setLoaded(false); visibleCount.current = 30;
+          }
+          throw new Error(page.error || "通知读取失败，请重试。");
+        }
         return page;
       };
       let page = await readPage(after);
@@ -63,10 +68,12 @@ export function ReviewNotificationBell({ children }: { children: ReactNode }) {
     check();
     const timer = window.setInterval(check, 30_000);
     window.addEventListener("focus", check);
+    window.addEventListener(homeworkNotificationEvent, check);
     document.addEventListener("visibilitychange", check);
     return () => {
       clearInterval(timer); controller.current?.abort();
       window.removeEventListener("focus", check);
+      window.removeEventListener(homeworkNotificationEvent, check);
       document.removeEventListener("visibilitychange", check);
     };
   }, [refresh]);
@@ -94,7 +101,7 @@ export function ReviewNotificationBell({ children }: { children: ReactNode }) {
       if (!item) setCursor(null);
       setUnread(count => item ? Math.max(0, count - (item.readAt ? 0 : 1)) : 0);
       if (item && navigate) {
-        window.location.assign(`/app/tasks/${encodeURIComponent(item.assignmentId)}?view=review`);
+        window.location.assign(learnerNotificationHref(item));
       } else await refresh();
     } catch {
       setError("标记已读失败，请重试。");
@@ -121,8 +128,8 @@ export function ReviewNotificationPanel({ panelId, unread, busy, loading, loaded
   refresh: (after?: string) => Promise<void>;
 }) {
   const unreadItems = items.filter(item => !item.readAt);
-  return <section id={panelId} className="review-notification-panel" aria-label="审核结果通知">
-      <header><h2>审核通知{unread > 0 ? ` · ${unread}条未读` : ""}</h2>
+  return <section id={panelId} className="review-notification-panel" aria-label="学习通知">
+      <header><h2>学习通知{unread > 0 ? ` · ${unread}条未读` : ""}</h2>
         <button type="button" disabled={busy || !unread} onClick={() => void mark()}>全部已读</button></header>
       {error && <div className="review-notification-error" role="alert">{error}
         <button type="button" disabled={busy || loading} onClick={() => void refresh()}>重新读取</button></div>}
@@ -132,9 +139,11 @@ export function ReviewNotificationPanel({ panelId, unread, busy, loading, loaded
         {unreadItems.map(item => <article className="review-notification-item" data-unread={!item.readAt} key={item.id}>
           <button className="review-notification-link" type="button" disabled={busy} onClick={() => void mark(item, true)}>
             {!item.readAt && <span className="review-notification-dot" aria-label="未读" />}
+            {item.source === "ACADEMY" && <span className="review-notification-course">{item.courseTitle}</span>}
             <strong>{item.taskTitle}</strong>
-            <span className="review-notification-result" data-decision={item.decision}>
-              {item.decision === "PASS" ? item.source === "AI" ? "AI 评测已通过" : "审核已通过" : "已退回，请修改"}</span>
+            <span className="review-notification-result" data-decision={item.source === "ACADEMY" ? item.eventType : item.decision}>
+              {notificationStatus(item)}</span>
+            {item.source === "ACADEMY" && item.feedback && <span className="review-notification-feedback">老师反馈 · {item.feedback}</span>}
             <time dateTime={item.reviewedAt}>{new Date(item.reviewedAt).toLocaleString("zh-CN", { hour12: false })}</time>
           </button>
           {!item.readAt && <button className="review-notification-read" type="button" disabled={busy}

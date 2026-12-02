@@ -8,6 +8,16 @@
 #material-form input[aria-invalid="true"] { border-color: #d73745; }
 .material-row .material-edit-btn { flex-shrink: 0; white-space: nowrap; padding: 7px 10px; }
 
+.video-cover-thumbnail {
+  flex: none;
+  width: 64px;
+  height: 40px;
+  object-fit: contain;
+  border-radius: 5px;
+  background: var(--surface-alt);
+}
+.kb-video-cover-field { display: flex; gap: 12px; align-items: center; }
+
 #task-rubric .rubric-actions { flex-wrap: wrap; }
 .rubric-attachment {
   display: flex;

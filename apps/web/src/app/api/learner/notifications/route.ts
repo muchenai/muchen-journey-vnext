@@ -1,12 +1,11 @@
-import { cookies } from "next/headers";
-import { apiRequest, ApiRequestError, SESSION_COOKIE } from "@/lib/server/api";
+import { apiRequest, ApiRequestError, hasLearnerRequestIdentity } from "@/lib/server/api";
 import type { LearnerNotificationPage } from "@/lib/learner-notifications";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   const headers = { "Cache-Control": "private, no-store" };
-  if (!(await cookies()).get(SESSION_COOKIE)?.value) {
+  if (!(await hasLearnerRequestIdentity())) {
     return Response.json({ error: "登录已失效，请重新登录。" }, { status: 401, headers });
   }
   const cursor = new URL(request.url).searchParams.get("cursor");

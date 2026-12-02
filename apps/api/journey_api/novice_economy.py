@@ -48,9 +48,13 @@ def unlock_cost(content):
     return 0
 
 def learner_owns(column, actor):
+    from journey_api.models import AccountLearningRound
     corporate = select(CompletionCode.migrated_to_user_id).where(
         CompletionCode.organization_id == actor.organization_id, CompletionCode.user_id == actor.id,
-        CompletionCode.used_at.is_not(None))
+        CompletionCode.used_at.is_not(None), ~select(AccountLearningRound.id).where(
+            AccountLearningRound.organization_id == actor.organization_id,
+            AccountLearningRound.principal_id == CompletionCode.migrated_to_user_id,
+            AccountLearningRound.ended_at.is_(None)).exists())
     return or_(column == actor.id, column.in_(corporate))
 
 
@@ -75,6 +79,15 @@ def completed_rewards_query(actor):
 
 def medal_redemptions_query(actor):
     return learner_credits(MedalRedemption, actor)
+
+
+def owned_exchanges(session, model, actor):
+    """Redeemed assets belong to the person across learning rounds."""
+    from journey_api.account_learning_owner import learning_owner_history
+    owners = learning_owner_history(session, actor.organization_id, actor.id)
+    if len(owners) == 1:
+        return learner_credits(model, actor)
+    return select(model).where(model.organization_id == actor.organization_id, model.user_id.in_(owners))
 
 
 def learner_credits(model, actor):
@@ -103,17 +116,20 @@ def wallet(session, actor):
         for item in redemption.content["costs"]: balances[item["badgeId"]] -= item["points"]
     for model in (OfflineExperienceGrant, CourseStudyAward):
         xp += int(session.scalar(learner_credits(model, actor).with_only_columns(func.coalesce(func.sum(model.xp), 0))))
-    spent, points = session.execute(learner_credits(MallPointExchange, actor).with_only_columns(
-        func.coalesce(func.sum(MallPointExchange.spent_xp), 0), func.coalesce(func.sum(MallPointExchange.points), 0)
-    )).one()
+    spent = session.scalar(learner_credits(MallPointExchange, actor).with_only_columns(
+        func.coalesce(func.sum(MallPointExchange.spent_xp), 0)))
+    points = session.scalar(owned_exchanges(session, MallPointExchange, actor).with_only_columns(
+        func.coalesce(func.sum(MallPointExchange.points), 0)))
+    medal_count = session.scalar(owned_exchanges(session, MedalRedemption, actor).with_only_columns(
+        func.count(MedalRedemption.medal_id.distinct())))
     return dict(taskPoints=task_points, xp=xp, badgeBalances=balances,
                 availableXp=xp-int(spent), redeemedXp=int(spent), mallPoints=int(points),
                 mallExchangeAvailable=mall_exchange_available(),
-                ownedMedalCount=len({redemption.medal_id for redemption in redemptions}))
+                ownedMedalCount=medal_count)
 
 
 def growth_history(session, actor, *, offset=0, limit=20, kind=None):
-    redemptions = medal_redemptions_query(actor).with_only_columns(
+    redemptions = owned_exchanges(session, MedalRedemption, actor).with_only_columns(
         MedalRedemption.id.label("source_id"), literal("medal_redemption").label("kind"),
         MedalRedemption.created_at.label("occurred_at"), MedalRedemption.medal_id.label("subject_id"),
         MedalRedemption.content.label("content"))
@@ -126,7 +142,7 @@ def growth_history(session, actor, *, offset=0, limit=20, kind=None):
     study = learner_credits(CourseStudyAward, actor).with_only_columns(
         CourseStudyAward.id, literal("course_reward"), CourseStudyAward.created_at,
         CourseStudyAward.course_id, literal(None), CourseStudyAward.title, CourseStudyAward.xp, CourseStudyAward.scope)
-    exchanges = learner_credits(MallPointExchange, actor).with_only_columns(
+    exchanges = owned_exchanges(session, MallPointExchange, actor).with_only_columns(
         MallPointExchange.id, literal("mall_exchange"), MallPointExchange.created_at,
         MallPointExchange.user_id, literal(None), literal(None), -MallPointExchange.spent_xp,
         literal(None), MallPointExchange.points)

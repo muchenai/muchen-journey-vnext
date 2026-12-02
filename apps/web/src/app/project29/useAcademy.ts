@@ -3,13 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AcademyMedia, AcademyWatchSnapshot } from "@/lib/academy-learning-media";
 
-import type { AcademyChapter, ChapterSubmission } from "@/lib/academy-chapters";
+import type { AcademyChapter, ChapterWork } from "@/lib/academy-chapters";
 
 export type AcademyReflection = {
   text: string;
-  status: "passed" | "retry" | "pending";
-  feedback: string;
-  score?: number | null;
   awardedXp?: number;
 };
 
@@ -20,13 +17,18 @@ export type AcademyItem = {
   videoName?: string; videoSize?: number; videoUrl?: string; coverUrl?: string; coverVideoUrl?: string;
   progress: number; completed: boolean; favorite: boolean; seconds: number; duration: number;
   watchedSeconds?: number;
+  studySeconds?: number;
+  linkStudySeconds?: number;
+  linkSecondsById?: Record<string, number>;
+  completionStatus?: "pending" | "approved" | "assignments" | null;
+  studyStatus?: "completed" | "learning" | "not_started";
   enhanced?: boolean;
   chapters?: AcademyChapter[];
-  chapterProgress?: Record<string, { reflection: AcademyReflection | null; exam?: ChapterSubmission; homework?: ChapterSubmission }>;
+  chapterHomeworkIds?: string[];
+  chapterProgress?: Record<string, ChapterWork & { reflection?: AcademyReflection | null }>;
   required?: boolean;
   requiredSince?: string;
   requiredTopic?: string;
-  contentText?: string;
   materials?: AcademyMedia[];
   openedMaterialIds?: string[];
   completedVideoIds?: string[];
@@ -102,9 +104,10 @@ export function useAcademy(active: boolean, scope: CourseScope = "academy") {
     const initial = window.setTimeout(() => void refresh(), 0);
     const onFocus = () => { if (!document.hidden) void refresh(); };
     window.addEventListener("focus", onFocus);
+    window.addEventListener("course-link-time-saved", onFocus);
     document.addEventListener("visibilitychange", onFocus);
     const timer = window.setInterval(onFocus, 30000);
-    return () => { window.clearTimeout(initial); controller.current?.abort(); window.clearInterval(timer); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onFocus); };
+    return () => { window.clearTimeout(initial); controller.current?.abort(); window.clearInterval(timer); window.removeEventListener("focus", onFocus); window.removeEventListener("course-link-time-saved", onFocus); document.removeEventListener("visibilitychange", onFocus); };
   }, [active, refresh]);
   useEffect(() => () => { alive.current = false; controller.current?.abort(); }, []);
   const update = useCallback((course: AcademyItem) => {

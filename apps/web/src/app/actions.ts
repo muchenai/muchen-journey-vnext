@@ -1,5 +1,6 @@
 "use server";
 
+import { minutesFromHours } from "../../public/review-native/learning-duration.js";
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
@@ -266,6 +267,13 @@ function boundedInteger(data: FormData, key: string, min: number, max: number): 
   return value;
 }
 
+function durationMinutes(data: FormData, hoursField: string, minuteField: string, maxMinutes: number) {
+  if (!data.has(hoursField)) return boundedInteger(data, minuteField, 1, maxMinutes);
+  const minutes = minutesFromHours(data.get(hoursField));
+  if (!Number.isSafeInteger(minutes) || minutes < 1 || minutes > maxMinutes) throw new Error("预计学习时长超出允许范围。");
+  return minutes;
+}
+
 function taskContentFromForm(data: FormData): TaskContentInput {
   const materialKey = requiredText(data, "material_key", 3, 80);
   if (!MATERIAL_KEY_PATTERN.test(materialKey)) throw new Error("材料稳定编号无效。");
@@ -282,7 +290,7 @@ function taskContentFromForm(data: FormData): TaskContentInput {
       source_label: requiredText(data, "material_source", 2, 160),
       body: requiredText(data, "material_body", 20, 20_000),
       url: null,
-      estimated_duration_minutes: boundedInteger(data, "material_duration", 1, 120),
+      estimated_duration_minutes: durationMinutes(data, "material_duration_hours", "material_duration", 120),
       required: true,
     },
   ];
@@ -298,7 +306,7 @@ function taskContentFromForm(data: FormData): TaskContentInput {
       source_label: requiredText(data, "link_source", 2, 160),
       body: null,
       url: optionalUrl,
-      estimated_duration_minutes: boundedInteger(data, "link_duration", 1, 120),
+      estimated_duration_minutes: durationMinutes(data, "link_duration_hours", "link_duration", 120),
       required: true,
     });
   }
@@ -316,7 +324,7 @@ function taskContentFromForm(data: FormData): TaskContentInput {
     max_attachment_size_bytes: 0,
     reference_materials: optionalTextLines(data, "reference_materials", 20),
     learning_materials: learningMaterials,
-    estimated_duration_minutes: boundedInteger(data, "estimated_duration_minutes", 1, 480),
+    estimated_duration_minutes: durationMinutes(data, "estimated_duration_hours", "estimated_duration_minutes", 480),
     rubric: {
       version: 1,
       dimensions: [{

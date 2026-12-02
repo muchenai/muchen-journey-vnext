@@ -20,7 +20,7 @@ from journey_api.errors import ApiError
 from journey_api.exploration_ai_authorization import authorize_exploration_learner
 from journey_api.exploration_ai_grading import rubric_fingerprint
 from journey_api.exploration_models import ExplorationSelfCheck, ExplorationWork
-from journey_api.exploration_service import lock_catalog, treasure_view
+from journey_api.exploration_service import completion_mode, lock_catalog, treasure_view
 from journey_api.identity import add_audit
 from journey_api.models import (
     AISelfCheck, Assignment, AssignmentStatus, Enrollment, EnrollmentStatus,
@@ -184,7 +184,7 @@ def _complete(session, actor, *, attempt_id, expected_request_hash, expected_ans
         return None
     content = published.content
     if (content.get("camp") != "exploration" or content.get("reviewMode") != "ai"
-            or (content.get("completionMode") or "assessment") != "assessment"
+            or completion_mode(content) != "assessment"
             or row.status != "COMPLETED" or details.get("analysisCompleted") is not True
             or details.get("requestHash") != expected_request_hash
             or not isinstance(expected_request_hash, str) or not _HASH.fullmatch(expected_request_hash)

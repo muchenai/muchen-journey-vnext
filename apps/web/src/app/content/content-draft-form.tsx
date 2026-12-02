@@ -1,3 +1,4 @@
+import { hoursFromMinutes } from "../../../public/review-native/learning-duration.js";
 import type { ContentDraft, OpsTaskDefinition, TaskContentInput } from "@/lib/server/api";
 
 type DraftFormProps = {
@@ -59,7 +60,7 @@ export function ContentDraftForm({ action, definitions, draft }: DraftFormProps)
         <label>标题<input name="title" required minLength={3} maxLength={180} defaultValue={content.title} /></label>
         <label>为什么学习<textarea name="purpose" required minLength={10} maxLength={2000} defaultValue={content.purpose} /></label>
         <label>完成后能够<textarea name="learner_outcome" required minLength={10} maxLength={2000} defaultValue={content.learner_outcome} /></label>
-        <label>预计总时长（分钟）<input name="estimated_duration_minutes" type="number" min={1} max={480} defaultValue={content.estimated_duration_minutes} /></label>
+        <label>预计总时长（小时）<input name="estimated_duration_hours" type="number" min={0.0167} max={8} step="any" defaultValue={hoursFromMinutes(content.estimated_duration_minutes)} /></label>
       </fieldset>
 
       <fieldset>
@@ -68,7 +69,7 @@ export function ContentDraftForm({ action, definitions, draft }: DraftFormProps)
           <label>稳定编号<input name="material_key" required pattern="[a-z0-9][a-z0-9_-]{2,79}" defaultValue={textMaterial?.key ?? ""} /></label>
           <label>标题<input name="material_title" required minLength={2} maxLength={160} defaultValue={textMaterial?.title ?? ""} /></label>
           <label>来源<input name="material_source" required minLength={2} maxLength={160} defaultValue={textMaterial?.source_label ?? ""} /></label>
-          <label>时长（分钟）<input name="material_duration" type="number" min={1} max={120} defaultValue={textMaterial?.estimated_duration_minutes ?? 10} /></label>
+          <label>时长（小时）<input name="material_duration_hours" type="number" min={0.0167} max={2} step="any" defaultValue={hoursFromMinutes(textMaterial?.estimated_duration_minutes ?? 10)} /></label>
         </div>
         <label>材料正文<textarea name="material_body" required minLength={20} maxLength={20000} rows={12} defaultValue={textMaterial?.body ?? ""} /></label>
       </fieldset>
@@ -79,7 +80,7 @@ export function ContentDraftForm({ action, definitions, draft }: DraftFormProps)
           <label>稳定编号<input name="link_key" pattern="[a-z0-9][a-z0-9_-]{2,79}" defaultValue={linkMaterial?.key ?? "external-source"} /></label>
           <label>标题<input name="link_title" minLength={2} maxLength={160} defaultValue={linkMaterial?.title ?? "外部参考材料"} /></label>
           <label>来源<input name="link_source" minLength={2} maxLength={160} defaultValue={linkMaterial?.source_label ?? "来源待填写"} /></label>
-          <label>时长（分钟）<input name="link_duration" type="number" min={1} max={120} defaultValue={linkMaterial?.estimated_duration_minutes ?? 10} /></label>
+          <label>时长（小时）<input name="link_duration_hours" type="number" min={0.0167} max={2} step="any" defaultValue={hoursFromMinutes(linkMaterial?.estimated_duration_minutes ?? 10)} /></label>
         </div>
         <label>URL<input name="link_url" type="url" pattern="https://.*" defaultValue={linkMaterial?.url ?? ""} /></label>
       </fieldset>

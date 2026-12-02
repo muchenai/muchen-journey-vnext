@@ -19,14 +19,15 @@ from journey_api.idempotency import find_replay, store_result
 from journey_api.models import (Assignment, AssignmentStatus, EnrollmentStatus,
     Review, ReviewKind, ReviewStatus, Role, RoleAssignment, Submission, SubmissionVersion, TaskDefinition, Evaluation, CoachingFeedback,
     TaskDefinitionStatus, TaskVersion, User, UserStatus, ExternalIdentity, IdentitySession, Organization, CompletionCode)
-from journey_api.review_admin_models import ReviewAdminTask, ReviewAdminDecision, ReviewAdminCertification, ReviewAdminAccess, ReviewClaim
+from journey_api.review_admin_models import PublishedTaskContent, ReviewAdminTask, ReviewAdminDecision, ReviewAdminCertification, ReviewAdminAccess, ReviewClaim
 from journey_api.review_claims import LEASE_SECONDS, live_claim, busy, check_write, claim_views
-from journey_api.review_admin_access import access_for, can_manage_task, permissions, require_super, require_publisher, STAFF_ROLES
+from journey_api.review_admin_access import access_for, account_reset_permissions, can_manage_task, permissions, require_super, require_publisher, STAFF_ROLES
 from journey_api.review_camps import task_camp
 from journey_api.review_routes import (ReviewContext, scoped_context_query, get_scoped_context,
     queue_item, review_detail, start_review, finalize_review, effective_review_rubric, lock_scoped_context)
 from journey_api.review_ai_self_checks import review_document_ai_checks
 from journey_api.learner_phone import read_verified_phone
+from journey_api.video_posters import video_poster
 from journey_api.schemas import FinalizeReviewCommand, RevisionCommand, PublishTaskVersionCommand
 from journey_api.ai_rubric_materials import canonicalize_ai_rubric, prepare_ai_rubric
 from journey_api.ai_rubric_link_import import import_rubric_document, validate_rubric_source_url
@@ -54,9 +55,9 @@ def audit(session, request, actor, action, resource_id, details=None):
               actor_id=actor.id, resource_id=resource_id, details=details or {})
 
 
-def latest_version(session, definition):
-    return session.scalar(select(TaskVersion).where(TaskVersion.task_definition_id == definition.id)
-                          .order_by(TaskVersion.version.desc()).limit(1))
+def latest_version_query(definition):
+    return select(TaskVersion).where(TaskVersion.task_definition_id == definition.id,
+        TaskVersion.organization_id == definition.organization_id).order_by(TaskVersion.version.desc()).limit(1)
 
 
 def review_credits(session, pairs):
@@ -78,8 +79,14 @@ def review_credits(session, pairs):
 
 
 def task_data(session, definition, *, catalog_positions=None):
+    from journey_api.account_learning_owner import archived_owner
+    from journey_api.models import Enrollment
     profile = session.get(ReviewAdminTask, definition.id)
-    version = latest_version(session, definition)
+    published_version = session.execute(latest_version_query(definition)
+        .add_columns(PublishedTaskContent.content["camp"].as_string())
+        .outerjoin(PublishedTaskContent, (PublishedTaskContent.task_version_id == TaskVersion.id)
+            & (PublishedTaskContent.organization_id == definition.organization_id))).first()
+    version, snapshot_camp = published_version if published_version else (None, None)
     owner = session.get(User, definition.created_by)
     content = dict(profile.content) if profile else {
         "title": version.title if version else definition.stable_key,
@@ -93,7 +100,9 @@ def task_data(session, definition, *, catalog_positions=None):
     }
     count, completed = session.execute(select(func.count(Assignment.id),
         func.count(Assignment.id).filter(Assignment.status == AssignmentStatus.COMPLETED))
-        .where(Assignment.task_definition_id == definition.id, Assignment.organization_id == definition.organization_id)).one()
+        .join(Enrollment, Enrollment.id == Assignment.enrollment_id)
+        .where(Assignment.task_definition_id == definition.id, Assignment.organization_id == definition.organization_id,
+               ~archived_owner(Enrollment.organization_id, Enrollment.learner_id))).one()
     minutes, xp, points = PRESETS.get(content.get("difficulty"), PRESETS["入门"])
     if content.get("rewardRulesVersion", 1) >= 3:
         points = 0
@@ -105,6 +114,11 @@ def task_data(session, definition, *, catalog_positions=None):
         author=owner.display_name if owner else "", authorId=str(definition.created_by),
         participants=count, completions=completed, minutes=minutes, xp=xp, taskPoints=points,
         version=version.version if version else 0, versionId=str(version.id) if version else None)
+    # Legacy journey stages also have published versions, but no learner hall snapshot.
+    learner_camp = None
+    if profile and profile.status == "published" and definition.status == TaskDefinitionStatus.PUBLISHED:
+        if snapshot_camp == content["camp"] and snapshot_camp in {"exploration", "novice"}:
+            learner_camp = snapshot_camp
     if content.get("camp") == "exploration":
         if get_settings().exploration_manual_review_only:
             content["reviewMode"] = "manual"
@@ -114,8 +128,11 @@ def task_data(session, definition, *, catalog_positions=None):
             content["requirements"] = assessment_requirements(content, content["requirements"])
         catalog = session.get(ExplorationCatalogTask, definition.id)
         positions = catalog_positions if catalog_positions is not None else effective_catalog_positions(session, definition.organization_id)
+        if definition.id not in positions:
+            learner_camp = None
         content.update(publishedOrder=positions.get(definition.id, catalog.position if catalog else None),
             pinnedLast=definition.stable_key == TRAINING_CHECKOUT_TASK_KEY, minutes=0, xp=0, taskPoints=0)
+    content["learnerHallCamp"] = learner_camp
     from journey_api.review_admin_models import TaskPublicationRequest
     publication = session.scalar(select(TaskPublicationRequest).where(TaskPublicationRequest.task_id == definition.id)
         .order_by(TaskPublicationRequest.created_at.desc()).limit(1))
@@ -158,6 +175,10 @@ def review_learner_identity_ids(session, organization_id, learner_ids):
                ExternalIdentity.provider == "FEISHU", ExternalIdentity.revoked_at.is_(None))
         .distinct()).all()
     result.update(migrated)
+    from journey_api.models import AccountLearningRound
+    result.update(session.execute(select(AccountLearningRound.owner_id, AccountLearningRound.principal_id).where(
+        AccountLearningRound.organization_id == organization_id, AccountLearningRound.owner_id.in_(learner_ids),
+        AccountLearningRound.ended_at.is_(None))).all())
     return result
 
 
@@ -261,6 +282,12 @@ class Material(BaseModel):
     text: str = Field(default="", max_length=20000)
     mime: str = Field(default="", max_length=100)
     size: int = Field(default=0, ge=0, le=2 * 1024 ** 3)
+    poster: str | None = Field(default=None, max_length=128000, exclude_if=lambda value: value is None)
+
+    @field_validator("poster")
+    @classmethod
+    def valid_video_poster(cls, value):
+        return video_poster(value) if value is not None else None
 
     @field_validator("name")
     @classmethod
@@ -391,10 +418,16 @@ class _TaskContentFields(BaseModel):
             self.domain, self.difficulty, self.publishingDepartment = "", "", ""
             self.badges = []
             self.completionMode = self.completionMode or "assessment"
+            if self.completionMode == "assessment" and self.taskFiles:
+                self.completionMode = "learning"
             if self.completionMode != "assessment" or get_settings().exploration_manual_review_only:
                 self.reviewMode = "manual"
             if self.completionMode != "assessment":
-                self.taskFiles, self.assessmentUrl, self.rubric, self.rubricAttachments = [], "", [], []
+                self.rubric, self.rubricAttachments = [], []
+                if self.completionMode == "checkin" or not self.taskFiles:
+                    self.assessmentUrl = ""
+            if self.completionMode == "checkin":
+                self.taskFiles = []
             if self.assessmentUrl:
                 from urllib.parse import urlparse
                 parsed = urlparse(self.assessmentUrl.strip())
@@ -483,7 +516,7 @@ def save_task(task_id: uuid.UUID, command: SaveTask, request: Request,
     # Saving editable content must not unpublish the immutable live version.
     # An explicit archive remains in effect until restore/publish is requested.
     if row.status != "archived":
-        row.status = "published" if definition.status == TaskDefinitionStatus.PUBLISHED and latest_version(session, definition) else "draft"
+        row.status = "published" if definition.status == TaskDefinitionStatus.PUBLISHED and session.scalar(latest_version_query(definition)) else "draft"
     audit(session, request, actor, "review_admin.task_saved", task_id)
     session.commit()
     return envelope(request, task_data(session, definition))
@@ -529,18 +562,25 @@ def task_content_for_publish(content):
         "url": m.url if m.type == "link" else None,
         "body": None if m.type == "link" else (m.text if len(m.text)>=20 else "本任务附带学习文件，请在任务详情中查看并下载：" + m.name),
         "estimated_duration_minutes": 5, "required": False} for i,m in enumerate(d.materials)]
-    if exploration and d.completionMode == "assessment":
+    handout = exploration and d.completionMode == "learning" and bool(d.taskFiles)
+    deliverables = ["提交任务答案或可访问的飞书文档链接"]
+    if handout:
+        criteria = ["阅读任务讲义后，在任务详情中点击完成任务。"]
+        deliverables = ["在任务详情中确认完成。"]
+    if exploration and d.completionMode in ("learning", "assessment"):
+        label = "任务讲义" if handout else "任务题目文件"
+        description = "本任务附带学习讲义，请在任务详情中打开或下载：" if handout else "本任务附带题目文件，请打开任务文件并按题目要求提交成果："
         materials.extend({"key": "task-file-" + str(i), "title": m.name[:160] if len(m.name)>1 else m.name+"文件",
-            "kind": "HTTPS_LINK" if m.type == "link" else "TEXT", "source_label": "任务题目文件",
+            "kind": "HTTPS_LINK" if m.type == "link" else "TEXT", "source_label": label,
             "url": m.url if m.type == "link" else None,
-            "body": None if m.type == "link" else (m.text if len(m.text)>=20 else "本任务附带题目文件，请打开任务文件并按题目要求提交成果：" + m.name),
+            "body": None if m.type == "link" else (m.text if len(m.text)>=20 else description + m.name),
             "estimated_duration_minutes": 5, "required": False} for i, m in enumerate(d.taskFiles))
         if d.assessmentUrl:
-            materials.append({"key": "assessment-entry", "title": "任务测试链接", "kind": "HTTPS_LINK",
-                "source_label": "任务测试入口", "url": d.assessmentUrl, "body": None,
+            materials.append({"key": "assessment-entry", "title": "原测试链接（选读）" if handout else "任务测试链接", "kind": "HTTPS_LINK",
+                "source_label": "可选参考链接" if handout else "任务测试入口", "url": d.assessmentUrl, "body": None,
                 "estimated_duration_minutes": 5, "required": False})
     return dict(title=d.title, purpose=d.summary, learner_outcome=d.summary, instructions=criteria,
-        completion_criteria=criteria, required_deliverables=["提交任务答案或可访问的飞书文档链接"],
+        completion_criteria=criteria, required_deliverables=deliverables,
         content_source_notes=["由管理系统任务配置页创建并保存"], change_summary="通过新版任务管理页面发布任务版本。",
         reviewer_calibration_note="按任务说明及学习材料进行独立复核。", learning_materials=materials,
         estimated_duration_minutes=PRESETS.get(d.difficulty, PRESETS["入门"])[0], feedback_sla_business_days=2,
@@ -572,6 +612,8 @@ def publish_task(task_id: uuid.UUID, command: PublishTask, request: Request,
     if replay:
         return envelope(request, task_data(session, definition))
     body = task_content_for_publish(row.content)
+    if row.content.get("camp") == "exploration" and row.content.get("taskFiles"):
+        row.content = TaskContent.model_validate(row.content).model_dump(mode="json")
     row.content = canonicalize_ai_rubric(row.content)
     from journey_api.exploration_service import ensure_published_camp
     ensure_published_camp(session, definition, row.content.get("camp", "novice"))
@@ -838,7 +880,8 @@ def capabilities(request:Request, actor:Actor=Depends(get_actor), session:Sessio
     staff(actor)
     from journey_api.experience_permissions import can_issue, settings_for
     rights = permissions(session, actor)
-    return envelope(request, {**rights, "canConfigureExperience": rights["canGrantSuperAdmins"] and Role.REVIEWER in actor.roles,
+    return envelope(request, {**rights, **account_reset_permissions(session, actor),
+                              "canConfigureExperience": rights["canGrantSuperAdmins"] and Role.REVIEWER in actor.roles,
                               "canGrantExperience": can_issue(session, actor, settings_for(session, actor))})
 
 

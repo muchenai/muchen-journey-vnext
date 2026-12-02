@@ -23,6 +23,10 @@ export function canOpenExplorationTask(task: { status: string }) {
   return task.status !== "locked" && task.status !== "unavailable";
 }
 
+export function hasExplorationReferenceFiles(task: Pick<VillageTask, "completionMode" | "taskFiles">) {
+  return task.completionMode === "learning" && !!task.taskFiles?.length;
+}
+
 export function needsExplorationClaim(task: Pick<VillageTask, "status" | "claimed" | "assignmentId">) {
   return ["active", "available"].includes(task.status)
     && (task.status === "available" || task.claimed === false || task.assignmentId === null);

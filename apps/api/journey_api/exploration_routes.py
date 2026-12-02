@@ -14,11 +14,11 @@ from journey_api.config import get_settings
 from journey_api.db import get_db
 from journey_api.errors import ApiError
 from journey_api.exploration_models import ExplorationMaterial, ExplorationSelfCheck, ExplorationWork
-from journey_api.exploration_service import (MAX_MATERIAL_BYTES, catalog, claim, context, material_metadata,
-    effective_catalog_positions, lock_catalog, progress_for, task_view,
+from journey_api.exploration_service import (MAX_MATERIAL_BYTES, catalog, claim, completion_mode, context, material_metadata,
+    effective_catalog_positions, lock_catalog, progress_for, task_files, task_view,
     treasure_view, unlocked_task_ids, unlock_graduation)
 from journey_api.idempotency import find_replay, store_result
-from journey_api.models import Assignment, AssignmentStatus, Enrollment, EnrollmentStatus, Role, User
+from journey_api.models import Assignment, AssignmentStatus, Enrollment, EnrollmentStatus, Review, ReviewStatus, Role, User
 from journey_api.review_admin_access import require_publisher
 from journey_api.review_admin_models import ReviewAdminTask
 from journey_api.review_admin_routes import audit, envelope
@@ -140,7 +140,8 @@ def write_exploration(body: ExplorationCommand, request: Request,
             work = session.get(ExplorationWork, (actor.organization_id, actor.id, body.taskId))
             assignment = session.get(Assignment, work.assignment_id) if work else None
             version_changed = assignment is not None and replay.get("versionId") != str(assignment.task_version_id)
-            if version_changed or body.command == "submit" or (get_settings().exploration_manual_review_only and replay.get("reviewMode") == "AI") or replay.get("submitToComplete"):
+            old_file_mode = bool(replay.get("taskFiles")) and completion_mode(replay) != replay.get("completionMode")
+            if version_changed or old_file_mode or body.command == "submit" or (get_settings().exploration_manual_review_only and replay.get("reviewMode") == "AI") or replay.get("submitToComplete"):
                 return envelope(request, {**task_view(session, actor, body.taskId), "idempotency_replay": True})
         return envelope(request, replay)
     if body.command == "selfCheck":
@@ -187,12 +188,13 @@ def task_command(session, actor, body, request, key):
         raise ApiError(409, "VERSION_CONFLICT", "任务版本已更新，请刷新后重试。")
     if assignment and body.command != "claim" and body.revision != assignment.revision:
         raise ApiError(409, "VERSION_CONFLICT", "任务状态已更新，请重新打开后操作。")
-    mode = published.content.get("completionMode") or "assessment"
+    mode = completion_mode(published.content)
+    handout = mode == "learning" and bool(task_files(published.content))
     if body.command in {"claim", "readMaterial", "completeLearning"}:
         work, assignment = claim(session, actor, task_id, body.versionId)
     if not assignment:
         raise ApiError(409, "INVALID_STATE_TRANSITION", "请先领取探索任务。")
-    if body.command in {"draft", "submit"}:
+    if body.command in {"draft", "submit"} or (body.command == "completeLearning" and handout):
         # Match the submission service lock order.
         session.scalar(select(Enrollment.id).where(
             Enrollment.id == assignment.enrollment_id).with_for_update())
@@ -217,13 +219,21 @@ def task_command(session, actor, body, request, key):
         if mode == "assessment":
             raise ApiError(409, "INVALID_STATE_TRANSITION", "测试任务需要提交结果并等待审核。")
         if assignment.status != AssignmentStatus.COMPLETED:
-            if assignment.status != AssignmentStatus.IN_PROGRESS:
+            old_review = handout and assignment.status in {
+                AssignmentStatus.SUBMITTED, AssignmentStatus.IN_REVIEW, AssignmentStatus.NEEDS_REVISION}
+            if assignment.status != AssignmentStatus.IN_PROGRESS and not old_review:
                 raise ApiError(409, "INVALID_STATE_TRANSITION", "当前任务不能完成。")
-            if mode == "learning" and set(range(len(published.content.get("materials", [])))) - set(work.opened_materials):
+            if (mode == "learning" and not task_files(published.content)
+                    and set(range(len(published.content.get("materials", [])))) - set(work.opened_materials)):
                 raise ApiError(409, "MATERIALS_REQUIRED", "请逐项打开并学习全部学习材料。")
             if mode == "checkin" and not body.checkinConfirmed:
                 raise ApiError(422, "CHECKIN_CONFIRMATION_REQUIRED", "请确认已经成功进入项目培训群后再完成签退。")
             work.completed_at, work.checkin_confirmed = datetime.now(UTC), mode == "checkin"
+            if handout:
+                for pending in session.scalars(select(Review).where(Review.assignment_id == assignment.id,
+                    Review.status.in_([ReviewStatus.ASSIGNED, ReviewStatus.IN_REVIEW])).with_for_update()):
+                    pending.status, pending.superseded_at = ReviewStatus.SUPERSEDED, work.completed_at
+                    pending.revision += 1
             assignment.status, assignment.revision = AssignmentStatus.COMPLETED, assignment.revision + 1
             enrollment = session.get(Enrollment, assignment.enrollment_id)
             enrollment.status, enrollment.revision = EnrollmentStatus.COMPLETED, enrollment.revision + 1
@@ -251,6 +261,8 @@ def task_command(session, actor, body, request, key):
             command = SubmissionCommand.model_construct(expected_revision=assignment.revision, body=answer)
             submit_assignment(assignment.id, command, request, idempotency_key=key, actor=actor, session=session)
     elif body.command == "selfCheck":
+        if mode != "assessment":
+            raise ApiError(409, "INVALID_STATE_TRANSITION", "当前任务无需自测。")
         return run_self_check(session, actor, body, assignment, version, published.content, key, request)
     else:
         raise ApiError(422, "INVALID_REQUEST", "不支持的探索营操作。")
@@ -363,9 +375,7 @@ def download_material(material_id: uuid.UUID, request: Request, inline: str | No
                 *_, snapshot = context(session, learner, task_id)
             except ApiError:
                 continue
-            resources = list(snapshot.content.get("materials", []))
-            if (snapshot.content.get("completionMode") or "assessment") == "assessment":
-                resources.extend(snapshot.content.get("taskFiles", []))
+            resources = [*snapshot.content.get("materials", []), *task_files(snapshot.content)]
             if any(item.get("url") == "exploration-material:" + str(material_id) for item in resources):
                 allowed = True
                 break

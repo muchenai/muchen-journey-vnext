@@ -40,6 +40,7 @@ AI_ASSESSMENT_REQUIREMENTS = [
     "打开测试文档，按文档要求完成测试。",
     "按发布人员配置的评分标准进行 AI 评测，达到通过分数后自动完成任务。",
 ]
+HANDOUT_REQUIREMENTS = ["阅读任务文件中的讲义，学完后点击「完成任务」。"]
 SUBMISSION_COMPLETION_FEEDBACK = "已收到任务成果，本次任务已完成。"
 
 
@@ -47,8 +48,22 @@ def default_requirements(mode, *, seed=False):
     return list((SEED_REQUIREMENTS if seed else DEFAULT_REQUIREMENTS)[mode])
 
 
+def completion_mode(content):
+    mode = content.get("completionMode") or "assessment"
+    return "learning" if mode == "assessment" and content.get("taskFiles") else mode
+
+
 def assessment_requirements(content, supplied):
     """Update generated instructions without replacing publisher-authored ones."""
+    if completion_mode(content) == "learning" and content.get("taskFiles") and supplied in (
+            DEFAULT_REQUIREMENTS["assessment"], SEED_REQUIREMENTS["assessment"], AI_ASSESSMENT_REQUIREMENTS):
+        return list(HANDOUT_REQUIREMENTS)
+    if completion_mode(content) == "learning" and supplied in (
+            DEFAULT_REQUIREMENTS["learning"], SEED_REQUIREMENTS["learning"], HANDOUT_REQUIREMENTS):
+        if content.get("taskFiles"):
+            return list(HANDOUT_REQUIREMENTS)
+        if supplied == HANDOUT_REQUIREMENTS:
+            return default_requirements("learning")
     if ((content.get("completionMode") or "assessment") == "assessment"
             and content.get("reviewMode") == "ai"
             and supplied in (DEFAULT_REQUIREMENTS["assessment"], SEED_REQUIREMENTS["assessment"],
@@ -109,6 +124,10 @@ def validate_material_references(session, organization_id, content):
                 or stored.purpose == "novice" and not stored.mime.startswith("video/")):
             raise ApiError(422, "INVALID_MATERIAL", "学习材料或任务文件不存在，或无权使用。")
         material.update(name=material["name"].strip(), mime=stored.mime, size=stored.size)
+
+
+def task_files(content):
+    return [] if content.get("completionMode") == "checkin" else content.get("taskFiles", [])
 
 
 def _catalog_rows(session, organization_id, *, user_id=None):
@@ -277,7 +296,7 @@ def ensure_assessment_submission(session, assignment):
     if work is None:
         return
     published = session.get(PublishedTaskContent, assignment.task_version_id)
-    if published and (published.content.get("completionMode") or "assessment") != "assessment":
+    if published and completion_mode(published.content) != "assessment":
         raise ApiError(409, "INVALID_STATE_TRANSITION", "本任务请完成材料学习或培训签退，无需提交文字作业。")
 
 
@@ -446,7 +465,7 @@ def task_view(session, actor, task_id, *, allow_locked=False, unlocked_ids=None,
         allow_locked=allow_locked, unlocked_ids=unlocked_ids)
     unlocked = task_id in unlocked_ids
     content = snapshot.content
-    mode = content.get("completionMode") or "assessment"
+    mode = completion_mode(content)
     submission = session.scalar(select(Submission).where(Submission.assignment_id == assignment.id)) if assignment else None
     versions = list(session.scalars(select(SubmissionVersion).where(SubmissionVersion.submission_id == submission.id)
         .order_by(SubmissionVersion.version_no))) if submission else []
@@ -457,6 +476,8 @@ def task_view(session, actor, task_id, *, allow_locked=False, unlocked_ids=None,
     decisions_by_version = {decision.submission_version_id: decision for decision in decisions}
     old_submission = versions[-1] if versions else None
     status = learner_assignment_status(session, actor, assignment, mode, old_submission)
+    if task_files(content) and status in {"pending", "returned"}:
+        status = "active"
     if not unlocked:
         status = "locked"
     if assignment and assignment.status == AssignmentStatus.CANCELLED and profile.status != "published":
@@ -490,13 +511,14 @@ def task_view(session, actor, task_id, *, allow_locked=False, unlocked_ids=None,
     latest_feedback = feedback_records[-1] if feedback_records else None
     if latest_feedback and latest_feedback.get("source") == "SUBMISSION" and status != "completed":
         latest_feedback = None
+    answer = draft.body if draft else history[-1]["body"] if versions else ""
     if work and work.completed_at and mode != "assessment":
         history.append({"id": str(assignment.id) + ":learning-completed", "body": "已完成培训签退并确认进入项目培训群。" if mode == "checkin" else "已完成学习。",
             "submittedAt": work.completed_at.isoformat(), "status": "CHECKIN_COMPLETED" if mode == "checkin" else "LEARNING_COMPLETED"})
     definition = session.get(TaskDefinition, task_id)
     owner = session.get(User, definition.created_by)
     publisher_name = owner.display_name if owner else ""
-    scoring_content = {**content, "reviewMode": "manual"} if get_settings().exploration_manual_review_only else content
+    scoring_content = {**content, "reviewMode": "manual"} if mode != "assessment" or get_settings().exploration_manual_review_only else content
     requirements = assessment_requirements(scoring_content, content.get("requirements") or default_requirements(mode,
         seed=definition.stable_key.startswith("EXPLORATION-DYNAMIC-20261117-")))
     rubric = content.get("rubric") or []
@@ -509,7 +531,6 @@ def task_view(session, actor, task_id, *, allow_locked=False, unlocked_ids=None,
         criteria = ([row["name"] for row in rubric]
             or ["按本任务配置的标准完成 AI 评测，达标后自动完成。"]
             if scoring_content.get("reviewMode") == "ai" else ["完成测试并提交结果，由审核人确认。"])
-    answer = draft.body if draft else history[-1]["body"] if versions else ""
     last_received = None
     if assignment is not None and mode == "assessment" and content.get("reviewMode") == "ai":
         last_received = session.scalar(accepted_assessment_checks(actor).where(
@@ -530,13 +551,13 @@ def task_view(session, actor, task_id, *, allow_locked=False, unlocked_ids=None,
         reviewMode="NONE" if mode != "assessment" else "AI" if scoring_content.get("reviewMode") == "ai" else "HUMAN",
         passScore=content.get("passScore", 60), unlockTaskPoints=0, publishingDepartment="", rewardAllocations=[],
         materials=[learner_material(material) for material in content.get("materials", [])],
-        taskFiles=[learner_material(material) for material in content.get("taskFiles", [])] if mode == "assessment" else [],
+        taskFiles=[learner_material(material) for material in task_files(content)],
         rubric=[{key: item.get(key) for key in ("id", "name", "points")} | {"description": ""}
             for item in rubric] if scoring_content.get("reviewMode") == "ai" else [],
         feedback={**latest_feedback, "at": latest_feedback["reviewedAt"]} if latest_feedback else None,
         order=(catalog_positions if catalog_positions is not None else effective_catalog_positions(session, actor.organization_id, user_id=actor.id)).get(task_id, entry.position),
         pinnedLast=definition.stable_key == TRAINING_CHECKOUT_TASK_KEY,
-        completionMode=mode, assessmentUrl=content.get("assessmentUrl") if mode == "assessment" else None,
+        completionMode=mode, assessmentUrl=content.get("assessmentUrl") if mode == "assessment" or task_files(content) else None,
         openedMaterials=work.opened_materials if work else [], completedAt=work.completed_at.isoformat() if work and work.completed_at and status == "completed" else None,
         checkinConfirmed=bool(work and work.checkin_confirmed), minimumAnswerLength=1 if mode == "assessment" else 0,
         submittedAt=versions[-1].created_at.isoformat() if versions else None, feedbackRecords=feedback_records,
@@ -545,7 +566,7 @@ def task_view(session, actor, task_id, *, allow_locked=False, unlocked_ids=None,
         result.update(materials=[], taskFiles=[], assessmentUrl=None, requirements=[], criteria=[], rubric=[],
             answer="", feedback=None, feedbackRecords=[], activityRecords=[], submissionHistory=[],
             materialCount=len(content.get("materials", [])),
-            taskFileCount=len(content.get("taskFiles", [])) if mode == "assessment" else 0)
+            taskFileCount=len(task_files(content)))
     return result
 
 
@@ -621,7 +642,7 @@ def treasure_view(session, actor, *, settle=True):
         pinned = session.get(PublishedTaskContent, assignment.task_version_id)
         if not pinned:
             continue
-        mode = pinned.content.get("completionMode") or "assessment"
+        mode = completion_mode(pinned.content)
         submitted = latest_submitted_version(session, assignment) if mode == "assessment" else None
         if learner_assignment_status(session, actor, assignment, mode, submitted) != "completed":
             continue
@@ -659,7 +680,9 @@ def treasure_view(session, actor, *, settle=True):
     elif not block:
         from journey_api.models import ExternalIdentity
         from journey_api.phone_auth_routes import TEMPORARY_IDENTITY_PROVIDERS
-        temporary = session.scalar(select(ExternalIdentity.id).where(ExternalIdentity.user_id == actor.id,
+        from journey_api.account_learning_owner import current_principal
+        principal_id = current_principal(session, actor.organization_id, actor.id) or actor.id
+        temporary = session.scalar(select(ExternalIdentity.id).where(ExternalIdentity.user_id == principal_id,
             ExternalIdentity.organization_id == actor.organization_id,
             ExternalIdentity.provider.in_(TEMPORARY_IDENTITY_PROVIDERS), ExternalIdentity.revoked_at.is_(None)))
         if temporary is None:
@@ -695,9 +718,8 @@ def unlock_graduation(session, actor):
 
 def material_metadata(session, actor, task_id, index, group="learning"):
     *_, snapshot = context(session, actor, task_id)
-    assessment = (snapshot.content.get("completionMode") or "assessment") == "assessment"
     if group == "task":
-        materials = snapshot.content.get("taskFiles", []) if assessment else []
+        materials = task_files(snapshot.content)
     else:
         materials = snapshot.content.get("materials", [])
     if index < 0 or index >= len(materials):

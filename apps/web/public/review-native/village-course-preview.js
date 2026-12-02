@@ -1,3 +1,4 @@
+import { estimatedTime } from "./learning-duration.js";
 import { publicationReward } from './publish-content-type.js?v=20261126-task-delivery';
 import {taskAction, taskNumber, taskMaterialType} from './academy-task-label.js?v=20261126-task-delivery';
 import { escapeHtml as e } from './core.js?v=20261030-member-action-spacing';
@@ -7,14 +8,14 @@ function readiness(course) {
     chapter.sections.every(section => section.title.trim() && (section.chapterLevel || section.materialIds.length));
   return [
     ['title', '名称', Boolean(course.title.trim())],
-    ['minutes', '学习时长', Number.isInteger(course.minutes) && course.minutes >= 1 && course.minutes <= 100000],
+    ['hours', '学习时长', Number.isInteger(course.minutes) && course.minutes >= 1 && course.minutes <= 100000],
     ['chapterTitle', '章节与学习材料', course.chapters.length > 0 && course.chapters.every(chapterReady)],
   ];
 }
 
 function overview(course, icon) {
   const kind = course.required ? '必修课程' : '普通任务';
-  const minutes = course.minutes > 0 ? `预计 ${e(course.minutes)} 分钟` : '时长待填写';
+  const minutes = course.minutes > 0 ? `预计 ${estimatedTime(course.minutes)}` : '时长待填写';
   return `<div class="preview-meta-line"><span class="category-label">新手村 · ${kind}</span><span class="tag tag-neutral">实时预览</span></div>
     <h3>${e(course.title.trim() || '待填写名称')}</h3>${course.summary.trim() ? `<p>${e(course.summary)}</p>` : ''}
     <div class="overview-time">${icon('clock',14)} ${minutes}<span>${course.chapters.length} 章 · ${course.materials.length} 份材料</span></div>

@@ -6,11 +6,9 @@ import math
 import re
 import uuid
 from copy import deepcopy
-from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
 from journey_api.academy_routes import fail, now
-from journey_api.ai_rubric_materials import MAX_RUBRIC_FILE_BYTES, _plain_text, _docx_text
 
 
 def identifier(value):
@@ -77,7 +75,9 @@ def safe_url(value):
 def asset_ids(course):
     if not course:
         return set()
-    return {m["assetId"] for m in [*course["materials"], course.get("cover") or {}] if m.get("assetId")}
+    resources = {m["assetId"] for m in [*course["materials"], course.get("cover") or {}] if m.get("assetId")}
+    return resources | {file["id"] for chapter in course["chapters"] for task in chapter_assessments(chapter)
+                        for file in task.get("files", [])}
 
 
 def canonical_material(raw, asset_for):
@@ -111,10 +111,12 @@ def canonical_material(raw, asset_for):
     return result
 
 
-def chapter_list(value, materials, publish):
+def chapter_list(value, materials, publish, coursework_asset=None, existing_chapters=()):
     chapters = []
     valid = {m["id"] for m in materials}
+    videos = {m["id"] for m in materials if m["kind"] == "video"}
     used, assigned = set(), set()
+    prior_tasks = {(ch["id"], task["id"]): task for ch in existing_chapters for task in chapter_assessments(ch)}
 
     def chapter_key(value):
         code = key(value)
@@ -148,15 +150,18 @@ def chapter_list(value, materials, publish):
             fail("章节的小节设置无效。")
         if publish and not any(s["materialIds"] for s in sections):
             fail("请为每章添加学习材料。")
-        homework = text(ch.get("homework"), 4000)
+        tasks = validate_assessments(ch, videos.intersection(mid for s in sections for mid in s["materialIds"]),
+                                     publish, coursework_asset, prior_tasks)
+        legacy = {task["id"]: task for task in tasks}
         chapters.append(
             dict(
                 id=ch_id,
                 title=text(ch.get("title"), 150, True),
                 sections=sections,
-                exam=text(ch.get("exam"), 4000),
-                homework=homework,
-                homeworkXp=integer(ch.get("homeworkXp", 0)) if homework else 0,
+                assessments=tasks,
+                exam=legacy.get("exam", {}).get("prompt", ""),
+                homework=legacy.get("homework", {}).get("prompt", ""),
+                homeworkXp=legacy.get("homework", {}).get("xp", 0),
             )
         )
     if not chapters or valid != assigned:
@@ -164,22 +169,109 @@ def chapter_list(value, materials, publish):
     return chapters
 
 
+def chapter_assessments(chapter):
+    if "assessments" in chapter:
+        return chapter["assessments"]
+    return [
+        {"id": kind, "prompt": chapter[kind], "xp": xp}
+        for kind, xp in (("exam", 10), ("homework", chapter.get("homeworkXp", 0)))
+        if chapter.get(kind)
+    ]
+
+
+def assignment_type(value):
+    if value not in ("assignment", "reflection"):
+        fail("请选择普通作业或心得。")
+    return value
+
+
+def validate_assessments(chapter, material_ids, publish, coursework_asset, prior_tasks):
+    from journey_api.content_assets import MAX_COURSEWORK_SIZE
+
+    rows = []
+    seen = set()
+    for raw in items(chapter_assessments(chapter), 40):
+        item = obj(raw)
+        uid = key(item.get("id"))
+        if uid in seen:
+            fail("同一章的作业编号不能重复。")
+        seen.add(uid)
+        links = [safe_url(link) for link in items(item.get("links", []), 8)]
+        files = []
+        file_ids = set()
+        size = 0
+        raw_files = items(item.get("files", []), 8)
+        if (links or raw_files) and coursework_asset is None:
+            fail("只有 AI 学院课程的课后作业支持添加附件和链接。")
+        for raw_file in raw_files:
+            asset = coursework_asset(obj(raw_file).get("id"), "coursework")
+            if asset.id in file_ids:
+                fail("同一份作业不能重复添加相同的文件。")
+            file_ids.add(asset.id)
+            size += asset.size
+            if size > MAX_COURSEWORK_SIZE:
+                fail("每份作业的附件合计最多 4 MB。", 413)
+            files.append(dict(id=str(asset.id), name=asset.name, size=asset.size))
+        # Legacy settings come only from the stored question. New Academy work is chapter-wide,
+        # graded by the course owner and earns experience through course completion.
+        settings = prior_tasks.get((chapter["id"], uid), {}) if coursework_asset else item
+        row = dict(id=uid, prompt=text(item.get("prompt"), 4000, publish and not (files or links)),
+                   xp=integer(settings.get("xp", 0)))
+        if coursework_asset is not None:
+            row["type"] = assignment_type(item.get("type", "assignment"))
+            if settings.get("reviewerId"):
+                row["reviewerId"] = settings["reviewerId"]
+                if settings.get("reviewerName"):
+                    row["reviewerName"] = settings["reviewerName"]
+        if links:
+            row["links"] = links
+        if files:
+            row["files"] = files
+        if settings.get("materialId") and (not coursework_asset or settings["materialId"] in material_ids):
+            mid = key(settings["materialId"])
+            if mid not in material_ids:
+                fail("作业关联的视频不在本章内。")
+            row["materialId"] = mid
+        rows.append(row)
+    return rows
+
+
+def duplicate_edition(actor, source, new_id):
+    # Media is immutable. Each course independently references the same stored uploads.
+    draft = {field: deepcopy(source[field]) for field in
+             ("summary", "minutes", "tags", "materials", "cover", "chapters", "rewardXp") if field in source}
+    for chapter in draft["chapters"]:
+        chapter["assessments"] = chapter_assessments(chapter)
+        chapter["homeworkXp"] = 0
+        for task in chapter["assessments"]:
+            task["xp"] = 0
+            for field in ("materialId", "reviewerId", "reviewerName"):
+                task.pop(field, None)
+    suffix = "（副本）"
+    time = now().isoformat()
+    return dict(draft, id=str(new_id), scope="academy", required=False,
+                title=source["title"][:150-len(suffix)].rstrip() + suffix,
+                author={"id": str(actor.id), "name": actor.display_name}, status="draft", returnReason="",
+                revision=1, createdAt=time, updatedAt=time)
+
+
 def edition(session, actor, row, input_course, rights, publish):
-    from journey_api.content_assets import read_material_prefix, require_course_asset
+    from journey_api.content_assets import require_course_asset
 
     v = obj(input_course)
     previous, live = row.draft or {}, row.live or {}
     permitted_assets = asset_ids(previous) | asset_ids(live)
     assets = {}
 
-    def asset_for(value):
+    def asset_for(value, purpose="course"):
         asset_id = identifier(value)
-        if asset_id not in assets:
-            asset = require_course_asset(session, actor, asset_id)
+        cache_key = purpose, asset_id
+        if cache_key not in assets:
+            asset = require_course_asset(session, actor, asset_id, purposes=(purpose,))
             if asset.uploaded_by != actor.id and str(asset_id) not in permitted_assets:
                 fail("只能附加本人上传或本课程已使用的文件。", 403)
-            assets[asset_id] = asset
-        return assets[asset_id]
+            assets[cache_key] = asset
+        return assets[cache_key]
 
     tags = [text(t, 50, True) for t in items(v.get("tags", []), 60)]
     if len(set(tags)) != len(tags) or not set(tags) <= set(rights["tags"]):
@@ -188,24 +280,6 @@ def edition(session, actor, row, input_course, rights, publish):
     if len(set(m["id"] for m in mats)) != len(mats):
         fail("材料编号重复。")
     village = row.scope == "village"
-    rubric = text(v.get("rubric"), 6000, publish and not village) if not village else previous.get("rubric", "")
-    lecture = text(v.get("contentText"), 48000) if not village else previous.get("contentText", "")
-    if publish and not village and not lecture:
-        for m in mats:
-            extension = PurePosixPath(m.get("name", "")).suffix.lower()
-            if (
-                not m.get("assetId")
-                or extension not in (".md", ".txt", ".docx")
-                or m["size"] > MAX_RUBRIC_FILE_BYTES
-            ):
-                continue
-            data = read_material_prefix(session, asset_for(m["assetId"]), m["size"])
-            parse = _docx_text if extension == ".docx" else _plain_text
-            lecture += ("\n" + m["title"] + "\n" + parse(data, m["name"]))[: 48000 - len(lecture)]
-            if len(lecture) >= 48000:
-                break
-        if not lecture.strip():
-            fail("请填写课程正文、讲义或可读取文字的学习材料。")
     cover = v.get("cover")
     if cover is not None:
         cover = obj(cover)
@@ -230,10 +304,9 @@ def edition(session, actor, row, input_course, rights, publish):
         minutes=integer(v.get("minutes"), 1, 100000),
         rewardXp=integer(v.get("rewardXp", 20)),
         cover=cover,
-        chapters=chapter_list(v.get("chapters"), mats, publish),
+        chapters=chapter_list(v.get("chapters"), mats, publish, None if village else asset_for,
+                              [*live.get("chapters", []), *previous.get("chapters", [])] if not village else ()),
         materials=mats,
-        contentText=lecture.strip(),
-        rubric=rubric,
         author=previous.get("author", {"id": str(actor.id), "name": actor.display_name}),
         revision=previous.get("revision", 0) + 1,
         createdAt=previous.get("createdAt", time),
@@ -243,6 +316,10 @@ def edition(session, actor, row, input_course, rights, publish):
     )
     if not live and previous.get("_retiredLearning"):
         result["_retiredLearning"] = previous["_retiredLearning"]
+        # Old unpublished editions hashed these fields. Keep them private until republished.
+        for field in ("rubric", "contentText"):
+            if field in previous:
+                result[field] = previous[field]
     if village:
         topic = v.get("requiredTopic", "公司通用常识")
         if topic not in ("公司文化", "公司制度", "全员通识", "公司通用常识"):
@@ -257,15 +334,27 @@ def study_signature(course):
     materials = {
         m["id"]: {k: v for k, v in m.items() if k not in ("taskTitle", "title")} for m in course["materials"]
     }
-    chapters = {
-        c["id"]: (c["exam"], c["homework"], sorted(i for s in c["sections"] for i in s["materialIds"]))
-        for c in course["chapters"]
-    }
-    return materials, chapters, course["rubric"], course["contentText"]
+    chapters = {}
+    for chapter in course["chapters"]:
+        ids = sorted(i for section in chapter["sections"] for i in section["materialIds"])
+        tasks = chapter_assessments(chapter)
+        prompts = {item["id"]: item["prompt"] for item in tasks}
+        # Keep the stored signature of unpublished legacy editions compatible.
+        if set(prompts) <= {"exam", "homework"} and not any(item.get("materialId") for item in tasks):
+            chapters[chapter["id"]] = (prompts.get("exam", ""), prompts.get("homework", ""), ids)
+        else:
+            chapters[chapter["id"]] = ([(item["id"], item["prompt"], item.get("materialId")) for item in tasks], ids)
+        resources = [(item["id"], item.get("links", []), [f["id"] for f in item.get("files", [])])
+                     for item in tasks if item.get("links") or item.get("files")]
+        if resources:
+            chapters[chapter["id"]] += (resources,)
+    return materials, chapters
 
 
-def retired_learning(course):
+def retired_learning(course, *, legacy=False):
     signature = study_signature(course)
+    if legacy:
+        signature += (course.get("rubric", ""), course.get("contentText", ""))
     for material in signature[0].values():
         if "durationSeconds" in material:
             material["durationSeconds"] = float(material["durationSeconds"])
@@ -279,8 +368,11 @@ def publish_edition(row, draft):
     draft["learningRevision"] = draft["revision"]
     if prior.get("learningRevision") and study_signature(draft) == study_signature(prior):
         draft["learningRevision"] = prior["learningRevision"]
-    elif retired and retired_learning(draft)["signature"] == retired["signature"]:
+    elif retired and any(retired_learning(draft, legacy=legacy)["signature"] == retired["signature"]
+                         for legacy in (False, True)):
         draft["learningRevision"] = retired["revision"]
+    draft.pop("rubric", None)
+    draft.pop("contentText", None)
     if draft.get("required"):
         draft["requiredSince"] = prior.get("requiredSince") or now().isoformat()
     row.live = deepcopy(draft)
@@ -288,8 +380,16 @@ def publish_edition(row, draft):
 
 def presented(course, *, staff):
     result = deepcopy(course)
-    result.pop("_retiredLearning", None)
+    for field in ("_retiredLearning", "rubric", "contentText"):
+        result.pop(field, None)
     base = "/api/review-native/content-assets/" if staff else "/api/learner/course-assets/"
+    for chapter in result["chapters"]:
+        chapter["assessments"] = chapter_assessments(chapter)
+        for task in chapter["assessments"]:
+            if result.get("scope") == "academy":
+                task.setdefault("type", "assignment")
+            for file in task.get("files", []):
+                file["url"] = base + file["id"]
     for m in result["materials"]:
         if m.get("assetId"):
             m["url"] = base + m["assetId"]
@@ -306,6 +406,5 @@ def presented(course, *, staff):
     elif video:
         result["coverVideoUrl"] = video["url"]
     if not staff:
-        result.pop("rubric", None)
         result.pop("returnReason", None)
     return result

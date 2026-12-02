@@ -34,8 +34,9 @@ async function readBody(request: NextRequest) {
   return fail("请求格式不正确。", 400);
 }
 
-export async function forwardReviewManagement(request: NextRequest, path: string) {
+export async function forwardReviewManagement(request: NextRequest, path: string, idempotencyKey?: string) {
   const init: RequestInit = { method: request.method };
+  if (idempotencyKey) init.headers = { "Idempotency-Key": idempotencyKey };
   try {
     if (request.method === "POST") {
       let origin: URL;

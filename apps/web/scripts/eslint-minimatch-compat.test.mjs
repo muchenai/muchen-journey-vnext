@@ -15,7 +15,7 @@ test('lint compatibility uses patched glob matching for legacy and named imports
     console.log(JSON.stringify(result));
   `],{cwd:root,encoding:'utf8'});
   assert.deepEqual(JSON.parse(result),[true,true,false,['b.ts']]);
-  assert.equal(require('minimatch/package.json').version,'11.0.3');
+  assert.equal(require('minimatch/package.json').version,'11.0.10');
 });
 
 test('ESLint still reports violations with patched minimatch',async()=>{

@@ -1,3 +1,4 @@
+import { estimatedTime } from "../../../public/review-native/learning-duration.js";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 
@@ -111,7 +112,7 @@ function MaterialView({ assignment, totalStages }: { assignment: Assignment; tot
           <span className="journey-task-eyebrow">探索营 · {String(position).padStart(2, "0")} / {String(totalStages).padStart(2, "0")}</span>
           <div className="journey-material-title"><img src="/images/journey-v2-task-icon.png" alt="" /><div><small>当前任务</small><h1>{stageUserFacingTitle(assignment.task_title)}学习输入</h1></div></div>
           <p>{assignment.task_purpose}</p>
-          <dl><div><dt>预计时间</dt><dd>{totalMaterialMinutes || assignment.estimated_duration_minutes} 分钟</dd></div><div><dt>学习方式</dt><dd>材料 + 任务证据</dd></div></dl>
+          <dl><div><dt>预计时间</dt><dd>{estimatedTime(totalMaterialMinutes || assignment.estimated_duration_minutes)}</dd></div><div><dt>学习方式</dt><dd>材料 + 任务证据</dd></div></dl>
           <div className="journey-material-grid" aria-label="学习材料">
             {visibleMaterials.map((material, index) => {
               const completed = material.completed_at !== null;
@@ -121,7 +122,7 @@ function MaterialView({ assignment, totalStages }: { assignment: Assignment; tot
                 <article className={`journey-material-card${completed ? " is-completed" : available ? " is-current" : " is-locked"}`} key={material.key}>
                   <header><span>材料 {String(index + 1).padStart(2, "0")}</span><strong>{completed ? "已完成" : available ? "待学习" : "未开放"}</strong></header>
                   <h2>{material.title}</h2>
-                  <p>预计 {material.estimated_duration_minutes} 分钟</p>
+                  <p>预计 {estimatedTime(material.estimated_duration_minutes)}</p>
                   {completed ? (
                     url ? <a className="journey-material-card-link" href={url} target="_blank" rel="noreferrer"><img src="/images/journey-v2-reopen-icon.svg" alt="" />重新打开材料 {String(index + 1).padStart(2, "0")}</a> : <span className="journey-material-card-note">材料已完成</span>
                   ) : available ? (
@@ -213,7 +214,7 @@ function ReviewView({ assignment, totalStages }: { assignment: Assignment; total
                 <article className="journey-material-card is-completed" key={material.key}>
                   <header><span>材料 {String(index + 1).padStart(2, "0")}</span><strong>已完成</strong></header>
                   <h2>{material.title}</h2>
-                  <p>预计 {material.estimated_duration_minutes} 分钟</p>
+                  <p>预计 {estimatedTime(material.estimated_duration_minutes)}</p>
                   {url ? <a className="journey-material-card-link" href={url} target="_blank" rel="noreferrer"><img src="/images/journey-v2-reopen-icon.svg" alt="" />重新打开材料 {String(index + 1).padStart(2, "0")}</a> : <span className="journey-material-card-note">材料已完成</span>}
                 </article>
               );

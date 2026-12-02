@@ -1,3 +1,4 @@
+import { estimatedTime } from "../../../public/review-native/learning-duration.js";
 import { BadgeShop, type BadgeTab } from "./BadgeShop"
 import { DashboardSearchProvider } from "./dashboardSearch"
 import { TaskClassifications } from "./TaskClassifications"
@@ -102,7 +103,7 @@ export function ModuleHub({
   const studyCourseId = module === "academy" ? academyEntry?.courseId : undefined
   const villageCourseId = module === "village" ? academyEntry?.courseId : undefined
   const activeCourseId = studyCourseId || villageCourseId
-  const allowedSections = module === "village" ? ["mine","badges","map","knowledge","profile"] : ["saved","map","knowledge","profile"]
+  const allowedSections = module === "village" ? ["mine","badges","map","knowledge","profile"] : ["saved","homework","map","knowledge","profile"]
   const academySection = (module === "academy" || module === "village") && academyEntry?.section && allowedSections.includes(academyEntry.section) ? academyEntry.section : "hall"
   const initialQuery = module === "academy" || module === "village" ? academyEntry?.query ?? "" : ""
   const villageEnabled = module === "village"
@@ -265,7 +266,7 @@ export function ModuleHub({
       onExplorationMenu(next)
       return
     }
-    if (["hall", "mine", "saved"].includes(next)) {
+    if (["hall", "mine", "saved"].includes(next) || (module === "academy" && next === "homework")) {
       setMenu(next)
       setTaskStatusFilter("all")
       setFilter("全部")
@@ -393,7 +394,7 @@ export function ModuleHub({
               query={query}
               onQuery={(value) => {
                 setQuery(value)
-                if (menu !== "profile" && menu !== "map" && menu !== "knowledge" && menu !== "badges" && menu !== "hall" && !(module === "dashboard" && configurableExploration) && !(module === "guild" && ["lab", "certification", "capability-map", "arena"].includes(menu)) && !(module === "academy" && menu === "saved")) setMenu("hall")
+                if (menu !== "profile" && menu !== "map" && menu !== "knowledge" && menu !== "badges" && menu !== "hall" && !(module === "dashboard" && configurableExploration) && !(module === "guild" && ["lab", "certification", "capability-map", "arena"].includes(menu)) && !(module === "academy" && (menu === "saved" || menu === "homework"))) setMenu("hall")
               }}
               onSearchSubmit={activeCourseId ? () => {
                 window.location.assign("/app?" + new URLSearchParams({ view: module, q: query.trim() }))
@@ -437,7 +438,7 @@ export function ModuleHub({
                 ) : menu === "knowledge" ? (
                   <KnowledgeLibrary key={module} module={module} query={query} onClearSearch={() => setQuery("")} />
                 ) : ["academy"].includes(module) ? (
-                  <AcademyLearning courseId={studyCourseId} learnerName={displayName} onOpenAccount={() => { setProfileReturn(menu); setMenu("profile"); pageContent.current?.scrollTo({top:0}) }} active={active} savedOnly={menu === "saved"} query={query} onSaved={saved => { setMenu(saved ? "saved" : "hall"); setQuery("") }} onClearSearch={() => setQuery("")} />
+                  <AcademyLearning homeworkOpen={menu === "homework"} onHomework={()=>navigateMenu("homework")} courseId={studyCourseId} active={active} savedOnly={menu === "saved"} query={query} onSaved={saved => { setMenu(saved ? "saved" : "hall"); setQuery("") }} onClearSearch={() => setQuery("")} />
                 ) : module === "academy" && menu === "saved" ? (
                   <div className="favorite-knowledge-page">
                     <FavoriteKnowledge headingLevel="h1" courses={academyCourses} favoriteIds={favorites} query={query}
@@ -670,7 +671,7 @@ export function ModuleHub({
                                         : "CO-CREATION"}
                                   </span>
                                   <span className="module-cover-time">
-                                    {course.minutes} 分钟
+                                    {estimatedTime(course.minutes)}
                                   </span>
                                 </button>
                                 <button
@@ -835,7 +836,7 @@ export function ModuleHub({
               <>
                 <div className="module-row"><div className="task-department-labels"><span className="module-tag">{openedTask.publishingDepartment || "部门或分类待补充"}</span></div><ModuleStatus status={openedTask.status}/></div>
                 <h2>{openedTask.title}</h2><p>{openedTask.description}</p>
-                <div className="module-meta"><span>{openedTask.level}</span><span>{openedTask.minutes} 分钟</span><span>{openedTask.review}</span></div>
+                <div className="module-meta"><span>{openedTask.level}</span><span>{estimatedTime(openedTask.minutes)}</span><span>{openedTask.review}</span></div>
                 <VillageTaskRewards task={openedTask} />
                 <h3>学习材料</h3>
                 <VillageTaskMaterials task={openedTask} />
@@ -869,7 +870,7 @@ export function ModuleHub({
                 <h2>{dialog.course.title}</h2>
                 <p>{dialog.course.description}</p>
                 <div className="module-meta">
-                  <span>{dialog.course.minutes} 分钟</span>
+                  <span>{estimatedTime(dialog.course.minutes)}</span>
                   <span>{dialog.course.level}</span>
                   <span>{dialog.course.domain}</span>
                 </div>

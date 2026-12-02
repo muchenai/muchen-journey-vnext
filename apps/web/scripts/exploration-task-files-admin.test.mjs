@@ -34,26 +34,40 @@ test('publish issues identify the field and row without parsing the displayed me
     assert.ok(noviceIssues.some(problem=>problem.field===field && problem.index===0));
 });
 
-test('No modes keep learning materials and serialize no inactive task resources without mutating local edits',()=>{
-  for(const completionMode of ['learning','checkin']){
-    const draft=task({completionMode,assessmentUrl:'not a valid URL'});
-    const before=structuredClone(draft);
-    const written=taskWrite(draft);
-    assert.deepEqual(validateTask(draft),[]);
-    assert.deepEqual(written.materials,draft.materials);
-    assert.deepEqual(written.taskFiles,[]);
-    assert.equal(written.assessmentUrl,'');
-    assert.deepEqual(draft,before);
-    const html=renderPublishMaterials(draft.materials,draft);
-    assert.doesNotMatch(html,/培训题目\.pdf|发布任务文件|not a valid URL/);
-  }
+test('reading-only publication preserves optional task files and cloud links without requiring study materials',()=>{
+  const files=[file(),link('讲义','https://example.com/handout')];
+  const draft=task({completionMode:'learning',assessmentUrl:'',materials:[],taskFiles:files});
+  assert.deepEqual(validateTask(draft),[]);
+  const written=taskWrite(draft);
+  assert.deepEqual(written.taskFiles,files);
+  assert.equal(written.assessmentUrl,'');
+  assert.deepEqual(taskResourceLinks(draft),['https://example.com/handout']);
+  const html=renderPublishMaterials([],draft);
+  assert.match(html,/发布任务文件/);
+  assert.match(html,/培训题目\.pdf/);
+  assert.doesNotMatch(html,/查看原测试链接/);
+  assert.match(validateTask({...draft,taskFiles:[link('失效','http://example.com/no')]}).join(''),/HTTPS/);
 });
 
-test('Yes publication requires a task resource independently of study materials and accepts legacy test links',()=>{
+test('check-in skips inactive task files without mutating the local draft',()=>{
+  const draft=task({completionMode:'checkin',assessmentUrl:'not a valid URL'});
+  const before=structuredClone(draft), written=taskWrite(draft);
+  assert.deepEqual(validateTask(draft),[]);
+  assert.deepEqual(written.materials,draft.materials);
+  assert.deepEqual(written.taskFiles,[]);
+  assert.equal(written.assessmentUrl,'');
+  assert.deepEqual(draft,before);
+  assert.doesNotMatch(renderPublishMaterials(draft.materials,draft),/培训题目\.pdf|发布任务文件|not a valid URL/);
+});
+
+test('legacy assessment files are reading tasks and tests without files retain assessment requirements',()=>{
   assert.deepEqual(validateTask(task()),[]);
   const learningOnly=task({taskFiles:[]});
   assert.deepEqual(validateTask(learningOnly),['请上传任务文件，或填写已有的测试链接']);
-  assert.deepEqual(validateTask(task({materials:[]})),['请至少添加一份学习材料']);
+  assert.deepEqual(validateTask(task({materials:[]})),[]);
+  assert.equal(taskView(task()).completionMode,'learning');
+  assert.equal(taskWrite(task()).completionMode,'learning');
+  assert.deepEqual(validateTask(task({materials:[],taskFiles:[],assessmentUrl:'https://example.com/test'})),['请至少添加一份学习材料']);
   assert.deepEqual(validateTask(task({taskFiles:[],assessmentUrl:'https://example.com/test'})),[]);
   assert.deepEqual(validateTask(task({taskFiles:[link('任务文档','https://example.com/questions')]})),[]);
   assert.ok(validateTask(task({assessmentUrl:'javascript:alert(1)'})).some(message=>message.includes('HTTPS')));
@@ -121,7 +135,7 @@ test('task links and legacy test URL are deduplicated after study links for ever
   assert.match(html,/学习材料（1）/);assert.match(html,/任务文件（3）/);
   assert.match(html,new RegExp(`/api/review-native/exploration/materials/${id}`));
   assert.deepEqual([...html.matchAll(/data-verified-link="(\d+)"/g)].map(match=>match[1]),['0','1','2']);
-  assert.match(html,/题目文档/);assert.match(html,/打开培训测试链接/);
+  assert.match(html,/题目文档/);assert.match(html,/查看原测试链接/);
 });
 
 test('draft persistence allows unfinished Yes tasks; final publication verifies task resources',async()=>{
@@ -172,7 +186,7 @@ test('library and publication review show task files separately with correct dow
   const page={contains:()=>true,querySelector:()=>({})};
   controller.bind({querySelector:()=>page});
   page.onclick({target:{closest:()=>({dataset:{pubOpen:'publication'}})}});
-  assert.match(publication,/是否需要做任务<strong>需要/);
+  assert.match(publication,/是否需要学员提交成果<strong>不需要/);
   assert.match(publication,/任务文件 <small>1/);
   assert.match(publication,/data-pub-download="1"/);
 });
@@ -197,7 +211,7 @@ test('reviewer sees fixed-version task files and test URL rather than the latest
 
 test('real editor offers separate task upload and guards publish while any upload is pending',async()=>{
   const app=await readFile(new URL('../public/review-native/app.js',import.meta.url),'utf8');
-  assert.match(app,/是否需要做任务/);assert.match(app,/id="task-file-upload"/);assert.match(app,/上传任务文件/);
+  assert.match(app,/是否需要学员提交成果/);assert.match(app,/id="task-file-upload"/);assert.match(app,/上传任务文件/);
   assert.match(app,/data-material-collection="\$\{collection\}"/);
   assert.match(app,/async function publish\(\) \{[\s\S]*?if\(materialUploadsPending\)/);
   assert.match(app,/target=event\.target\.closest\('#task-files'\)\?'taskFiles':'materials'/);

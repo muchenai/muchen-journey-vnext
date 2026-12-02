@@ -31,6 +31,8 @@ class CoverSource:
 
 
 def source_fingerprint(course):
+    if poster := course.content.get('customPoster'):
+        return hashlib.sha256(poster.encode('ascii')).hexdigest()
     source = str(course.video_id or '') if course.kind == 'video' else course.content.get('url', '')
     # Version the extraction format independently of editable title/tag metadata.
     payload = json.dumps(['academy-cover-v1', course.kind, source], ensure_ascii=False, separators=(',', ':'))
@@ -56,7 +58,7 @@ def _claim(course_id, expected_source):
     moment = datetime.now(UTC)
     with SessionLocal() as session:
         course = session.get(AcademyCourse, course_id)
-        if not course:
+        if not course or course.visibility == 'deleted' or course.content.get('customPoster'):
             return None
         source_hash = source_fingerprint(course)
         if expected_source is not None and source_hash != expected_source:

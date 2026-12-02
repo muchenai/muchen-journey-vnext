@@ -16,6 +16,7 @@ from journey_api.identity import CSRF_COOKIE, SESSION_COOKIE, STAFF_SESSION_COOK
 from journey_api.reviewer_access import effective_roles
 from journey_api.review_admin_models import PublishedTaskContent
 from journey_api.models import (
+    AccountLearningRound,
     Assignment,
     CompletionCode,
     Enrollment,
@@ -40,6 +41,7 @@ class Actor:
     external_identity_verified: bool = False
     inherited_learner_id: UUID | None = None
     exploration_only: bool = False
+    learner_principal_id: UUID | None = None
 
     @property
     def learner_record_id(self) -> UUID:
@@ -92,7 +94,7 @@ def inherited_learner_ids(session: Session, organization_id: UUID, user_ids: Seq
     """Map current accounts to the owners of their inherited learning records."""
     if not user_ids:
         return {}
-    return dict(session.execute(
+    result = dict(session.execute(
         select(CompletionCode.migrated_to_user_id, CompletionCode.user_id).where(
             CompletionCode.organization_id == organization_id,
             CompletionCode.migrated_to_user_id.in_(user_ids),
@@ -100,6 +102,10 @@ def inherited_learner_ids(session: Session, organization_id: UUID, user_ids: Seq
             CompletionCode.user_id != CompletionCode.migrated_to_user_id,
         )
     ).all())
+    result.update(session.execute(select(AccountLearningRound.principal_id, AccountLearningRound.owner_id).where(
+        AccountLearningRound.organization_id == organization_id, AccountLearningRound.principal_id.in_(user_ids),
+        AccountLearningRound.ended_at.is_(None))).all())
+    return result
 
 
 def get_actor(
@@ -204,6 +210,13 @@ def get_actor(
         )
         # Authenticate and enforce the corporate account's scope before resolving
         # access to inherited history. Never transfer identity or staff roles.
+        if learner_path:
+            # Some reads also settle rewards. Only a concurrent reset excludes them.
+            from journey_api.account_learning_owner import lock_learning_round
+            lock_learning_round(session, user.id)
+            if session.scalar(select(User.id).where(User.id == user.id,
+                    User.status == UserStatus.ACTIVE)) is None:
+                raise ApiError(401, "UNAUTHENTICATED", "当前学员登录已失效。")
         inherited_learner_id = inherited_learner_ids(session, user.organization_id, [user.id]).get(user.id)
         return replace(actor, inherited_learner_id=inherited_learner_id)
     if not settings.allow_fixture_identity or settings.app_env not in {"local", "test"}:
@@ -228,6 +241,7 @@ def get_actor(
             user.display_name,
             None,
             assignment.role,
+            inherited_learner_id=inherited_learner_ids(session, user.organization_id, [user.id]).get(user.id),
         )
     )
 
@@ -246,7 +260,7 @@ def get_learner_actor(actor: Actor = Depends(get_actor)) -> Actor:
     require_role(actor, Role.LEARNER)
     if actor.inherited_learner_id is None:
         return actor
-    return replace(actor, id=actor.inherited_learner_id,
+    return replace(actor, id=actor.inherited_learner_id, learner_principal_id=actor.id,
                    roles=frozenset({Role.LEARNER}), entry_role=Role.LEARNER)
 
 

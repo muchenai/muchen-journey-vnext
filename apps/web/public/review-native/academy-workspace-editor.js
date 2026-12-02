@@ -1,19 +1,24 @@
+import { hoursFromMinutes, minutesFromHours } from "./learning-duration.js";
 import { publicationReward } from './publish-content-type.js?v=20261126-task-delivery';
 import { escapeHtml as e } from './core.js?v=20261030-member-action-spacing';
+import { bindAssignmentMaterials } from './assignment-materials.js';
+import { uploadAssessmentAsset } from './course-asset-upload.js?v=20261202-teacher-materials';
 import { uploadAcademyAsset } from './academy-upload.js';
 import { bindCourseCover, renderCourseCover } from './academy-workspace-cover.js';
 import { bindCoursePreview } from './village-course-preview.js?v=20261126-task-delivery';
 import { bindFieldFeedback, showFieldError } from './field-feedback.js';
-import { courseIssues, materialControl, saveErrorControl, sectionControl } from './academy-course-validation.js';
+import { courseIssues, materialControl, saveErrorControl, sectionControl } from './academy-course-validation.js?v=20261202-chapter-settings-entry';
 
-import { prepareChapters, currentChapter, currentSection, structureFields, captureStructure, bindStructure } from './academy-chapters.js?v=20261126-task-delivery';
+import { prepareChapters, currentChapter, currentSection, structureFields, captureStructure, bindStructure } from './academy-chapters.js?v=20261202-chapter-settings-entry';
 
 export function createEditor(course,scope='academy') {
   const editor = {
     scope,
-    course: course ? structuredClone(course) : {creationId:crypto.randomUUID(), title:'', summary:'', minutes:10, tags:[], materials:[], cover:null, contentText:'', rubric:'', rewardXp:20},
-    linkDrafts:new Map(), issues:[], busy:false, progress:null,
+    course: course ? structuredClone(course) : {creationId:crypto.randomUUID(), title:'', summary:'', minutes:10, tags:[], materials:[], cover:null, rewardXp:20},
+    linkDrafts:new Map(), assignmentLinkDrafts:new Map(), issues:[], busy:false, progress:null,
   };
+  delete editor.course.contentText;
+  delete editor.course.rubric;
   if (scope === 'village' && editor.course.required == null) editor.course.required = true;
   prepareChapters(editor.course);
   return editor;
@@ -22,7 +27,6 @@ export function createEditor(course,scope='academy') {
 const field = (title,body) => `<label class="ac-field"><span>${title}</span>${body}</label>`;
 const textInput = (name,value) => `<input type="text" name="${name}" value="${e(value)}">`;
 const area = (name,value,hint) => `<textarea name="${name}" rows="4" placeholder="${e(hint)}">${e(value)}</textarea>`;
-const numberInput = (name,value,min) => `<input type="number" name="${name}" min="${min}" step="1" value="${e(value)}">`;
 
 function linkDraft(editor, section) {
   if (!editor.linkDrafts.has(section)) editor.linkDrafts.set(section, { linkKind:'link', linkTitle:'', linkUrl:'' });
@@ -65,16 +69,13 @@ export function renderEditor(editor,tags,isSuperAdmin,icon,externalControls = fa
     <section class="ac-form-card"><${externalControls ? 'div class="ac-form"' : 'form class="ac-form" data-aw-editor novalidate'}><fieldset class="ac-form-fields" ${editor.busy?'disabled':''}>
     ${c.status==='returned'?`<p class="ac-inline-error">退回原因 · ${e(c.returnReason)}</p>`:''}
     ${externalControls?'':field(village?'名称':'课程名称',textInput('title',c.title))+field(village?'简介':'课程简介',area('summary',c.summary,'介绍课程内容和学习目标'))}
-    <div class="ac-form-grid">${field('预计学习时长（分钟）',numberInput('minutes',c.minutes,1))}
+    <div class="ac-form-grid">${field('预计学习时长（小时）',`<input type="number" name="hours" min="0.0167" max="1666.6667" step="any" required value="${e(hoursFromMinutes(c.minutes))}">`)}
     <label class="ac-field"><span data-reward-label>${reward.label}经验值</span><input name="rewardXp" type="number" required min="0" max="1000000" step="1" value="${e(c.rewardXp ?? 20)}"><small data-reward-hint>${reward.hint}</small></label>
     ${village && c.required?`<label class="ac-field"><span>课程内容范围</span><select name="requiredTopic">${['公司通用常识','公司文化','公司制度',...(c.requiredTopic==='全员通识'?['全员通识']:[])].map(t=>`<option ${c.requiredTopic===t?'selected':''}>${t}</option>`).join('')}</select></label>`:''}</div>
     <fieldset class="ac-tag-options"><legend>课程标签</legend><div>${tags.map(tag=>`<label><input type="checkbox" name="tags" value="${e(tag)}" ${c.tags.includes(tag)?'checked':''}>${e(tag)}</label>`).join('')}
       ${isSuperAdmin?'<button type="button" class="ac-btn ac-btn-ghost" data-aw-tags aria-haspopup="dialog">管理标签</button>':''}</div></fieldset>
     ${structureFields(editor,materialInput(editor,icon))}
     ${renderCourseCover(editor)}
-    <section class="aw-section"><h2>章节心得评审${village?' <small class="tag tag-neutral">暂未开放</small>':''}</h2><p>${village?'AI 评审开放后可配置讲义和评分细则。现有内容可查看，可直接发布。':'心得按章评审。以下讲义和评分细则适用于本课程各章。'}</p><fieldset class="ac-form-fields" aria-label="章节心得评审设置" ${village?'disabled':''}>${field('课程正文、讲义或视频字幕',area('contentText',c.contentText,village?'暂未开放填写':'填写课程要点，或导入讲义和字幕。AI 将结合这些内容与评分细则评审学员心得。'))}
-    <label class="ac-field"><span>导入文字材料</span><input type="file" accept=".txt,.md,.vtt,.srt" data-aw-transcript><small>可将 TXT、Markdown、VTT 或 SRT 追加到上方文本框。已上传的 TXT、Markdown 和 DOCX 材料会自动提取正文。视频和网页课程请补充讲义或字幕。</small></label>
-    ${field('评分细则与通过条件',area('rubric',c.rubric,village?'暂未开放填写':'列出心得需覆盖的关键点、评分标准和通过条件'))}</fieldset></section>
     </fieldset>${editor.progress?.upload ? '' : progressStatus(editor.progress)}
     ${externalControls ? '' : renderCourseActions(editor,isSuperAdmin)}</${externalControls?'div':'form'}></section>`;
 }
@@ -110,10 +111,11 @@ function videoDuration(url) {
 }
 
 function capture(editor,form) {
-  for (const key of (editor.scope==='village' ? ['title','summary'] : ['title','summary','contentText','rubric'])) editor.course[key]=form.elements[key].value;
+  for (const key of ['title','summary']) editor.course[key]=form.elements[key].value;
   captureStructure(editor,form);
   if(form.elements.requiredTopic)editor.course.requiredTopic=form.elements.requiredTopic.value;
-  for (const key of ['minutes','rewardXp']) editor.course[key]=form.elements[key].value===''?'':Number(form.elements[key].value);
+  editor.course.minutes=form.elements.hours.value===''?'':minutesFromHours(form.elements.hours.value);
+  editor.course.rewardXp=form.elements.rewardXp.value===''?'':Number(form.elements.rewardXp.value);
   editor.course.tags=[...form.querySelectorAll('[name=tags]:checked')].map(input=>input.value);
   const draft=linkDraft(editor,currentSection(editor));
   for (const key of ['linkTitle','linkKind','linkUrl']) draft[key]=form.elements[key].value;
@@ -181,6 +183,24 @@ export function bindEditor(root,editor,{refresh,save,cancel,manageTags,icon}) {
     if(counter) counter.textContent=editor.course.title.length+'/150';
   };
   if(editor.scope==='village') bindCoursePreview(root.querySelector('[data-village-course-preview]'),form,editor.course,icon);
+  if (editor.scope==='academy') {
+    for (const field of form.querySelectorAll('[data-assessment]')) {
+      const task=currentChapter(editor).assessments.find(item=>item.id===field.dataset.assessment);
+      if (!editor.assignmentLinkDrafts.has(task)) editor.assignmentLinkDrafts.set(task,{});
+      bindAssignmentMaterials(field.querySelector('[data-brief-tools]'),{
+        links:task.links ??= [], files:task.files ??= [], draft:editor.assignmentLinkDrafts.get(task),
+        addFiles:incoming=>work(async()=>{
+          for (const file of incoming) {
+            const asset=await uploadAssessmentAsset(file);
+            task.files.push({id:asset.id,name:asset.name,size:asset.size});
+          }
+        },{percent:0,text:'正在上传作业附件…'},{
+          selector:`[data-assessment="${task.id}"] [data-brief-pick="file"]`,
+          chapter:currentChapter(editor).id,
+        }),
+      });
+    }
+  }
   bindStructure(editor,form,refresh);
   bindCourseCover(form,editor,{work,redraw:()=>{capture(editor,form);refresh();}});
   const manageTagButton=form.querySelector('[data-aw-tags]');
@@ -217,27 +237,12 @@ export function bindEditor(root,editor,{refresh,save,cancel,manageTags,icon}) {
     const [removed]=editor.course.materials.splice(index,1);
     for (const chapter of editor.course.chapters) {
       for (const section of chapter.sections) section.materialIds=section.materialIds.filter(id=>id!==removed.id);
+      for (const task of chapter.assessments || []) if (task.materialId === removed.id) delete task.materialId;
     }
     if(editor.course.cover?.materialId===removed.id)editor.course.cover=null;
     if(editor.coverVideoId===removed.id)editor.coverVideoId=null;
     refresh();
   };});
-  form.querySelector('[data-aw-transcript]').onchange=event=>{
-    if(editor.scope==='village')return;
-    const file=event.target.files[0];
-    if(!file)return;
-    void work(async()=>{
-      const sourceLimit=48000;
-      if(file.size>sourceLimit*12)throw new Error('讲义内容较长，请摘取本课核心内容后导入。');
-      let body=await file.text();
-      if(/\.(vtt|srt)$/i.test(file.name)) {
-        body=body.split(/\r?\n/).filter(line=>line.trim()&&line.trim()!=='WEBVTT'&&!/^\d+$/.test(line.trim())&&!line.includes('-->')).join('\n');
-      }
-      body=[editor.course.contentText.trim(),body.trim()].filter(Boolean).join('\n\n');
-      if(body.length>sourceLimit)throw new Error('课程文字超过 48,000 字，请摘取本课核心内容后导入。');
-      editor.course.contentText=body;
-    },undefined,{selector:'[data-aw-transcript]'});
-  };
   const acceptFiles=files=>void work(async()=>{
     const section=currentSection(editor);
     const failures=[];

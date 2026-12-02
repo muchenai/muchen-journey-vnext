@@ -24,6 +24,7 @@ from journey_api.video_limits import MAX_VIDEO_SIZE, VIDEO_TYPES, media_signatur
 router = APIRouter(prefix="/api/v1/review-admin/content-assets", dependencies=[Depends(require_staff_entry)])
 CHUNK_SIZE = 2 * 1024 * 1024
 MAX_DOCUMENT_SIZE = 100 * 1024 * 1024
+MAX_COURSEWORK_SIZE = 4 * 1024 * 1024
 DOCUMENT_TYPES = {"pdf": "application/pdf", "txt": "text/plain", "md": "text/markdown",
     "doc": "application/msword", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "ppt": "application/vnd.ms-powerpoint", "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -35,12 +36,12 @@ INLINE_TYPES = set(VIDEO_TYPES.values()) | {"image/png", "image/jpeg", "image/gi
 class Upload(BaseModel):
     name: str = Field(min_length=1, max_length=240)
     size: int = Field(strict=True, gt=0, le=MAX_VIDEO_SIZE)
-    purpose: Literal["course", "exploration", "novice"]
+    purpose: Literal["course", "coursework", "exploration", "novice"]
 
 
-def require_course_asset(session, actor, asset_id):
+def require_course_asset(session, actor, asset_id, *, purposes=("course",)):
     row = session.get(ExplorationMaterial, uuid.UUID(str(asset_id)))
-    if not row or row.organization_id != actor.organization_id or row.purpose != "course" or not row.complete:
+    if not row or row.organization_id != actor.organization_id or row.purpose not in purposes or not row.complete:
         raise ApiError(404, "ASSET_NOT_FOUND", "课程文件不存在。")
     return row
 
@@ -55,10 +56,14 @@ def begin(command: Upload, request: Request, actor: Actor = Depends(get_actor), 
     require_publisher(session, actor)
     name = command.name.strip()
     ext = name.rsplit(".", 1)[-1].lower()
-    if not name or re.search(r"[\\/\x00-\x1f\x7f]", name):
+    if not name or name in (".", "..") or re.search(r"[\\/\x00-\x1f\x7f]", name):
         raise ApiError(422, "INVALID_FILE", "文件名无效。")
     mime = VIDEO_TYPES.get(ext)
-    if not mime:
+    if command.purpose == "coursework":
+        if command.size > MAX_COURSEWORK_SIZE:
+            raise ApiError(413, "FILE_TOO_LARGE", "每份作业的附件合计最多 4 MB。")
+        mime = "application/octet-stream"
+    elif not mime:
         if command.purpose != "course" or ext not in DOCUMENT_TYPES:
             raise ApiError(422, "INVALID_FILE", "不支持该文件类型。")
         if command.size > MAX_DOCUMENT_SIZE:
@@ -208,11 +213,11 @@ def material_response(request, session, row, inline=True):
 @router.get("/{asset_id}")
 @router.head("/{asset_id}")
 def staff_file(asset_id: uuid.UUID, request: Request, actor: Actor = Depends(get_actor), session: Session = Depends(get_db)):
-    row = require_course_asset(session, actor, asset_id)
+    row = require_course_asset(session, actor, asset_id, purposes=("course", "coursework"))
     from journey_api.course_workspace_routes import can_view_staff_asset
     if row.uploaded_by != actor.id and not can_view_staff_asset(session, actor, asset_id):
         raise ApiError(404, "ASSET_NOT_FOUND", "课程文件不存在。")
-    return material_response(request, session, row)
+    return material_response(request, session, row, inline=row.purpose == "course")
 
 def knowledge_response(request, session, file):
     from journey_api.community_models import KnowledgeChunk

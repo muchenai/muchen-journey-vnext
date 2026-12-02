@@ -94,7 +94,8 @@ def task_view(session, actor, task_id):
     author = session.get(User, version.published_by)
     materials = []
     for index, material in enumerate(content.get("materials", [])):
-        materials.append({"name": material.get("name", "学习材料"), "type": material["type"],
+        materials.append({**{k: material[k] for k in ("poster", "mime", "size") if material.get(k)},
+            "name": material.get("name", "学习材料"), "type": material["type"],
             "text": material.get("text", ""), "url": material.get("url", "") if material["type"] == "link"
             else f"/api/learner/village?task={task_id}&material={index}&stream=1" if material.get("url", "").startswith("exploration-material:")
             else f"/api/learner/village?task={task_id}&material={index}" if material["type"] in {"file", "image"} else ""})

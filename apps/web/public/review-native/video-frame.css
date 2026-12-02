@@ -1,0 +1,10 @@
+.journey-frame-dialog { width:min(570px,92vw); padding:24px; border:1px solid var(--border,#dadde2); border-radius:16px; color:var(--text,#202733); background:var(--surface,#fff); }
+.journey-frame-dialog::backdrop { background:#10182699; }
+.journey-frame-dialog h2 { margin:0 0 12px; }
+.journey-frame-dialog video { display:block; width:100%; height:min(42vh,320px); object-fit:contain; background:#131722; border-radius:8px; }
+.journey-frame-dialog label { display:block; margin-top:12px; }
+.journey-frame-dialog output { float:right; font-variant-numeric:tabular-nums; }
+.journey-frame-dialog input { width:100%; accent-color:#2563eb; }
+.journey-frame-dialog footer { display:flex; gap:10px; justify-content:flex-end; }
+.journey-frame-dialog p:empty { margin:0; }
+.video-poster-thumb { max-width:100px; max-height:60px; object-fit:contain; vertical-align:middle; }

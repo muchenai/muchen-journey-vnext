@@ -4,6 +4,7 @@ import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from typing import NamedTuple
 
 import pytest
 from fastapi.testclient import TestClient
@@ -41,6 +42,7 @@ from journey_api.models import (
     User,
     UserStatus,
 )
+from test_course_workspace import identity
 
 
 client = TestClient(app, base_url="http://localhost")
@@ -77,12 +79,55 @@ def create_scoped_user(organization_id: uuid.UUID, role: Role, label: str) -> uu
     return user_id
 
 
+class EnrollmentScope(NamedTuple):
+    organization: uuid.UUID = ORGANIZATION_ID
+    operator: uuid.UUID = OPERATOR_ID
+    reviewer: uuid.UUID = REVIEWER_ID
+    definition: uuid.UUID = TASK_DEFINITION_ID
+    version: uuid.UUID = TASK_VERSION_ID
+
+
+def publish_test_version(session, organization_id, operator_id, reviewer_id):
+    original = session.get(TaskVersion, TASK_VERSION_ID)
+    definition = TaskDefinition(id=uuid.uuid4(), organization_id=organization_id,
+                                stable_key=f"ops-test-{uuid.uuid4()}", revision=1, created_by=operator_id,
+                                status=session.get(TaskDefinition, original.task_definition_id).status)
+    session.add(definition)
+    session.flush()
+    values = {column.key: getattr(original, column.key) for column in TaskVersion.__table__.columns
+              if column.key not in {"id", "task_definition_id", "organization_id", "published_by", "reviewed_by"}}
+    version = TaskVersion(id=uuid.uuid4(), organization_id=organization_id, task_definition_id=definition.id,
+                          published_by=operator_id, reviewed_by=reviewer_id, **values)
+    session.add(version)
+    session.flush()
+    return version
+
+
+@pytest.fixture
+def isolated_ops_enrollments():
+    # The operations list is capped at 100 per organization. Give these tests a
+    # real operator session whose list is independent of earlier suite records.
+    organization = uuid.uuid4()
+    with SessionLocal.begin() as session:
+        session.add(Organization(id=organization, name="运营学习记录测试"))
+    staff, operator = identity(organization, Role.OPERATOR, "测试运营")
+    reviewer = create_scoped_user(organization, Role.REVIEWER, "测试主管")
+    with SessionLocal.begin() as session:
+        version = publish_test_version(session, organization, operator, reviewer)
+        scope = EnrollmentScope(organization, operator, reviewer, version.task_definition_id, version.id)
+    try:
+        yield staff, scope
+    finally:
+        staff.close()
+
+
 def create_enrollment(
+    scope: EnrollmentScope = EnrollmentScope(),
     *,
     assignment_status: AssignmentStatus = AssignmentStatus.AVAILABLE,
     review_status: ReviewStatus | None = None,
 ) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID | None]:
-    learner_id = create_scoped_user(ORGANIZATION_ID, Role.LEARNER, "WP-06 合成运营新人")
+    learner_id = create_scoped_user(scope.organization, Role.LEARNER, "WP-06 合成运营新人")
     enrollment_id = uuid.uuid4()
     assignment_id = uuid.uuid4()
     review_id: uuid.UUID | None = None
@@ -90,9 +135,9 @@ def create_enrollment(
         session.add(
             Enrollment(
                 id=enrollment_id,
-                organization_id=ORGANIZATION_ID,
+                organization_id=scope.organization,
                 learner_id=learner_id,
-                reviewer_id=REVIEWER_ID,
+                reviewer_id=scope.reviewer,
                 status=EnrollmentStatus.ACTIVE,
                 revision=1,
             )
@@ -101,10 +146,10 @@ def create_enrollment(
         session.add(
             Assignment(
                 id=assignment_id,
-                organization_id=ORGANIZATION_ID,
+                organization_id=scope.organization,
                 enrollment_id=enrollment_id,
-                task_definition_id=TASK_DEFINITION_ID,
-                task_version_id=TASK_VERSION_ID,
+                task_definition_id=scope.definition,
+                task_version_id=scope.version,
                 position=1,
                 status=assignment_status,
                 revision=1,
@@ -113,7 +158,7 @@ def create_enrollment(
         if review_status is not None:
             submission = Submission(
                 id=uuid.uuid4(),
-                organization_id=ORGANIZATION_ID,
+                organization_id=scope.organization,
                 assignment_id=assignment_id,
                 current_version_no=1,
             )
@@ -132,11 +177,11 @@ def create_enrollment(
             session.add(
                 Review(
                     id=review_id,
-                    organization_id=ORGANIZATION_ID,
+                    organization_id=scope.organization,
                     assignment_id=assignment_id,
                     submission_id=submission.id,
                     submission_version_id=version.id,
-                    reviewer_id=REVIEWER_ID,
+                    reviewer_id=scope.reviewer,
                     status=review_status,
                     revision=2 if review_status == ReviewStatus.IN_REVIEW else 1,
                     started_at=datetime.now(UTC) if review_status == ReviewStatus.IN_REVIEW else None,
@@ -150,9 +195,10 @@ def command_headers(key: str) -> dict[str, str]:
 
 
 @pytest.mark.parametrize("different_task", [False, True])
-def test_multiple_open_reviews_are_readable_without_enrollment_wide_mutation(different_task):
+def test_multiple_open_reviews_are_readable_without_enrollment_wide_mutation(different_task, isolated_ops_enrollments):
+    staff, scope = isolated_ops_enrollments
     enrollment_id, assignment_id, first_review_id = create_enrollment(
-        assignment_status=AssignmentStatus.SUBMITTED, review_status=ReviewStatus.ASSIGNED,
+        scope, assignment_status=AssignmentStatus.SUBMITTED, review_status=ReviewStatus.ASSIGNED,
     )
     second_review_id = uuid.uuid4()
     with SessionLocal.begin() as session:
@@ -160,26 +206,14 @@ def test_multiple_open_reviews_are_readable_without_enrollment_wide_mutation(dif
         submission = session.get(Submission, first.submission_id)
         learner_id = session.get(Enrollment, enrollment_id).learner_id
         if different_task:
-            original_definition = session.get(TaskDefinition, TASK_DEFINITION_ID)
-            definition = TaskDefinition(id=uuid.uuid4(), organization_id=ORGANIZATION_ID,
-                                        stable_key=f"ops-multiple-{uuid.uuid4()}",
-                                        status=original_definition.status, revision=1, created_by=OPERATOR_ID)
-            session.add(definition)
-            session.flush()
-            original_version = session.get(TaskVersion, TASK_VERSION_ID)
-            values = {column.key: getattr(original_version, column.key)
-                      for column in TaskVersion.__table__.columns
-                      if column.key not in {"id", "task_definition_id"}}
-            task_version = TaskVersion(id=uuid.uuid4(), task_definition_id=definition.id, **values)
-            session.add(task_version)
-            session.flush()
+            task_version = publish_test_version(session, scope.organization, scope.operator, scope.reviewer)
             assignment_id = uuid.uuid4()
-            session.add(Assignment(id=assignment_id, organization_id=ORGANIZATION_ID,
+            session.add(Assignment(id=assignment_id, organization_id=scope.organization,
                                    enrollment_id=enrollment_id, task_definition_id=task_version.task_definition_id,
                                    task_version_id=task_version.id, position=2,
                                    status=AssignmentStatus.SUBMITTED, revision=1))
             session.flush()
-            submission = Submission(id=uuid.uuid4(), organization_id=ORGANIZATION_ID,
+            submission = Submission(id=uuid.uuid4(), organization_id=scope.organization,
                                     assignment_id=assignment_id, current_version_no=1)
             session.add(submission)
             session.flush()
@@ -189,20 +223,20 @@ def test_multiple_open_reviews_are_readable_without_enrollment_wide_mutation(dif
         session.add(version)
         session.flush()
         submission.current_version_no = version.version_no
-        session.add(Review(id=second_review_id, organization_id=ORGANIZATION_ID,
+        session.add(Review(id=second_review_id, organization_id=scope.organization,
                            assignment_id=assignment_id, submission_id=submission.id,
-                           submission_version_id=version.id, reviewer_id=REVIEWER_ID,
+                           submission_version_id=version.id, reviewer_id=scope.reviewer,
                            status=ReviewStatus.IN_REVIEW, revision=2, started_at=datetime.now(UTC)))
 
-    listed = assert_ok(client.get("/api/v1/ops/enrollments", headers=operator_headers))
+    listed = assert_ok(staff.get("/api/v1/ops/enrollments"))
     row = next(item for item in listed["items"] if item["id"] == str(enrollment_id))
     assert row["open_review_count"] == 2
     assert row["open_review_status"] is None and row["open_review_revision"] is None
     assert row["allowed_commands"] == ["create_learner_reentry"]
     # Other modules can be read, and reads neither resolve nor delete reviews.
-    assert_ok(client.get("/api/v1/ops/identity-access", headers=operator_headers))
-    cancelled = client.post(f"/api/v1/ops/enrollments/{enrollment_id}/cancel",
-                            headers=command_headers(f"multi-review-{uuid.uuid4()}"),
+    assert_ok(staff.get("/api/v1/ops/identity-access"))
+    cancelled = staff.post(f"/api/v1/ops/enrollments/{enrollment_id}/cancel",
+                            headers={"Idempotency-Key": f"multi-review-{uuid.uuid4()}"},
                             json={"expected_revision": 1, "reason": "多条待审记录不可通过整条学习记录的取消命令处理。"})
     assert cancelled.status_code == 409
     assert cancelled.json()["error"]["code"] == "VERSION_CONFLICT"
@@ -212,9 +246,10 @@ def test_multiple_open_reviews_are_readable_without_enrollment_wide_mutation(dif
         assert session.get(Enrollment, enrollment_id).revision == 1
 
 
-def test_ops_enrollment_commands_are_scoped_reasoned_idempotent_and_audited():
-    enrollment_id, assignment_id, _ = create_enrollment()
-    replacement_reviewer = create_scoped_user(ORGANIZATION_ID, Role.REVIEWER, "WP-06 替补主管")
+def test_ops_enrollment_commands_are_scoped_reasoned_idempotent_and_audited(isolated_ops_enrollments):
+    staff, scope = isolated_ops_enrollments
+    enrollment_id, assignment_id, _ = create_enrollment(scope)
+    replacement_reviewer = create_scoped_user(scope.organization, Role.REVIEWER, "WP-06 替补主管")
     payload = {
         "expected_revision": 1,
         "reviewer_id": str(replacement_reviewer),
@@ -222,16 +257,16 @@ def test_ops_enrollment_commands_are_scoped_reasoned_idempotent_and_audited():
     }
     key = f"assign-reviewer-{uuid.uuid4()}"
     first = assert_ok(
-        client.put(
+        staff.put(
             f"/api/v1/ops/enrollments/{enrollment_id}/reviewer",
-            headers=command_headers(key),
+            headers={"Idempotency-Key": key},
             json=payload,
         )
     )
     replay = assert_ok(
-        client.put(
+        staff.put(
             f"/api/v1/ops/enrollments/{enrollment_id}/reviewer",
-            headers=command_headers(key),
+            headers={"Idempotency-Key": key},
             json=payload,
         )
     )
@@ -239,7 +274,7 @@ def test_ops_enrollment_commands_are_scoped_reasoned_idempotent_and_audited():
     assert replay["idempotency_replay"] is True
     assert replay["reviewer_id"] == str(replacement_reviewer)
 
-    listed = assert_ok(client.get("/api/v1/ops/enrollments", headers=operator_headers))
+    listed = assert_ok(staff.get("/api/v1/ops/enrollments"))
     item = next(row for row in listed["items"] if row["id"] == str(enrollment_id))
     assert item["allowed_commands"] == [
         "assign_reviewer",
@@ -249,9 +284,8 @@ def test_ops_enrollment_commands_are_scoped_reasoned_idempotent_and_audited():
     assert item["assignment_statuses"] == ["AVAILABLE"]
 
     audit = assert_ok(
-        client.get(
+        staff.get(
             "/api/v1/ops/audit",
-            headers=operator_headers,
             params={"action": "enrollment.reviewer_assigned", "resource_id": str(enrollment_id)},
         )
     )
@@ -262,9 +296,9 @@ def test_ops_enrollment_commands_are_scoped_reasoned_idempotent_and_audited():
 
     cancel_key = f"cancel-enrollment-{uuid.uuid4()}"
     cancelled = assert_ok(
-        client.post(
+        staff.post(
             f"/api/v1/ops/enrollments/{enrollment_id}/cancel",
-            headers=command_headers(cancel_key),
+            headers={"Idempotency-Key": cancel_key},
             json={
                 "expected_revision": 2,
                 "reason": "本地取消演练验证有原因命令且不覆盖历史。",
@@ -376,7 +410,7 @@ def test_ops_permissions_cross_org_audit_filters_and_runtime_status_fail_closed(
     )
     assert hidden.status_code == 404
     runtime = assert_ok(client.get("/api/v1/ops/runtime-status", headers=operator_headers))
-    assert runtime["migration_revision"] == "0065_submit_completion_source"
+    assert runtime["migration_revision"] == "0072_academy_homework_notices"
     assert runtime["config_schema_version"] == 3
     assert runtime["external_observability_confirmed"] is False
     assert runtime["observability_mode"] == "STRUCTURED_STDOUT"

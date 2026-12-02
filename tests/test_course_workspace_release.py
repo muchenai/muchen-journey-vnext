@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from test_dynamic_exploration_release import API_IMAGE, WEB_IMAGE, baseline_files, load, release
+from test_dynamic_exploration_release import baseline_files, load, release
 
 
 with patch.dict(sys.modules):
@@ -24,18 +24,19 @@ Activation = workspace.CourseWorkspaceActivation
 def inputs():
     candidate = json.loads((ROOT / "deploy/course-workspace-release/baseline.json").read_text())
     candidate.update(candidate="a" * 40, package_run_id="5555")
-    previous = {"candidate": Activation.base_api, "package_run_id": "46447023539",
+    previous = {"candidate": Activation.base_api, "package_run_id": workspace.BASE_PACKAGE_RUN,
                 "base_candidate": workspace.PRIOR_API, "base_web_candidate": workspace.PRIOR_WEB,
-                "migrations": {"to": Activation.source_schema}, "database": candidate["database"],
-                "images": {"api": API_IMAGE, "web": WEB_IMAGE, **candidate["images"]}}
+                "migrations": {"from": Activation.source_schema, "to": Activation.source_schema},
+                "database": candidate["database"], "images": {**workspace.BASE_IMAGES, **candidate["images"]}}
     raw = baseline_files()
+    raw[".deployment.env"] = ("API_IMAGE=" + workspace.BASE_IMAGES["api"] + "\nWEB_IMAGE=" + workspace.BASE_IMAGES["web"] + "\n").encode()
     raw.update({name: b"original" for name in (*workspace.PACKAGE_FILES, "secrets/migration.env")})
     raw["secrets/api.env"] = raw["secrets/web.env"] = ("APP_RELEASE=" + Activation.base_api + "\n").encode()
     prepared = {"manifest": previous, "hashes": {key: release.digest(data) for key, data in raw.items()}}
     receipt = {"release": Activation.base_api, "status": "PASS", "schema": Activation.source_schema,
-               "package_run_id": "46447023539", "previous_api_release": workspace.PRIOR_API,
+               "package_run_id": workspace.BASE_PACKAGE_RUN, "previous_api_release": workspace.PRIOR_API,
                "previous_web_release": workspace.PRIOR_WEB, "existing_business_rows_preserved": True,
-               "old_assignments_unchanged": True, "database_schema_changed": True, "other_containers_unchanged": True}
+               "old_assignments_unchanged": True, "database_schema_changed": False, "other_containers_unchanged": True}
     return candidate, prepared, receipt, raw
 
 
@@ -53,19 +54,22 @@ def instantiate(candidate, prepared, receipt, raw):
 
 def test_course_activation_uses_previous_loaded_image_ids_and_hashes():
     app = instantiate(*inputs())
-    assert app.old_images == {"api": API_IMAGE, "web": WEB_IMAGE}
+    assert app.old_images == workspace.BASE_IMAGES
     assert app.base.name == Activation.base_api + "-course-workspace"
     assert app.new.name == "a" * 40 + "-course-workspace"
     assert not app.seeds_curriculum
-    assert app.source_schema == app.target_schema == "0065_submit_completion_source"
-    assert app.new_tables == ()
+    assert app.source_schema == "0065_submit_completion_source"
+    assert app.target_schema == "0072_academy_homework_notices"
+    from scripts.wp06_ops import ACADEMY_HOMEWORK_TABLES
+    assert len(app.new_tables) == 8 and set(app.new_tables) == set(ACADEMY_HOMEWORK_TABLES)
     assert app.api_env_overrides == {"EXPLORATION_UNLOCK_ON_SUBMISSION": "true", "EXPLORATION_MANUAL_REVIEW_ONLY": "true",
                                      "EXPLORATION_SUBMIT_TO_COMPLETE": "false"}
     existing = {"submission_versions": [7, "old answers"], "mall_point_exchanges": [4, "old ledger"]}
     assert app.existing_facts(existing) == existing
 
 
-@pytest.mark.parametrize("changed", ["receipt", "schema", "images", "configuration", "path", "role", "package", "database"])
+@pytest.mark.parametrize("changed", ["receipt", "schema", "images", "configuration", "path", "role", "package",
+                                      "previous_migration", "schema_change_receipt", "database"])
 def test_changed_or_unbound_previous_release_fails_before_staging(changed):
     candidate, prepared, receipt, raw = inputs()
     if changed == "receipt":
@@ -82,6 +86,10 @@ def test_changed_or_unbound_previous_release_fails_before_staging(changed):
         del prepared["hashes"]["secrets/migration.env"]
     elif changed == "package":
         receipt["package_run_id"] = "99999"
+    elif changed == "previous_migration":
+        prepared["manifest"]["migrations"]["from"] = "0064_profile_mall_points"
+    elif changed == "schema_change_receipt":
+        receipt["database_schema_changed"] = True
     else:
         candidate["database"] = "other"
     with pytest.raises(Exception, match="^BASE_|SCHEMA_PIN|DATABASE_PIN"):
@@ -92,10 +100,18 @@ def test_new_cutover_requires_proven_backup_and_overlay_does_not_run_prior_impor
     app = instantiate(*inputs())
     with pytest.raises(release.UpgradeError, match="PRODUCTION_WRITE_PROBE_FORBIDDEN"):
         app.docker_api("secrets/migration.env", "python", "scripts/upgrade_exploration_catalog.py", "--apply")
-    for args in [("alembic", "upgrade", app.target_schema), ("python", "/tmp/grant_runtime.py")]:
+    for args in [("alembic", "upgrade", "head"), ("alembic", "downgrade", app.source_schema)]:
         with pytest.raises(release.UpgradeError, match="PRODUCTION_WRITE_PROBE_FORBIDDEN"):
             app.docker_api("secrets/migration.env", *args)
-    extra = ("/api/review-native/course-workspace", "/api/review-native/experience/permissions", "/api/learner/profile")
+    app.protected_runtime = {}
+    with patch.object(app, "verify_base"), patch.object(app, "verify_prepared"), \
+            patch.object(release, "verify_protected_containers"), \
+            patch.object(release, "read_file", return_value=b'{"restore":"FAIL"}'), \
+            patch.object(app, "docker_api") as docker, pytest.raises(release.UpgradeError, match="BACKUP_RECEIPT"):
+        app.activate()
+    docker.assert_not_called()
+    extra = ("/api/review-native/course-workspace", "/api/review-native/experience/permissions", "/api/learner/profile",
+             "/api/review-native/academy-homework", "/api/learner/academy-homework", "/api/learner/notifications")
     assert all(route in app.protected_endpoints for route in extra)
     assert "exploration_self_checks" in app.in_flight_sql
     flow = (ROOT / ".github/workflows/course-workspace-release.yml").read_text()

@@ -16,7 +16,10 @@
 .module-hub .review-notification-link strong { font-size: 14px; line-height: 1.6; color: var(--m-text); overflow-wrap: anywhere; }
 .module-hub .review-notification-dot { position: absolute; left: 0; top: 8px; height: 6px; width: 6px; border-radius: 50%; background: var(--m-primary); }
 .module-hub .review-notification-result { color: var(--m-gold); font-size: 12px; }
-.module-hub .review-notification-result[data-decision="PASS"] { color: var(--m-green); }
+.module-hub .review-notification-result:is([data-decision="PASS"],[data-decision="APPROVED"],[data-decision="XP_APPROVED"]) { color: var(--m-green); }
+.module-hub .review-notification-result[data-decision="RETURNED"] { color: var(--m-red); }
+.module-hub .review-notification-course { color: var(--m-muted); font-size: 12px; }
+.module-hub .review-notification-feedback { color: var(--m-text); font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .module-hub .review-notification-link time { color: var(--m-muted); font-size: 11px; }
 .module-hub .review-notification-read { display: block; margin: 6px 0 0 auto; padding: 2px 0; }
 .module-hub .review-notification-more { display: block; margin: 12px auto; padding: 5px 12px; }

@@ -17,8 +17,10 @@ export async function POST(request: NextRequest) {
   if (!sameOrigin || request.headers.get("sec-fetch-site") === "cross-site") return NextResponse.json({ error: "请求来源不匹配。" }, { status: 403, headers });
   if (!request.headers.get("content-type")?.startsWith("application/json")) return NextResponse.json({ error: "请求格式不正确。" }, { status: 415, headers });
   try {
+    const maxBytes = 6 * 1024 * 1024;
+    if (Number(request.headers.get("content-length")) > maxBytes) return NextResponse.json({ error: "提交内容过长。" }, { status: 413, headers });
     const raw = await request.text();
-    if (Buffer.byteLength(raw) > 40000) return NextResponse.json({ error: "提交内容过长。" }, { status: 413, headers });
+    if (Buffer.byteLength(raw) > maxBytes) return NextResponse.json({ error: "提交内容过长。" }, { status: 413, headers });
     let body;
     try { body = JSON.parse(raw); } catch {
       if (Buffer.byteLength(raw)>20000) return NextResponse.json({error:"提交内容过长。"},{status:413,headers});
@@ -27,6 +29,7 @@ export async function POST(request: NextRequest) {
     if (Buffer.byteLength(raw)>20000 && !["assessment","reflection"].includes(body?.command)) {
       return NextResponse.json({error:"提交内容过长。"},{status:413,headers});
     }
+    if (body?.command === "reflection" && Buffer.byteLength(raw) > 40000) return NextResponse.json({error:"提交内容过长。"},{status:413,headers});
     if (!body || typeof body !== "object") return NextResponse.json({ error: "请求参数无效。" }, { status: 400, headers });
     let path = "", payload: Record<string, unknown> = {}, method = "POST";
     if (["readMaterial","assessment","reflection"].includes(body.command) || body.command === "favorite" && body.enhanced === true) {

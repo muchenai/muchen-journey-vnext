@@ -1,13 +1,24 @@
+import { estimatedTime } from "./learning-duration.js";
 import {effectiveRubric, usesAnswerDocumentRubric} from './rubric-policy.js?v=20261118-document-rubric';
 import {renderRubricAttachments} from './rubric-link-editor.js?v=20261118-answer-link';
 import {canEditTask, taskAvailabilityError} from './task-publication-access.js?v=20261127-task-management';
 import { BADGES, CERTIFICATION_LEVELS, normalizeCertificationRole, getCertificationLevel, escapeHtml as e, icon, rewardBreakdown, getReviewCamp } from './core.js?v=20261030-member-action-spacing';
 import { localMaterialUrl, materialVideoPreviewUrl } from './exploration-material-files.js';
-import { EXPLORATION_COMPLETION_MODES, explorationCompletionMode, requiresTaskAssessment, taskCompletionLabel, validAssessmentUrl, explorationTaskFiles } from './exploration-completion.js';
+import { EXPLORATION_COMPLETION_MODES, explorationCompletionMode, requiresTaskAssessment, taskCompletionLabel, explorationTestLink, explorationTaskFiles } from './exploration-completion.js?v=20261202-file-tasks-reviews';
 import { isPinnedExplorationTask } from './exploration-order.js';
 
 import {TASK_CATEGORIES, departmentLabel} from './publishing-departments.js';
 const state = { tab: 'tasks', search: '', domain: 'all', status: 'all', camp: typeof location !== 'undefined' && new URLSearchParams(location.search || '').get('camp') === 'exploration' ? 'exploration' : 'all' };
+export function getLibraryCamp() {
+  return state.camp;
+}
+
+function learnerTaskLink(task) {
+  if (task.status !== 'published' || !task.id || !['exploration', 'novice'].includes(task.learnerHallCamp)) return '';
+  const view = task.learnerHallCamp === 'exploration' ? 'tasks' : 'village';
+  const query = new URLSearchParams({ view, task: task.id });
+  return `<a class="text-btn" href="/app?${e(query.toString())}" target="_blank" rel="noopener noreferrer">在学员端查看</a>`;
+}
 const badgeList = () => Array.isArray(BADGES) ? BADGES : Object.values(BADGES);
 const badgeName = id => badgeList().find(b => b.id === id)?.name || id;
 const badgeColor = id => badgeList().find(b => b.id === id)?.color || '#7771dd';
@@ -53,11 +64,11 @@ function tasksTable(store, ui) {
     ${showOrder?`<td>${getReviewCamp({},task)==='exploration'?isPinnedExplorationTask(task)?'<strong>固定在毕业码前</strong>':`<strong>${Number.isInteger(taskOrder(task))&&taskOrder(task)>0?taskOrder(task):'—'}</strong>${task.publishedOrder!=null&&task.order!==task.publishedOrder?`<div class="table-subtitle">草稿：${e(task.order)}</div>`:''}`:'<span class="muted">—</span>'}</td>`:''}
     <td><button class="table-title" data-task-view="${e(task.id)}">${e(task.title || '未命名任务')}</button><div class="table-subtitle">${getReviewCamp({},task)==='exploration'?'探索营':'新手村'} · ${e(task.id)}${getReviewCamp({},task)==='exploration'?'':` · ${e(departmentLabel(task.publishingDepartment))}`}</div></td>
     <td>${e(taskAuthor(task))}</td>
-    <td><div class="badge-cell">${getReviewCamp({},task)==='exploration'?`${(task.materials||[]).length} 份学习材料${requiresTaskAssessment(task)?` · ${explorationTaskFiles(task).length} 份任务文件`:''}`:(task.badges || []).map(b => chip(b, false)).join('') || '<span class="muted">尚未设置</span>'}</div></td>
+    <td><div class="badge-cell">${getReviewCamp({},task)==='exploration'?`${(task.materials||[]).length} 份学习材料${explorationTaskFiles(task).length||requiresTaskAssessment(task)?` · ${explorationTaskFiles(task).length} 份任务文件`:''}`:(task.badges || []).map(b => chip(b, false)).join('') || '<span class="muted">尚未设置</span>'}</div></td>
     <td><span class="tag ${requiresTaskAssessment(task)&&task.reviewMode === 'ai' ? 'tag-purple' : 'tag-neutral'}">${e(taskCompletionLabel(task))}</span></td>
     <td><strong>${fmt(task.completions)}</strong><span class="muted"> / ${fmt(task.participants)}</span></td>
     <td><span class="tag ${task.status === 'published' ? 'tag-success' : task.status === 'archived' ? 'tag-neutral' : 'tag-warning'}">${e(publicationLabel(task))}</span></td>
-    <td><div class="table-actions"><button class="text-btn" data-task-view="${e(task.id)}">查看</button>${canEditTask(task,store)?`<button class="text-btn" data-task-edit="${e(task.id)}">编辑</button>`:''}<button class="text-btn" data-task-copy="${e(task.id)}">复制为新任务</button>${!taskAvailabilityError(task,store)?`<button class="text-btn muted" data-task-archive="${e(task.id)}">${task.status === 'archived' ? '恢复' : '归档'}</button>${getReviewCamp({},task)==='exploration'?`<button class="text-btn task-delete-action" data-task-delete="${e(task.id)}">删除</button>`:''}`:''}</div></td>
+    <td><div class="table-actions"><button class="text-btn" data-task-view="${e(task.id)}">查看</button>${learnerTaskLink(task)}${canEditTask(task,store)?`<button class="text-btn" data-task-edit="${e(task.id)}">编辑</button>`:''}<button class="text-btn" data-task-copy="${e(task.id)}">复制为新任务</button>${!taskAvailabilityError(task,store)?`<button class="text-btn muted" data-task-archive="${e(task.id)}">${task.status === 'archived' ? '恢复' : '归档'}</button>${getReviewCamp({},task)==='exploration'?`<button class="text-btn task-delete-action" data-task-delete="${e(task.id)}">删除</button>`:''}`:''}</div></td>
   </tr>`).join('')}</tbody></table></div><div class="table-footer">共 ${fmt(tasks.length)} 个任务<span>展示所有 NPC 与导师发布的任务</span></div>`;
 }
 
@@ -164,7 +175,7 @@ export function openTask(task, store, ui) {
   const scoringRubric=effectiveRubric(task);
   const documentScoring=usesAnswerDocumentRubric(task);
   const completion=exploration?EXPLORATION_COMPLETION_MODES.find(mode=>mode.id===explorationCompletionMode(task)):null;
-  const assessmentUrl=exploration&&assessment&&validAssessmentUrl(task.assessmentUrl)?safeUrl(task.assessmentUrl):'';
+  const assessmentUrl=explorationTestLink(task);
   let rewards;
   try { rewards = rewardBreakdown(task); } catch { rewards = null; }
   const badgeRewards = rewards?.allocations || (task.badges || []).map(badge => ({ ...badge, points: Number(task.xp || 0) / 10 * Number(badge.weight || 0) / 100 }));
@@ -172,17 +183,17 @@ export function openTask(task, store, ui) {
     const url = safeUrl(material.url);
     const video = materialVideoPreviewUrl(material);
     const uploaded = Boolean(localMaterialUrl(material.url)) || /^data:[^,]*;base64,/i.test(material.url || '');
-    return `<div class="detail-material"><span>${icon(material.type === 'image' ? 'image' : 'file')} ${e(material.name || '未命名材料')}</span>${video ? `<details><summary>预览视频</summary><video controls playsinline preload="none" style="max-width:100%" src="${e(video)}"></video></details>` : ''}${url ? `<a class="text-btn" href="${e(url)}" target="_blank" rel="noopener noreferrer">打开${kind==='task-file'?'任务文件':'材料'} ↗</a>` : uploaded ? `<button class="text-btn" data-${kind}-download="${index}">下载${kind==='task-file'?'任务文件':'材料'}</button>` : '<span class="muted">示例附件</span>'}</div>`;
+    return `<div class="detail-material"><span>${icon(material.type === 'image' ? 'image' : 'file')} ${e(material.name || '未命名材料')}</span>${video ? `<details><summary>预览视频</summary><video ${material.poster?`poster="${e(material.poster)}"`: ''} controls playsinline preload="none" style="max-width:100%" src="${e(video)}"></video></details>` : ''}${url ? `<a class="text-btn" href="${e(url)}" target="_blank" rel="noopener noreferrer">打开${kind==='task-file'?'任务文件':'材料'} ↗</a>` : uploaded ? `<button class="text-btn" data-${kind}-download="${index}">下载${kind==='task-file'?'任务文件':'材料'}</button>` : '<span class="muted">示例附件</span>'}</div>`;
   }).join('');
   const taskSubmissions = (store.data.submissions || []).filter(submission => submission.taskId === task.id);
-  ui.openModal(`<div class="modal-header"><div><div class="eyebrow">${e(task.id)} · ${e(publicationLabel(task))}</div><h2>${e(task.title || '未命名任务')}</h2></div></div><div class="modal-body task-detail-body">${task.publication?.status==='rejected'?`<div class="notice">发布退回原因：${e(task.publication.comment)}</div>`:""}${exploration?`<section class="detail-section"><h3>任务要求</h3><p class="preserve-lines">${e(task.summary || '尚未填写任务要求')}</p></section>`:`<p class="detail-summary">${e(task.summary || '暂无任务简述')}</p>`}<div class="detail-meta"><span>发布者 <strong>${e(taskAuthor(task))}</strong></span>${exploration?`<span>任务排序 <strong>${isPinnedExplorationTask(task)?'固定在毕业码前':`第 ${Number.isInteger(taskOrder(task))&&taskOrder(task)>0?taskOrder(task):'—'} 个`}</strong></span><span>完成方式 <strong>${e(taskCompletionLabel(task))}</strong></span>`:`<span>发布部门 <strong>${e(departmentLabel(task.publishingDepartment))}</strong></span><span>难度 <strong>${e(task.difficulty || '未设置')}</strong></span><span>预计耗时 <strong>${fmt(task.minutes)} 分钟</strong></span>`}${assessment?`<span>审核 <strong>${task.reviewMode === 'ai' ? 'AI 自测' : '人工审核'}</strong></span>`:''}${assessment&&task.reviewMode === 'ai' ? `<span>通过分数 <strong>${fmt(task.passScore)} 分</strong></span>` : ''}</div>
-    ${completion?`<section class="detail-section"><h3>完成方式</h3><p>${e(completion.description)}</p>${assessmentUrl?`<a class="text-btn" href="${e(assessmentUrl)}" target="_blank" rel="noopener noreferrer">打开培训测试链接 ↗</a>`:''}</section>`:''}
+  ui.openModal(`<div class="modal-header"><div><div class="eyebrow">${e(task.id)} · ${e(publicationLabel(task))}</div><h2>${e(task.title || '未命名任务')}</h2></div></div><div class="modal-body task-detail-body">${task.publication?.status==='rejected'?`<div class="notice">发布退回原因：${e(task.publication.comment)}</div>`:""}${exploration?`<section class="detail-section"><h3>任务要求</h3><p class="preserve-lines">${e(task.summary || '尚未填写任务要求')}</p></section>`:`<p class="detail-summary">${e(task.summary || '暂无任务简述')}</p>`}<div class="detail-meta"><span>发布者 <strong>${e(taskAuthor(task))}</strong></span>${exploration?`<span>任务排序 <strong>${isPinnedExplorationTask(task)?'固定在毕业码前':`第 ${Number.isInteger(taskOrder(task))&&taskOrder(task)>0?taskOrder(task):'—'} 个`}</strong></span><span>完成方式 <strong>${e(taskCompletionLabel(task))}</strong></span>`:`<span>发布部门 <strong>${e(departmentLabel(task.publishingDepartment))}</strong></span><span>难度 <strong>${e(task.difficulty || '未设置')}</strong></span><span>预计耗时 <strong>${estimatedTime(task.minutes)}</strong></span>`}${assessment?`<span>审核 <strong>${task.reviewMode === 'ai' ? 'AI 自测' : '人工审核'}</strong></span>`:''}${assessment&&task.reviewMode === 'ai' ? `<span>通过分数 <strong>${fmt(task.passScore)} 分</strong></span>` : ''}</div>
+    ${completion?`<section class="detail-section"><h3>完成方式</h3><p>${e(completion.description)}</p>${assessmentUrl?`<a class="text-btn" href="${e(assessmentUrl)}" target="_blank" rel="noopener noreferrer">${assessment ? '打开培训测试链接' : '查看原测试链接'} ↗</a>`:''}</section>`:''}
     ${exploration?'':`<section class="detail-section"><h3>奖励与徽章</h3><div class="reward-summary"><span><strong>${fmt(task.xp)}</strong> 经验值</span><span>直接领取</span><span><strong>${fmt(Number(task.xp || 0) / 10)}</strong> 总徽章点</span></div><div class="badge-cell">${badgeRewards.map(badge => `${chip(badge)}<span class="muted">+${fmt(badge.points)} 点</span>`).join('')}</div></section>`}
     <section class="detail-section"><h3>学习材料 <span class="count-pill">${(task.materials || []).length}</span></h3>${materialHtml(task.materials||[]) || '<p class="muted">尚未添加学习材料</p>'}</section>
-    ${exploration&&assessment?`<section class="detail-section"><h3>任务文件 <span class="count-pill">${explorationTaskFiles(task).length}</span></h3>${materialHtml(explorationTaskFiles(task),'task-file')||'<p class="muted">使用已有培训测试链接完成任务</p>'}</section>`:''}
+    ${exploration&&(assessment||explorationTaskFiles(task).length)?`<section class="detail-section"><h3>任务文件 <span class="count-pill">${explorationTaskFiles(task).length}</span></h3>${materialHtml(explorationTaskFiles(task),'task-file')||'<p class="muted">使用已有培训测试链接完成任务</p>'}</section>`:''}
     ${assessment&&!exploration?`<section class="detail-section"><h3>任务要求</h3>${(task.questions || []).map((question, index) => `<article class="question-preview"><h4>${index + 1}. ${e(question.title || '任务要求')}</h4><p class="preserve-lines">${e(question.description || '')}</p><small class="muted">提交形式：${e(({text:'文字回答', file:'文件提交', both:'文字与文件'}[question.submission]) || question.submission || '文本')} · ${question.required === false ? '选答' : '必答'}</small></article>`).join('') || (task.requirements||[]).map(item=>`<p>${e(item)}</p>`).join('') || '<p class="muted">尚未添加任务要求</p>'}</section>`:''}
     ${assessment&&task.reviewMode === 'ai' ? `<section class="detail-section"><h3>AI 评分标准 <span class="tag tag-purple">共 ${fmt(scoringRubric.reduce((sum, item) => sum + Number(item.points || 0), 0))} 分</span></h3>${documentScoring?'<p class="notice">已按标准答案文档评分，满分 100 分。</p>':''}${scoringRubric.map(item => `<div class="rubric-preview"><div><strong>${e(item.name)}</strong><span>${fmt(item.points)} 分</span></div><p class="preserve-lines">${e(item.description || '')}</p></div>`).join('') || '<p class="muted">尚未配置评分标准</p>'}${renderRubricAttachments(task.rubricAttachments || [])}</section>` : ''}
-    <section class="detail-section"><h3>参与情况</h3><p class="muted">${fmt(task.participants)} 人次参与，${fmt(task.completions)} 人次完成，${fmt(taskSubmissions.length)} 份答案已提交。</p>${taskSubmissions.length ? '<button class="btn btn-secondary" data-task-review>前往审核任务</button>' : ''}</section></div><div class="modal-footer"><button class="btn btn-secondary" data-close-modal>关闭</button>${canEditTask(task,store)?'<button class="btn btn-primary" data-detail-edit>编辑任务</button>':''}</div>`, modal => {
+    <section class="detail-section"><h3>参与情况</h3><p class="muted">${fmt(task.participants)} 人次参与，${fmt(task.completions)} 人次完成，${fmt(taskSubmissions.length)} 份答案已提交。</p>${taskSubmissions.length ? '<button class="btn btn-secondary" data-task-review>前往审核任务</button>' : ''}</section></div><div class="modal-footer">${learnerTaskLink(task)}<button class="btn btn-secondary" data-close-modal>关闭</button>${canEditTask(task,store)?'<button class="btn btn-primary" data-detail-edit>编辑任务</button>':''}</div>`, modal => {
     const root = modalRoot(modal);
     root.querySelectorAll('[data-close-modal]').forEach(button => button.addEventListener('click', ui.closeModal));
     root.querySelector('[data-detail-edit]')?.addEventListener('click', () => { ui.closeModal(); ui.editTask(task); });

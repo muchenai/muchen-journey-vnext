@@ -1,7 +1,7 @@
 """Server authority for Review access and publication levels."""
 from sqlalchemy import select
 from journey_api.errors import ApiError
-from journey_api.models import Role, User
+from journey_api.models import Role, RoleAssignment, User
 from journey_api.review_admin_models import ReviewAdminAccess, ReviewAdminTask
 
 STAFF_ROLES = {Role.OPERATOR, Role.REVIEWER, Role.CONTENT_EDITOR}
@@ -44,6 +44,18 @@ def require_super(session, actor):
     access_for(session, actor.id, actor.organization_id, lock=True)
     if not permissions(session, actor)["isSuperAdmin"]:
         raise ApiError(403, "FORBIDDEN", "仅超级管理员可以执行此操作。")
+
+
+def account_reset_permissions(session, actor, *, lock=False):
+    row = access_for(session, actor.id, actor.organization_id, lock=lock)
+    staff_entry = actor.entry_role in STAFF_ROLES and actor.entry_role in actor.roles
+    active_staff = staff_entry and (row is None or row.revoked_at is None)
+    own = active_staff and session.scalar(select(RoleAssignment.id).where(
+        RoleAssignment.user_id == actor.id, RoleAssignment.organization_id == actor.organization_id,
+        RoleAssignment.role == Role.LEARNER,
+    )) is not None
+    return {"canResetOwnAccount": bool(own),
+            "canResetOtherAccounts": bool(active_staff and row and row.access_role == "super_admin")}
 
 
 def require_publisher(session, actor, difficulty=None):

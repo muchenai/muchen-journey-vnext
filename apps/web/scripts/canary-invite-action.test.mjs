@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import vm from "node:vm";
 import test from "node:test";
 import ts from "typescript";
+import * as learningDuration from "../public/review-native/learning-duration.js";
 
 const source = readFileSync(new URL("../src/app/actions.ts", import.meta.url), "utf8");
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -33,6 +34,7 @@ function setup(policy) {
   };
   const exports = {};
   vm.runInNewContext(compiled, { exports, require: (name) => {
+    if (name === "../../public/review-native/learning-duration.js") return learningDuration;
     if (name === "@/lib/server/api") return api;
     if (name === "@/lib/text-length") {
       return { effectiveCharacterCount: (value) => Array.from(value.trim()).length };

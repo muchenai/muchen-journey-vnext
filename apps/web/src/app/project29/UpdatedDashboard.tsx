@@ -1,3 +1,4 @@
+import { estimatedTime } from "../../../public/review-native/learning-duration.js";
 import type { MouseEvent, ReactNode } from "react";
 import { executionTasks } from "./ExecutionPages";
 import type { PreviewIdentity } from "./previewStorage";
@@ -252,7 +253,7 @@ const activity = submissions.map(item=>({id:item.id, actorId:learnerName.slice(-
                 ◷ 预计用时
               </p>
               <p className="absolute font-['Source_Han_Sans_SC'] font-black leading-[normal] left-[703.49px] text-[#ebf5ff] text-[10.395px] top-[437.99px] whitespace-nowrap" data-node-id="4043:212">
-                {!configurable && experience?.stagePosition === currentTaskIndex + 1 ? `${experience.estimatedMinutes} 分钟` : "—"}
+                {!configurable && experience?.stagePosition === currentTaskIndex + 1 ? estimatedTime(experience.estimatedMinutes) : "—"}
               </p>
               <p className="absolute font-['Source_Han_Sans_SC'] font-normal leading-[normal] left-[703.49px] text-[#9ab0c6] text-[8.91px] top-[459.75px] whitespace-nowrap" data-node-id="4043:213">
                 ▣ 截止时间

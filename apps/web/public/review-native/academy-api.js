@@ -86,6 +86,7 @@ export function createAcademyApi({ getCurrentUser, fetcher = (...args) => fetch(
   async function writeCourse(id, payload) {
     guard();
     const body = { title: text(payload.title), summary: text(payload.summary), minutes: Number(payload.minutes), tags: payload.tags || [], url: text(payload.url) };
+    if (payload.poster !== undefined) body.poster = payload.poster;
     if (payload.file) {
       try {
         body.uploadId = await uploadVideo(payload.file, payload.onProgress);
@@ -112,6 +113,12 @@ export function createAcademyApi({ getCurrentUser, fetcher = (...args) => fetch(
     getAdminStats: () => clone(data.stats),
     addCourse: payload => writeCourse(null, payload),
     updateCourse: (id, payload) => writeCourse(id, payload),
+    async deleteCourse(id, revision) {
+      await request('/courses/'+encodeURIComponent(id)+'/delete', 'POST', {expected_revision:revision});
+      data.courses = data.courses.filter(c => c.id !== id);
+      data.shares = data.shares.filter(c => c.id !== id);
+      counts();
+    },
     async setCourseVisibility(id, visible) {
       const course = data.courses.find(item => item.id === id);
       if (!course) throw new Error('课程已更新，请刷新列表。');

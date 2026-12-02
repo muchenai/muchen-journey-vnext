@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import ts from 'typescript';
+import * as learningDuration from '../public/review-native/learning-duration.js';
 
 const nativeRequire = createRequire(import.meta.url);
 const files = new URL('../src/app/project29/', import.meta.url);
@@ -57,6 +58,7 @@ function createWelcomeFlow() {
   const { WelcomeNameDialog } = loadComponent('WelcomeNameDialog.tsx', { react: dialogReact });
   const component = () => null;
   const dependencies = {
+    '../../../public/review-native/learning-duration.js': learningDuration,
     react: {
       Fragment: Symbol.for('react.fragment'),
       useState: value => [typeof value === 'function' ? value() : value, () => {}],

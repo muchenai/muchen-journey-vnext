@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 import {isPinnedExplorationTask, nextExplorationOrder, explorationDisplayOrder} from '../public/review-native/exploration-order.js';
-import {renderLibrary, bindLibrary, openTask} from '../public/review-native/library.js';
+import {renderLibrary, bindLibrary, openTask, getLibraryCamp} from '../public/review-native/library.js';
 import {copyAsNewTask} from '../public/review-native/task-workflow.js';
 import {ApiStore} from '../public/review-native/native-api.js';
 import {getReviewCamp, escapeHtml, REVIEW_CAMPS} from '../public/review-native/core.js';
-import {EXPLORATION_COMPLETION_MODES, explorationCompletionMode, requiresTaskAssessment} from '../public/review-native/exploration-completion.js';
+import {EXPLORATION_COMPLETION_MODES, explorationCompletionMode, explorationTaskFiles, requiresTaskAssessment} from '../public/review-native/exploration-completion.js';
 import {TASK_FIELD_LIMITS, taskFieldLength, taskSummaryLabel} from '../public/review-native/task-field-limits.js';
 
 const fixedKey='EXPLORATION-DYNAMIC-20261117-08';
@@ -36,7 +36,7 @@ test('new ordinary tasks append before sign-out even when historical stored posi
 const appSource=await readFile(new URL('../public/review-native/app.js',import.meta.url),'utf8');
 function basics(draft){
   const context=vm.createContext({store:{data:{draft}},ui:{isSuperAdmin:true},getReviewCamp,isPinnedExplorationTask,cardHeader:()=>'',icon:()=>'',e:escapeHtml,
-    REVIEW_CAMPS,TASK_FIELD_LIMITS,taskFieldLength,taskSummaryLabel,EXPLORATION_COMPLETION_MODES,explorationCompletionMode,requiresTaskAssessment});
+    REVIEW_CAMPS,TASK_FIELD_LIMITS,taskFieldLength,taskSummaryLabel,EXPLORATION_COMPLETION_MODES,explorationCompletionMode,explorationTaskFiles,requiresTaskAssessment});
   vm.runInContext(appSource.slice(appSource.indexOf('function renderCampField('),appSource.indexOf('function renderRatio()')),context);
   return vm.runInContext('renderBasics()',context);
 }
@@ -62,11 +62,33 @@ test('copying sign-out creates an ordinary task before it and does not inherit f
   assert.equal(isPinnedExplorationTask(copy),false);
 });
 
+test('library links to the live learner task only when its hall has a published snapshot', () => {
+  const tasks = [
+    task('explore', 1, { learnerHallCamp: 'exploration' }),
+    task('village', 2, { camp: 'novice', learnerHallCamp: 'novice' }),
+    task('legacy', 3),
+    task('draft', 4, { status: 'draft' }),
+    task('archived', 5, { status: 'archived' }),
+  ];
+  const store = { data: { tasks, submissions: [] } };
+  const html = renderLibrary(store, {});
+  assert.equal(getLibraryCamp(), 'all');
+  assert.equal(html.match(/在学员端查看/g)?.length, 2);
+  assert.match(html, /href="\/app\?view=tasks&amp;task=explore"/);
+  assert.match(html, /href="\/app\?view=village&amp;task=village"/);
+  for (const entry of tasks) {
+    let detail;
+    openTask(entry, store, { openModal(value) { detail = value; } });
+    assert.equal(detail.includes('在学员端查看'), Boolean(entry.learnerHallCamp));
+  }
+});
+
 test('library puts sign-out after ordinary tasks and consistently labels its fixed position',()=>{
   const store={data:{tasks:[signout,task('later',9),task('first',1)],submissions:[]}};
   const ui={isSuperAdmin:true,refresh(){}};
   const filter={addEventListener(_event,handler){handler({target:{value:'exploration'}});}};
   bindLibrary({querySelectorAll:()=>[],querySelector:selector=>selector==='#library-camp'?filter:null},store,ui);
+  assert.equal(getLibraryCamp(), 'exploration');
   const html=renderLibrary(store,ui);
   assert.ok(html.indexOf('data-task-view="first"')<html.indexOf('data-task-view="later"'));
   assert.ok(html.indexOf('data-task-view="later"')<html.indexOf('data-task-view="signout"'));

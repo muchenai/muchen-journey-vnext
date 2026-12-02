@@ -31,7 +31,7 @@ export function createKnowledgeStore({getCurrentUser}) {
  return {...api,
   saveLink:values=>api.change('saveLink',values),updateItem:(id,values)=>api.change('updateItem',{...values,id}),
   removeItem:id=>api.change('removeItem',{id}),setItemStatus:(id,status)=>api.change('setItemStatus',{id,status}),saveCategory:values=>api.change('saveCategory',values),removeCategory:id=>api.change('removeCategory',{id}),
-  async uploadFiles(files,values={}) {
+  async uploadFiles(files,{posters,...values}={}) {
    files=Array.from(files||[]);if(!files.length||files.length>20)throw new Error('请选择 1～20 个文件。');
    if(files.some(f=>f.size>fileUploadLimit(f,100*1024**2)))throw new Error('单个视频最多 2 GB，其他文件最多 100 MB。');
    const created=[];
@@ -44,7 +44,7 @@ export function createKnowledgeStore({getCurrentUser}) {
       let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
       await api.raw('uploadChunk',{id:upload.id,position,data:btoa(binary)});
      }
-     created.push(await api.change('completeUpload',{...values,id:upload.id}));
+     created.push(await api.change('completeUpload',{...values,...(posters?.has(file)?{poster:posters.get(file)}:{}),id:upload.id}));
     }catch(error){if(upload)await api.raw('cancelUpload',{id:upload.id}).catch(()=>{});throw new Error(`${file.name}：${error.message}${created.length?'；此前 '+created.length+' 份文件已保存。':''}`);}
    }
    return created;

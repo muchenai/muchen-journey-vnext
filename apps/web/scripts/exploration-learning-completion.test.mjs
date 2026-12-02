@@ -168,6 +168,18 @@ test('question documents use a separate authenticated file group without learnin
   assert.equal(find(legacy, node => node.type === 'a').props.href, '/api/learner/exploration?task=task-learning&material=2');
 });
 
+test('reference files show the published names and a download or the original cloud link without auto-loading media', () => {
+  const args = {taskId:task.id, index:1, group:'task', previewMedia:false};
+  const image = ExplorationLearningMaterial({...args, material:{name:'入营路线图.png', type:'image', mime:'image/png', url:''}});
+  assert.match(renderToStaticMarkup(image), /入营路线图\.png/);
+  assert.equal(find(image, node=>node.type==='img'), undefined);
+  assert.equal(find(image, node=>node.type==='a').props.href, '/api/learner/exploration?task=task-learning&material=1&group=task');
+  const href='https://example.test/handbook?section=welcome';
+  const doc = ExplorationLearningMaterial({...args, material:{name:'入营云文档', type:'link', url:href}});
+  assert.match(renderToStaticMarkup(doc), /入营云文档/);
+  assert.equal(find(doc, node=>node.type==='a').props.href, href);
+});
+
 test('question document results retain the configured answer limit and real submission form', () => {
   const tree = ExplorationAssessmentActions({ task: { ...task, completionMode: 'assessment',
     taskFiles: [{ name: '题目.docx', type: 'file' }], minimumAnswerLength: 1, claimed: true },

@@ -45,7 +45,7 @@ def listing(module: Module, request: Request, actor: Actor=Depends(get_learner_a
         KnowledgeFavorite.organization_id==actor.organization_id, KnowledgeFavorite.user_id==actor.id)))
     public = []
     for item in items:
-        row = {key:item[key] for key in ('id','kind','title','description','categoryId','fileName','fileType','mimeType','size','url','createdAt','updatedAt') if key in item}
+        row = {key:item[key] for key in ('id','kind','title','description','categoryId','fileName','fileType','mimeType','poster','size','url','createdAt','updatedAt') if key in item}
         row.update(publisher=item.get('createdBy', {}).get('name', '管理员'), saved=item['id'] in favorites)
         public.append(row)
     return envelope(request, dict(categories=data['categories'], items=public))

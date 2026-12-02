@@ -142,7 +142,7 @@ export function createAcademyStore({ getCurrentUser } = {}) {
     if (!summary) throw new Error('请填写简介');
     if (summary.length > 1200) throw new Error('课程简介不能超过 1200 个字符');
     const minutes = payload.minutes === undefined || payload.minutes === '' ? 20 : Number(payload.minutes);
-    if (!Number.isFinite(minutes) || minutes <= 0) throw new Error('预计学习时长需大于 0 分钟');
+    if (!Number.isFinite(minutes) || minutes <= 0) throw new Error('预计学习时长需大于 0 小时');
     const level = payload.level || '入门';
     if (!LEVELS.includes(level)) throw new Error('请选择入门、进阶或挑战难度');
     return { title, summary, minutes: Math.max(0.1, rounded(minutes)), level };

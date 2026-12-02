@@ -8,6 +8,7 @@ The caller owns the transaction; these SHARE locks last until its commit.
 from datetime import UTC, datetime
 
 from sqlalchemy import select
+from journey_api.account_learning_owner import current_round
 
 from journey_api.models import (
     CompletionCode, ExternalIdentity, IdentitySession, Role, RoleAssignment,
@@ -82,6 +83,10 @@ def authorize_exploration_learner(session, actor):
         return False
     if not _learner_role(session, principal.id, actor.organization_id):
         return False
+    active_round = current_round(session, actor.organization_id, principal.id)
+    if active_round:
+        return (actor.inherited_learner_id == actor.id == active_round.owner_id
+                and _learner_role(session, actor.id, actor.organization_id))
     if actor.id == principal.id:
         return actor.inherited_learner_id is None
     if actor.inherited_learner_id != actor.id:

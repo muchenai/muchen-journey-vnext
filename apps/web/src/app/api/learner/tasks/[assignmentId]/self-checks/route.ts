@@ -1,12 +1,11 @@
-import { cookies } from "next/headers";
-import { apiRequest, ApiRequestError, SESSION_COOKIE } from "@/lib/server/api";
+import { apiRequest, ApiRequestError, hasLearnerRequestIdentity } from "@/lib/server/api";
 import type { AISelfCheckRecord } from "@/app/actions";
 
 export const dynamic = "force-dynamic";
 
 // A read-only route stays independent of Next's serialized server-action queue.
 export async function GET(_request: Request, context: { params: Promise<{ assignmentId: string }> }) {
-  if (!(await cookies()).get(SESSION_COOKIE)?.value) {
+  if (!(await hasLearnerRequestIdentity())) {
     return Response.json({ error: "登录已失效，请重新登录。" }, { status: 401 });
   }
   const { assignmentId } = await context.params;

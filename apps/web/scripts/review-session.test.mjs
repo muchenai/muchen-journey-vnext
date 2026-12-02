@@ -4,13 +4,14 @@ import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
 
-function loadApi(values, fetch) {
+function loadApi(values, fetch, env = {}) {
   const source = readFileSync(new URL('../src/lib/server/api.ts', import.meta.url), 'utf8');
   const code = ts.transpileModule(source, { compilerOptions: { module:ts.ModuleKind.CommonJS, target:ts.ScriptTarget.ES2022 } }).outputText;
   const mod = { exports:{} };
   vm.runInNewContext(code, { module:mod, exports:mod.exports, Headers, URL, fetch,
-    process:{env:{APP_ENV:'local',ALLOW_FIXTURE_IDENTITY:'false',API_INTERNAL_URL:'http://api:8000'}},
+    process:{env:{APP_ENV:'local',ALLOW_FIXTURE_IDENTITY:'false',API_INTERNAL_URL:'http://api:8000',...env}},
     require: name => name === 'next/headers' ? { cookies:async()=>({get:key=>values[key] ? {value:values[key]} : undefined}) }
+      : name === 'next/navigation' ? {redirect: path => {throw new Error(`REDIRECT ${path}`);}}
       : name === '@/lib/auth/cookies' ? { SESSION_COOKIE:'session',CSRF_COOKIE:'csrf',STAFF_SESSION_COOKIE:'staff_session',STAFF_CSRF_COOKIE:'staff_csrf' } : {},
   });
   return mod.exports;
@@ -21,6 +22,39 @@ test('anonymous real Review requests fail as authentication errors, never as fix
   const api = loadApi({}, async()=>{ calls++; });
   await assert.rejects(()=>api.apiRequest('/api/v1/review-admin/reviews','REVIEWER'), e=>e.status===401 && e.code==='UNAUTHENTICATED');
   assert.equal(calls,0);
+});
+
+test('the isolated learner preview reads published data as the seeded learner', async () => {
+  const headers = [];
+  const api = loadApi({staff_session:'admin'}, async (_url, init) => {
+    headers.push(init.headers);
+    return {ok:true,json:async()=>({data:{needs_nickname:false}})};
+  }, {APP_ENV:'local', ALLOW_FIXTURE_IDENTITY:'true', LOCAL_LEARNER_PREVIEW:'true'});
+  assert.equal((await api.learnerPageRequest('/api/v1/me/learner-profile')).needs_nickname, false);
+  assert.equal(headers[0].get('X-Journey-Session-Scope'), 'learner');
+  assert.equal(headers[0].get('X-Fixture-Role'), 'LEARNER');
+  assert.equal(headers[0].has('Cookie'), false);
+});
+
+test('anonymous learner pages still redirect unless local fixture preview is explicitly enabled', async () => {
+  for (const env of [
+    {},
+    {APP_ENV:'local', ALLOW_FIXTURE_IDENTITY:'true'},
+    {APP_ENV:'local', LOCAL_LEARNER_PREVIEW:'true'},
+    {APP_ENV:'production', ALLOW_FIXTURE_IDENTITY:'true', LOCAL_LEARNER_PREVIEW:'true'},
+  ]) {
+    const api = loadApi({staff_session:'admin'}, () => assert.fail('unexpected API request'), env);
+    await assert.rejects(() => api.learnerPageRequest('/api/v1/me/learner-profile'), /REDIRECT .*LEARNER_SESSION_EXPIRED/);
+  }
+});
+
+test('an expired learner cookie in the local preview still requires a new login', async () => {
+  const api = loadApi({session:'expired',staff_session:'admin'}, async (_url, init) => {
+    assert.equal(init.headers.get('Cookie'), 'session=expired');
+    assert.equal(init.headers.has('X-Fixture-Role'), false);
+    return {ok:false,status:401,headers:new Headers(),json:async()=>({error:{code:'UNAUTHENTICATED',message:'expired'}})};
+  }, {APP_ENV:'local', ALLOW_FIXTURE_IDENTITY:'true', LOCAL_LEARNER_PREVIEW:'true'});
+  await assert.rejects(() => api.learnerPageRequest('/api/v1/me/learner-profile'), /REDIRECT .*LEARNER_SESSION_EXPIRED/);
 });
 
 test('real reviewer and operator requests forward only the signed session and CSRF', async () => {

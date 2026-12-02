@@ -54,8 +54,11 @@ def provision_learner(session: Session, identity: ExternalIdentity | None, *,
                                    user_id=user.id, role=Role.LEARNER))
     # Any existing journey, including a completed/cancelled one, is preserved.
     # Login is never an instruction to reset or replace learning history.
+    from journey_api.account_learning_owner import current_round
+    active_round = current_round(session, organization_id, user.id)
+    learning_owner = active_round.owner_id if active_round else user.id
     enrollment = session.scalar(select(Enrollment).where(
-        Enrollment.organization_id == organization_id, Enrollment.learner_id == user.id,
+        Enrollment.organization_id == organization_id, Enrollment.learner_id == learning_owner,
         Enrollment.novice_task_id.is_(None)))
     if enrollment is None:
         settings = get_settings()
@@ -78,7 +81,7 @@ def provision_learner(session: Session, identity: ExternalIdentity | None, *,
         if reviewer is None or journey is None:
             raise ApiError(503, "LEARNER_LOGIN_NOT_CONFIGURED", "默认学习旅程或审核人尚未配置。")
         enrollment = Enrollment(id=uuid.uuid4(), organization_id=organization_id,
-            learner_id=user.id, reviewer_id=reviewer, journey_version_id=journey.id,
+            learner_id=learning_owner, reviewer_id=reviewer, journey_version_id=journey.id,
             review_assignment_mode="SHARED" if pool else "ASSIGNED",
             status=EnrollmentStatus.ACTIVE, revision=1)
         session.add(enrollment)

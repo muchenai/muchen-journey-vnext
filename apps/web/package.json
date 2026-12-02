@@ -27,7 +27,7 @@
     "typescript": "^5"
   },
   "overrides": {
-    "minimatch": "11.0.3",
+    "minimatch": "11.0.10",
     "js-yaml": "4.3.2",
     "nanoid": "3.3.18",
     "postcss": "8.5.23",

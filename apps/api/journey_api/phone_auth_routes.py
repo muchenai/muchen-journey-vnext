@@ -14,6 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from journey_api.auth import Actor, TEMPORARY_IDENTITY_PROVIDERS, get_actor, require_role
+from journey_api.account_learning_owner import archived_owner, current_principal, current_round
 from journey_api.config import get_settings
 from journey_api.db import get_db
 from journey_api.errors import ApiError
@@ -28,6 +29,7 @@ from journey_api.identity import (
 from journey_api.learner_oauth import lock_learner_organization, provision_learner
 from journey_api.learner_phone import remember_verified_phone
 from journey_api.models import (
+    AccountLearningRound,
     AuditEntry,
     Assignment,
     AssignmentStatus,
@@ -647,7 +649,7 @@ def get_completion_code(
     enrollment = session.scalar(
         select(Enrollment)
         .where(
-            Enrollment.learner_id == actor.id,
+            Enrollment.learner_id == actor.learner_record_id,
             Enrollment.novice_task_id.is_(None),
             Enrollment.organization_id == actor.organization_id,
         )
@@ -667,7 +669,7 @@ def get_completion_code(
             {"status": "LOCKED", "completed": completed, "total": total, "code": None},
         )
     row = session.scalar(
-        select(CompletionCode).where(CompletionCode.user_id == actor.id).with_for_update()
+        select(CompletionCode).where(CompletionCode.user_id == actor.learner_record_id).with_for_update()
     )
     if row is not None and row.used_at is not None:
         return envelope(request, {"status": "MIGRATED", "code": None})
@@ -677,7 +679,7 @@ def get_completion_code(
         row = CompletionCode(
             id=uuid.uuid4(),
             organization_id=actor.organization_id,
-            user_id=actor.id,
+            user_id=actor.learner_record_id,
             code_hash=credential_hash(settings.session_secret, "completion-code", raw_code),
             code_ciphertext=encrypt_completion_code(raw_code),
             code_hint=raw_code[-4:],
@@ -728,14 +730,27 @@ def migrate_completion_code(
         raise ApiError(409, "COMPLETION_CODE_USED", "该探索营毕业码已经使用。")
     if row.organization_id != actor.organization_id:
         raise ApiError(404, "COMPLETION_CODE_INVALID", "探索营毕业码无效或已过期。")
-    if session.scalar(select(CompletionCode.id).where(
+    target_round = current_round(session, actor.organization_id, actor.id)
+    if target_round is None and session.scalar(select(CompletionCode.id).where(
         CompletionCode.migrated_to_user_id == actor.id,
         CompletionCode.used_at.is_not(None),
-    )) is not None:
+    ).limit(1)) is not None:
         raise ApiError(409, "TARGET_ACCOUNT_HAS_PROGRESS", "公司飞书账号已有迁入的学习记录，请联系管理员合并。")
-    source_user_id = row.user_id
+    source_owner = row.user_id
+    target_owner = target_round.owner_id if target_round else actor.id
+    source_user_id = current_principal(session, actor.organization_id, source_owner) or source_owner
     if source_user_id == actor.id:
         raise ApiError(409, "COMPLETION_CODE_SAME_ACCOUNT", "当前账号无需迁移。")
+    source_user = session.scalar(select(User).where(User.id == source_user_id,
+        User.organization_id == actor.organization_id).with_for_update())
+    if (source_user is None or source_user.status != UserStatus.ACTIVE
+            or session.scalar(select(archived_owner(actor.organization_id, source_owner)))):
+        raise ApiError(409, "COMPLETION_CODE_SOURCE_INVALID", "毕业码所属学习档案已失效。")
+    source_round = current_round(session, actor.organization_id, source_user_id)
+    if target_round:
+        from journey_api.account_reset_progress import progress_plan
+        if any(section["count"] for section in progress_plan(session, actor.organization_id, actor.id).sections):
+            raise ApiError(409, "TARGET_ACCOUNT_HAS_PROGRESS", "公司飞书账号已有学习记录，请联系管理员合并。")
     temporary_identities = session.scalars(
         select(ExternalIdentity).where(
             ExternalIdentity.user_id == source_user_id,
@@ -747,23 +762,23 @@ def migrate_completion_code(
         raise ApiError(409, "COMPLETION_CODE_SOURCE_INVALID", "毕业码对应的临时账号不可迁移。")
     source_enrollment = session.scalar(
         select(Enrollment).where(
-            Enrollment.learner_id == source_user_id,
+            Enrollment.learner_id == source_owner,
             Enrollment.novice_task_id.is_(None),
             Enrollment.organization_id == actor.organization_id,
         ).with_for_update()
     )
     target_enrollment = session.scalar(
         select(Enrollment).where(
-            Enrollment.learner_id == actor.id,
+            Enrollment.learner_id == target_owner,
             Enrollment.novice_task_id.is_(None),
             Enrollment.organization_id == actor.organization_id,
         ).with_for_update()
     )
     from journey_api.exploration_models import ExplorationWork
     dynamic_source = session.scalar(select(ExplorationWork.assignment_id).where(
-        ExplorationWork.organization_id == actor.organization_id, ExplorationWork.user_id == source_user_id).limit(1))
+        ExplorationWork.organization_id == actor.organization_id, ExplorationWork.user_id == source_owner).limit(1))
     dynamic_target = session.scalar(select(ExplorationWork.assignment_id).where(
-        ExplorationWork.organization_id == actor.organization_id, ExplorationWork.user_id == actor.id).limit(1))
+        ExplorationWork.organization_id == actor.organization_id, ExplorationWork.user_id == target_owner).limit(1))
     if dynamic_target:
         raise ApiError(409, "TARGET_ACCOUNT_HAS_PROGRESS", "公司飞书账号已有学习记录，请联系管理员合并。")
     if source_enrollment is None and dynamic_source is None:
@@ -801,10 +816,6 @@ def migrate_completion_code(
     ):
         raise ApiError(401, "UNAUTHENTICATED", "当前飞书会话无效，请重新登录。")
 
-    source_user = session.scalar(select(User).where(User.id == source_user_id).with_for_update())
-    if source_user is None or source_user.organization_id != actor.organization_id or source_user.status != UserStatus.ACTIVE:
-        raise ApiError(409, "COMPLETION_CODE_SOURCE_INVALID", "毕业码对应的账号不可迁移。")
-
     # Keep corporate identity, sessions, roles and review assignments unchanged.
     # The consumed code is the durable ownership link to immutable learner facts.
     now = utc_now()
@@ -818,6 +829,14 @@ def migrate_completion_code(
     )) is not None:
         raise ApiError(409, "COMPLETION_CODE_SOURCE_INVALID", "毕业码来源必须是尚未绑定企业身份的临时学员账号。")
     source_user.display_name = target_user.display_name
+    if source_round or target_round:
+        for active_round in (source_round, target_round):
+            if active_round:
+                active_round.ended_at = now
+        session.flush()
+        session.add(AccountLearningRound(organization_id=actor.organization_id, principal_id=actor.id,
+            previous_owner_id=target_owner, owner_id=source_owner))
+        session.get(User, source_owner).display_name = target_user.display_name
     source_user.status = UserStatus.DISABLED
     for phone_session in session.scalars(select(IdentitySession).where(
         IdentitySession.user_id == source_user_id,
@@ -848,7 +867,7 @@ def migrate_completion_code(
     )
     session.commit()
     migrated_tasks = session.scalar(select(func.count(ExplorationWork.assignment_id)).where(
-        ExplorationWork.organization_id == actor.organization_id, ExplorationWork.user_id == source_user_id)) or 0
+        ExplorationWork.organization_id == actor.organization_id, ExplorationWork.user_id == source_owner)) or 0
     if source_enrollment:
         migrated_tasks += session.scalar(select(func.count(Assignment.id)).where(Assignment.enrollment_id == source_enrollment.id)) or 0
     return envelope(request, {"status": "MIGRATED", "migrated_tasks": migrated_tasks})

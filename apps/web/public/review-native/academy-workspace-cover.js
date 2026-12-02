@@ -1,6 +1,10 @@
 import { escapeHtml as e } from './core.js?v=20261030-member-action-spacing';
 import { uploadAcademyAsset } from './academy-upload.js';
+import { captureVideoFrame, chooseVideoFrame, frameTime } from './video-frame.js';
+import { cropCoverImage } from './cover-crop.js';
 import { showFieldError } from './field-feedback.js';
+
+const cropOptions = { defaultRatio: '16:9', maxDimension: 1920, maxDataUrlLength: 2_000_000 };
 
 function preview(course) {
   const images = course.materials.filter(item => item.kind === 'image');
@@ -31,9 +35,10 @@ export function renderCourseCover(editor) {
   const framePicker = frameSource ? `<div class="aw-frame-picker">
     <label class="ac-field"><span>截帧视频</span><select data-aw-frame-source>${materialOptions(videos,frameSource.id)}</select></label>
     <video data-aw-frame-video controls playsinline muted preload="auto" aria-label="选择课程封面画面"></video>
-    <div class="aw-cover-actions"><button type="button" class="ac-btn ac-btn-primary" data-aw-frame-use disabled>使用当前画面</button>
+    <label class="ac-field">拖动选帧 <output data-frame-time>0:00.0</output><input type="range" min="0" max="0" step="0.05" value="0" disabled data-frame-slider></label>
+    <div class="aw-cover-actions"><button type="button" class="ac-btn ac-btn-primary" data-aw-frame-use disabled>裁剪此帧</button>
       <button type="button" class="ac-btn ac-btn-secondary" data-aw-frame-cancel>取消截帧</button>
-      <small class="ac-muted">拖动视频进度条，停在想用作封面的画面。</small></div>
+      <small class="ac-muted">先拖动进度条选帧，再裁剪封面。</small></div>
   </div>` : '';
   return `<section class="aw-section aw-course-cover"><h2>课程封面</h2>
     <div class="aw-cover-layout"><div class="aw-cover-preview">
@@ -42,44 +47,14 @@ export function renderCourseCover(editor) {
       <span data-aw-preview-placeholder ${current.image || current.video ? 'hidden' : ''}>${current.image || current.video ? '封面预览暂不可用' : '学院默认封面'}</span></div>
       <div class="aw-cover-settings"><p class="ac-muted">${e(current.caption)}</p>
         ${imageSelect}<div class="aw-cover-actions"><button type="button" class="ac-btn ac-btn-secondary" data-aw-cover-upload>上传封面图</button>
+        <button type="button" class="ac-btn ac-btn-secondary" data-local-frame>本地视频选帧并裁剪</button>
+        <input type="file" accept="video/*,.mov,.m4v" hidden data-local-frame-file>
         <input type="file" accept=".png,.jpg,.jpeg,.webp,.gif" data-aw-cover-file hidden>
-        ${videos.length && !frameSource ? '<button type="button" class="ac-btn ac-btn-secondary" data-aw-open-frames>从视频截帧</button>' : ''}
+        ${videos.length && !frameSource ? '<button type="button" class="ac-btn ac-btn-secondary" data-aw-open-frames>从课程视频选帧</button>' : ''}
+        ${current.image ? '<button type="button" class="ac-btn ac-btn-secondary" data-aw-cover-crop>裁剪当前封面</button>' : ''}
         ${course.cover ? '<button type="button" class="ac-btn ac-btn-ghost" data-aw-cover-auto>恢复自动封面</button>' : ''}</div>
       </div></div>${framePicker}
     </section>`;
-}
-
-async function verifyImage(file) {
-  if (!/\.(png|jpe?g|webp|gif)$/i.test(file.name)) throw new Error('请上传 JPG、PNG、WebP 或 GIF 图片。');
-  const url = URL.createObjectURL(file);
-  try {
-    const image = new Image();
-    image.src = url;
-    await image.decode();
-  } catch {
-    throw new Error('无法读取这张图片，请重新选择。');
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
-function captureFrame(video) {
-  if (video.seeking || video.readyState < 2 || !video.videoWidth) throw new Error('请等画面加载完成后再截取。');
-  video.pause();
-  const scale = Math.min(1,1280 / Math.max(video.videoWidth,video.videoHeight));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1,Math.round(video.videoWidth * scale));
-  canvas.height = Math.max(1,Math.round(video.videoHeight * scale));
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('当前浏览器无法生成视频截图，请上传封面图。');
-  context.drawImage(video,0,0,canvas.width,canvas.height);
-  return new Promise((resolve,reject) => {
-    try {
-      canvas.toBlob(blob => blob ? resolve(new File([blob],'视频封面.jpg',{type:'image/jpeg'})) : reject(new Error('未能生成截图，请重试。')), 'image/jpeg', 0.9);
-    } catch {
-      reject(new Error('视频来源限制了截图，请单独上传封面图。'));
-    }
-  });
 }
 
 export function bindCourseCover(form,editor,{work,redraw}) {
@@ -110,19 +85,42 @@ export function bindCourseCover(form,editor,{work,redraw}) {
     editor.coverTime = 0;
     redraw();
   }
-  function upload(fileOrFrame,verify) {
-    void work(async () => {
-      const file = await fileOrFrame;
-      if (verify) await verifyImage(file);
-      const image = await uploadAcademyAsset(file);
-      editor.course.cover = {assetId:image.assetId};
-      closePicker();
-    },undefined,{selector:verify ? '[data-aw-cover-upload]' : '[data-aw-frame-source]'});
+  async function editCover(selector, selectCrop) {
+    try {
+      const jpeg = await selectCrop();
+      if (!jpeg || !form.isConnected) return;
+      await work(async () => {
+        const bytes = Uint8Array.from(atob(jpeg.split(',')[1]), c => c.charCodeAt(0));
+        const file = new File([bytes], '课程封面.jpg', {type:'image/jpeg'});
+        const image = await uploadAcademyAsset(file);
+        editor.course.cover = {assetId:image.assetId};
+        closePicker();
+      },undefined,{selector});
+    } catch (error) {
+      if (form.isConnected) showFieldError(find(selector),error.message || '封面裁剪失败，请重试。');
+    }
   }
+  const frameFile = find('[data-local-frame-file]');
+  find('[data-local-frame]').onclick = () => frameFile.click();
+  frameFile.onchange = () => {
+    const file = frameFile.files[0];
+    frameFile.value = '';
+    if (file) return editCover('[data-local-frame]', () => chooseVideoFrame(file,cropOptions));
+  };
   const input = find('[data-aw-cover-file]');
   find('[data-aw-cover-upload]').onclick = () => input.click();
-  input.onchange = () => { if (input.files[0]) upload(input.files[0],true); };
-  find('[data-aw-cover-image]')?.addEventListener('change',event => changeCover({materialId:event.target.value}));
+  input.onchange = () => {
+    const file = input.files[0];
+    input.value = '';
+    if (file) return editCover('[data-aw-cover-upload]', () => cropCoverImage(file,cropOptions));
+  };
+  find('[data-aw-cover-crop]')?.addEventListener('click',() =>
+    editCover('[data-aw-cover-crop]', () => cropCoverImage(preview(editor.course).image,cropOptions)));
+  find('[data-aw-cover-image]')?.addEventListener('change',event => {
+    const selected = editor.course.materials.find(item => item.id === event.target.value && item.kind === 'image');
+    event.target.value = editor.course.cover?.materialId || '';
+    if (selected) return editCover('[data-aw-cover-image]', () => cropCoverImage(selected.url,cropOptions));
+  });
   find('[data-aw-cover-auto]')?.addEventListener('click',() => changeCover(null));
   find('[data-aw-open-frames]')?.addEventListener('click',() => chooseVideo(editor.course.materials.find(item => item.kind === 'video').id));
   find('[data-aw-frame-cancel]')?.addEventListener('click',() => { closePicker(); redraw(); });
@@ -134,10 +132,20 @@ export function bindCourseCover(form,editor,{work,redraw}) {
   find('[data-aw-frame-source]').onchange = event => chooseVideo(event.target.value);
   const url = new URL(source.url,location.origin);
   if (url.origin !== location.origin) player.crossOrigin = 'anonymous';
+  const slider = find('[data-frame-slider]');
+  slider.oninput = () => { player.pause(); player.currentTime = Number(slider.value); };
   player.onloadedmetadata = () => {
+    if (Number.isFinite(player.duration)) {
+      slider.max = String(Math.max(0,player.duration - 0.001));
+      slider.disabled = false;
+    }
     if (editor.coverTime > 0 && Number.isFinite(player.duration)) player.currentTime = Math.min(editor.coverTime,player.duration);
   };
-  player.ontimeupdate = () => { editor.coverTime = player.currentTime; };
+  player.ontimeupdate = () => {
+    editor.coverTime = player.currentTime;
+    slider.value = String(player.currentTime);
+    find('[data-frame-time]').value = frameTime(player.currentTime);
+  };
   const updateButton = () => { button.disabled = player.seeking || player.readyState < 2; };
   player.onloadeddata = player.onseeked = player.onseeking = updateButton;
   player.onerror = () => {
@@ -145,8 +153,8 @@ export function bindCourseCover(form,editor,{work,redraw}) {
     showFieldError(find('[data-aw-frame-source]'),'未能读取视频画面。请检查视频地址及截图权限，或单独上传封面图。',{focus:false});
   };
   player.src = url.href;
-  button.onclick = () => {
-    try { upload(captureFrame(player),false); }
-    catch (error) { showFieldError(button,error.message); }
-  };
+  button.onclick = () => editCover('[data-aw-frame-use]',async () => {
+    player.pause();
+    return cropCoverImage(await captureVideoFrame(player),cropOptions);
+  });
 }

@@ -95,6 +95,22 @@ test("learning footer contains one completion button while material progress and
   await Promise.resolve();
 });
 
+test("an unclaimed reading task with reference files can complete without any opened materials or answers", async () => {
+  const completions = [];
+  const h = harness("ExplorationLearningActions.tsx", "ExplorationLearningActions", {
+    ...learningProps, task: {...task, claimed:false, assignmentId:null, answer:"", taskFiles:[{name:"入营手册.pdf", type:"file"}]},
+    onComplete: async confirmed => { completions.push(confirmed); return true; },
+  });
+  const body = h.render();
+  assert.equal(all(body, node => ["textarea","input"].includes(node.type)).length, 0);
+  assert.equal(h.portals.length, 1);
+  assert.equal(h.portals[0].children.props.children, "完成任务");
+  assert.equal(h.portals[0].children.props.disabled, false);
+  h.portals[0].children.props.onClick();
+  assert.deepEqual(completions, [false]);
+  await Promise.resolve();
+});
+
 test("signout acknowledgement remains in the scrollable body and gates the footer action", () => {
   const completions = [];
   const h = harness("ExplorationLearningActions.tsx", "ExplorationLearningActions", {

@@ -81,9 +81,9 @@ def publish(exploration, mode='learning', *, legacy_empty_requirements=False, **
             session.get(TaskDefinition, uuid.UUID(task_id)).stable_key = 'EXPLORATION-DYNAMIC-20261117-' + task_id
             profile = session.get(ReviewAdminTask, uuid.UUID(task_id))
             profile.content = {**profile.content, 'requirements': []}
-    resources = [*content['materials'], *(content.get('taskFiles', []) if mode == 'assessment' else [])]
+    resources = [*content['materials'], *(content.get('taskFiles', []) if mode != 'checkin' else [])]
     links = [item['url'] for item in resources if item['type'] == 'link']
-    if mode == 'assessment' and content.get('assessmentUrl'):
+    if (mode == 'assessment' or mode == 'learning' and content.get('taskFiles')) and content.get('assessmentUrl'):
         links.append(content['assessmentUrl'])
     live = assert_ok(post(staff, f'review-admin/tasks/{task_id}/publish', dict(expected_revision=draft['revision'],
         reviewed_by=str(author), verified_material_urls=list(dict.fromkeys(links)))))
@@ -180,6 +180,7 @@ def test_assessment_real_review_return_and_resubmit(exploration):
 def test_unpublished_draft_is_hidden_and_restore_uses_published_order(exploration):
     staff, learner, _ = exploration
     task_id, live, content = publish(exploration)
+    assert live['learnerHallCamp'] == 'exploration'
     claimed = assert_ok(command(learner, read(learner, task_id), 'claim'))
     content.update(title='尚未发布的课程标题', order=1)
     draft = assert_ok(staff[0].put('/api/v1/review-admin/tasks/' + task_id, headers={'X-CSRF-Token': staff[1]},
@@ -187,8 +188,10 @@ def test_unpublished_draft_is_hidden_and_restore_uses_published_order(exploratio
     assert read(learner, task_id)['title'] == '动态探索营课程'
     old_order = claimed['order']
     archived = assert_ok(post(staff, f'review-admin/tasks/{task_id}/archive', dict(expected_revision=draft['revision'], archived=True)))
+    assert archived['learnerHallCamp'] is None
     assert read(learner, task_id)['assignmentId'] == claimed['assignmentId']
     restored = assert_ok(post(staff, f'review-admin/tasks/{task_id}/archive', dict(expected_revision=archived['revision'], archived=False)))
+    assert restored['learnerHallCamp'] == 'exploration'
     assert restored['publishedOrder'] == old_order
     assert_ok(post(staff, f'review-admin/tasks/{task_id}/delete', dict(expected_revision=restored['revision'])))
     assert learner[0].get('/api/v1/me/exploration', params={'command':'learnerTask','taskId':task_id}).status_code == 404

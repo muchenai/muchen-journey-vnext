@@ -1,15 +1,15 @@
 {
   "schema_version": 4,
-  "base_candidate": "ae089fa08f256cd59293d77b71a60b3cb204a567",
-  "base_release": "/srv/journey-next-production/canary/releases/ae089fa08f256cd59293d77b71a60b3cb204a567-course-workspace",
+  "base_candidate": "49eaf7eb4ee93b11b99aff519a2f59e283f3c636",
+  "base_release": "/srv/journey-next-production/canary/releases/49eaf7eb4ee93b11b99aff519a2f59e283f3c636-course-workspace",
   "database": "journey_next_canary_20260901_c72fea5",
   "migrations": {
     "from": "0065_submit_completion_source",
-    "to": "0065_submit_completion_source"
+    "to": "0072_academy_homework_notices"
   },
   "images": {
     "dbrestore": "ghcr.io/muchenai/muchen-journey-vnext-dbrestore@sha256:1517ffbd8fdf7c4946535604bfa8df5299456b7749e5396c0edcbb345fe76d6a"
   },
   "old_images": {},
-  "base_web_candidate": "ae089fa08f256cd59293d77b71a60b3cb204a567"
+  "base_web_candidate": "49eaf7eb4ee93b11b99aff519a2f59e283f3c636"
 }

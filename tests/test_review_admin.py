@@ -143,6 +143,7 @@ def test_task_draft_publish_and_archive_use_real_version():
     assert c.put(f'/api/v1/review-admin/tasks/{task_id}',headers=REVIEWER_HEADERS,json={**body,'content':{**content(),'difficulty':'挑战'}}).status_code==403
     draft=assert_ok(c.put(f'/api/v1/review-admin/tasks/{task_id}',headers=OPERATOR_HEADERS,json=body))
     assert draft['revision']==1 and draft['status']=='draft'
+    assert draft['learnerHallCamp'] is None
     assert c.put(f'/api/v1/review-admin/tasks/{task_id}',headers=OPERATOR_HEADERS,json=body).status_code==409
     assert c.post(f'/api/v1/review-admin/tasks/{task_id}/publish',headers={**OPERATOR_HEADERS,'Idempotency-Key':str(uuid.uuid4())},json={
         'expected_revision':1,'reviewed_by':str(REVIEWER_ID),'verified_material_urls':['https://example.com/material']}).status_code==403
@@ -154,12 +155,17 @@ def test_task_draft_publish_and_archive_use_real_version():
     from journey_api.seed import ORGANIZATION_ID
     boss=administrator(create_linked_reviewer('版本发布审批测试'),ORGANIZATION_ID,'super_admin')
     assert_ok(decision(boss,request_for(boss,task_id)))
-    published=next(t for t in assert_ok(c.get('/api/v1/review-admin/tasks',headers=OPERATOR_HEADERS))['items'] if t['id']==task_id)
+    tasks=assert_ok(c.get('/api/v1/review-admin/tasks',headers=OPERATOR_HEADERS))['items']
+    assert next(t for t in tasks if t['stableKey']=='TSK-001')['learnerHallCamp'] is None
+    published=next(t for t in tasks if t['id']==task_id)
     assert published['version']==1 and published['status']=='published'
+    assert published['learnerHallCamp']=='novice'
     archived=assert_ok(c.post(f'/api/v1/review-admin/tasks/{task_id}/archive',headers=OPERATOR_HEADERS,json={'expected_revision':1,'archived':True}))
     assert archived['status']=='archived' and archived['versionId']==published['versionId']
+    assert archived['learnerHallCamp'] is None
     restored=assert_ok(c.post(f'/api/v1/review-admin/tasks/{task_id}/archive',headers=OPERATOR_HEADERS,json={'expected_revision':2,'archived':False}))
     assert restored['status']=='published'
+    assert restored['learnerHallCamp']=='novice'
 
 
 def test_learner_cannot_read_admin_data_or_save_certification():

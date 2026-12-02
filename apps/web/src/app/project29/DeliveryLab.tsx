@@ -135,7 +135,7 @@ export function DeliveryLab({ identity, session, onChange, query, onClearSearch 
         <p>担任交付负责人，在合成项目中完成需求、生产、质检与验收。<br />不是走完流程，而是留下每一次判断的依据。</p>
       </div>
       <div className="delivery-lab-hero-meta">
-        <span className="module-tag">挑战</span><span>90 分钟</span><span>NPC 最终审核（待接入）</span>
+        <span className="module-tag">挑战</span><span>1.5 小时</span><span>NPC 最终审核（待接入）</span>
         <div><strong>150 <small>XP</small></strong><i /><strong>15 <small>徽章点</small></strong></div>
         <small>预期奖励，仅展示，不实际发放</small>
       </div>
