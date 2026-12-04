@@ -1,12 +1,13 @@
 # Journey 经验兑换公司积分
 
-学员在个人主页兑换时，Journey 以现有飞书应用身份把申请写入「journey积分管理」。每笔使用唯一兑换单号。沿用 Journey 的比例，每 10 经验兑换 1 积分。正式积分余额与发放凭证由公司的积分系统维护。
+学员在个人主页兑换时，Journey 通过配置的飞书机器人把申请写入「journey积分管理」。每笔使用唯一兑换单号。沿用 Journey 的比例，每 10 经验兑换 1 积分。正式积分余额与发放凭证由公司的积分系统维护。
 
 ## 飞书负责人
 
-1. 在 Journey 企业自建应用的「权限管理」中确认应用身份拥有多维表格的**查询记录**和**新增记录**权限。新增的权限随应用版本发布生效。
-2. 在多维表格的文档权限中加入该应用，允许它在「journey积分管理」查看所有兑换行的下列八个字段并新增记录。若公司 Base 开启高级权限，请为应用分配范围限于目标数据表的角色。
+1. 在写表机器人 Muchen Journey 的「权限管理」中确认应用身份拥有多维表格的**查询记录**（`base:record:retrieve`）和**新增记录**（`base:record:create`）权限。新增的权限随应用版本发布生效。
+2. 请表格所有者在多维表格的文档权限中加入该应用，允许它在「journey积分管理」查看所有兑换行的下列八个字段并新增记录。启用高级权限时，为应用或包含它的群组分配范围限于这张数据表的自定义角色。飞书返回 `1254302` 时，核查该角色的成员、数据表及记录访问范围。[飞书多维表格权限说明](https://open.feishu.cn/document/docs/bitable-v1/faq?lang=zh-CN)
 3. 交给运维该多维表格的 `app_token` 和目标数据表的 `table_id`。地址为 `/base/…` 时，多维表格标识在路径中。地址为 `/wiki/…` 时，由有权限的身份调用「获取知识空间节点信息」，取类型为 `bitable` 的 `obj_token`。服务端保存此标识后，日常兑换直接访问数据表。[飞书官方获取方法](https://aily.feishu.cn/hc/1u7kleqg_p28dke0s)
+4. 登录和写表使用不同应用时，确认它们属于同一企业且可通过统一用户标识关联，各自具备读取目标员工基本信息的权限和通讯录可见范围。Journey 用登录应用查出员工的 `union_id`，再用写表机器人查出该员工在机器人下的 `open_id`。核对失败时，学员保留全部可用经验。[飞书用户标识说明](https://open.feishu.cn/document/platform-overveiw/basic-concepts/user-identity-introduction/introduction)
 
 | 字段 | 类型 | 约定 |
 | --- | --- | --- |
@@ -28,7 +29,7 @@ Journey 会定期读取原记录。待入账期间预留经验，确认到账后
 ## Journey 运维
 
 1. 在正式发布流程中将数据库从 `0072_academy_homework_notices` 升至 `0073_mall_exchange_delivery`，部署匹配的 API 和学员端。使用公司现有的 OAuth 应用凭据、组织和通讯录同步配置。
-2. 设置服务端环境变量 `FEISHU_MALL_BASE_TOKEN`、`FEISHU_MALL_TABLE_ID`。启用前，先在测试表用同一飞书应用联调写表、公司记账回写、重复兑换请求及失败退回。
+2. 为写表机器人单独设置服务端环境变量 `FEISHU_MALL_APP_ID`、`FEISHU_MALL_APP_SECRET`，并配置 `FEISHU_MALL_BASE_TOKEN`、`FEISHU_MALL_TABLE_ID`。登录应用继续使用原有登录凭据。启用前，先在测试表用指定的写表机器人联调员工匹配、公司记账回写、重复兑换请求及失败退回。
 3. 确认公司积分系统已接入后，由数据库部署账号执行以下授权，再置 `FEISHU_MALL_EXCHANGE_ENABLED=true` 并重新加载 API 服务。API 自带兑换处理线程，多实例通过数据库行锁领取订单。生产应用继续使用 `APP_ENV=production`。
 
 ```sql

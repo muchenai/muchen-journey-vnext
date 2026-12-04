@@ -20,14 +20,28 @@ from test_profile_mall_exchange import HISTORY, WALLET, company, data, exchange
 
 def test_company_exchange_reaches_one_feishu_row_and_credits_only_after_settlement(company, monkeypatch):
     settings = SimpleNamespace(app_env="production", feishu_mall_exchange_enabled=True,
-        feishu_learner_organization_id=company["org"], feishu_app_id="testApp",
+        feishu_learner_organization_id=company["org"], feishu_app_id="testApp", feishu_mall_app_id="pointsBot",
         identity_subject_secret=uuid4().hex, feishu_mall_base_token="testBase", feishu_mall_table_id="tblTest")
     for module in (novice_economy, mall_exchange_delivery, feishu_mall_exchange):
         monkeypatch.setattr(module, "get_settings", lambda: settings)
     posted = Event()
+    login_open_id = "ou_" + uuid4().hex
+    writer_open_id = "ou_" + uuid4().hex
+    union_id = "on_" + uuid4().hex
+
+    class LoginDirectory:
+        def app_data(self, path, params):
+            assert (path, params) == (f"/contact/v3/users/{login_open_id}", {"user_id_type": "open_id"})
+            return {"user": {"open_id": login_open_id, "union_id": union_id}}
 
     class TestTable(Table):
+        matching_employee = False
+
         def app_data(self, path, params, **kwargs):
+            if path.startswith("/contact/"):
+                assert (path, params, kwargs) == (f"/contact/v3/users/{union_id}", {"user_id_type": "union_id"}, {})
+                return {"user": {"open_id": writer_open_id,
+                                 "union_id": union_id if self.matching_employee else "on_someone_else"}}
             try:
                 return super().app_data(path, params, **kwargs)
             finally:
@@ -36,18 +50,25 @@ def test_company_exchange_reaches_one_feishu_row_and_credits_only_after_settleme
 
     table = TestTable()
     table.timeout_after_create = True
-    monkeypatch.setattr(feishu_mall_exchange, "get_directory", lambda: table)
+    monkeypatch.setattr(feishu_mall_exchange, "get_directory", LoginDirectory)
+    monkeypatch.setattr(feishu_mall_exchange, "get_mall_gateway", lambda settings: table)
 
-    open_id = "ou_" + uuid4().hex
     with SessionLocal.begin() as session:
         login = session.scalars(select(ExternalIdentity).where(
             ExternalIdentity.user_id == company["id"], ExternalIdentity.provider == "FEISHU")).one()
-        login.subject = credential_hash(settings.identity_subject_secret, "external:FEISHU:testApp", open_id)
-        for member_id in ("ou_another_member", open_id):
+        login.subject = credential_hash(settings.identity_subject_secret, "external:FEISHU:testApp", login_open_id)
+        for member_id in ("ou_another_member", login_open_id):
             session.add(DirectoryMember(organization_id=company["org"], app_id=settings.feishu_app_id,
                 open_id=member_id, search_name="同名员工", profile={"name": "同名员工"}))
 
     request_key = uuid4().hex
+    previous_wallet = data(company["client"].get(WALLET))
+    rejected = exchange(company, 3, request_key)
+    assert rejected.status_code == 409 and rejected.json()["error"]["code"] == "MALL_EXCHANGE_MEMBER_UNAVAILABLE"
+    assert data(company["client"].get(WALLET)) == previous_wallet
+    assert data(company["client"].get(HISTORY, params={"kind": "mall_exchange"}))["total"] == 0
+    assert not table.searches and not table.creates
+    table.matching_employee = True
     order = data(exchange(company, 3, request_key))
     assert order["settlementStatus"] == "pending"
     assert order["wallet"]["availableXp"] == 75 and order["wallet"]["reservedXp"] == 30
@@ -62,7 +83,7 @@ def test_company_exchange_reaches_one_feishu_row_and_credits_only_after_settleme
     assert len(table.rows) == len(table.creates) == 1
     fields = table.rows[0]["fields"]
     assert fields["兑换单号"] == table.creates[0][0] == order["id"]
-    assert fields["兑换员工"] == [{"id": open_id}]
+    assert fields["兑换员工"] == [{"id": writer_open_id}]
     assert fields["消耗经验"] == 30 and fields["兑换积分"] == 3
     assert fields["到账状态"] == "待入账"
     assert data(company["client"].get(WALLET)) == order["wallet"]

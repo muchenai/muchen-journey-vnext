@@ -17,6 +17,10 @@ logger = logging.getLogger(__name__)
 def target_hash(settings):
     identifiers = [settings.feishu_app_id, str(settings.feishu_learner_organization_id),
                    settings.feishu_mall_base_token, settings.feishu_mall_table_id]
+    # Existing orders store an open_id from the login application. Only a different
+    # writer needs an additional binding, since its open_ids have a different scope.
+    if settings.feishu_mall_app_id and settings.feishu_mall_app_id != settings.feishu_app_id:
+        identifiers.extend(["writer_open_id", settings.feishu_mall_app_id])
     return hashlib.sha256("\0".join(identifiers).encode()).hexdigest()
 
 

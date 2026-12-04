@@ -1,7 +1,4 @@
-"""Company directory through the same tenant application used by OAuth.
-
-Only minimal profiles are returned. App tokens never leave this process.
-"""
+"""Tenant-authorized Feishu clients and the company OAuth application's directory."""
 import json
 import logging
 import time
@@ -20,13 +17,20 @@ class NoRedirect(request.HTTPRedirectHandler):
         return None
 
 
-class FeishuDirectory:
-    def __init__(self, settings):
-        self.settings = settings
+def contact_status_allows_access(user: dict, *, require_activation: bool) -> bool:
+    status = user.get("status", {})
+    return (isinstance(status, dict)
+            and status.get("is_activated", not require_activation) is True
+            and not any(status.get(key) for key in ("is_frozen", "is_resigned", "is_exited", "is_unjoin"))
+            and not user.get("is_frozen"))
+
+
+class FeishuTenantClient:
+    def __init__(self, app_id: str, app_secret: str):
+        self._app_id = app_id
+        self._app_secret = app_secret
         self._token = ""
         self._token_until = 0
-        self._profiles = None
-        self._profiles_until = 0
         self._lock = RLock()
 
     def _call(self, path, params=None, *, body=None, token=None, retry_transport=True):
@@ -87,16 +91,15 @@ class FeishuDirectory:
     def _tenant_token(self):
         with self._lock:
             if time.monotonic() >= self._token_until:
+                if not self._app_id or not self._app_secret:
+                    raise ApiError(503, "DIRECTORY_UNAVAILABLE", "缺少飞书应用凭证。")
                 result = self._call("/auth/v3/tenant_access_token/internal", body={
-                    "app_id": self.settings.feishu_app_id, "app_secret": self.settings.feishu_app_secret})
+                    "app_id": self._app_id, "app_secret": self._app_secret})
                 self._token = result.get("tenant_access_token", "")
                 if not self._token:
                     raise ApiError(503, "DIRECTORY_UNAVAILABLE", "无法获取公司通讯录访问凭证。")
                 self._token_until = time.monotonic() + max(0, min(int(result.get("expire", 0))-60, 3600))
             return self._token
-
-    def _data(self, path, params=None):
-        return self.app_data(path, params)
 
     def app_data(self, path, params=None, *, body=None, retry_transport=True):
         """Send a tenant-authorized request. Mutating callers must supply an idempotency key."""
@@ -114,6 +117,17 @@ class FeishuDirectory:
                     self._token_until = 0
             # Exactly one refresh; a second rejection propagates instead of looping.
             return self._call(path, params, token=self._tenant_token(), **kwargs).get('data', {})
+
+
+class FeishuDirectory(FeishuTenantClient):
+    def __init__(self, settings):
+        super().__init__(getattr(settings, "feishu_app_id", ""), getattr(settings, "feishu_app_secret", ""))
+        self.settings = settings
+        self._profiles = None
+        self._profiles_until = 0
+
+    def _data(self, path, params=None):
+        return self.app_data(path, params)
 
     def _pages(self, path, params):
         params = dict(params)
@@ -134,10 +148,7 @@ class FeishuDirectory:
     def _active(user):
         if "name" not in user or "status" not in user:
             raise ApiError(503, "DIRECTORY_PERMISSION_REQUIRED", "缺少成员姓名或在职状态字段，请开通获取用户基本信息、获取用户受雇信息权限并发布。")
-        status = user.get("status") or {}
-        return (status.get("is_activated") is True
-                and not any(status.get(key) for key in ("is_frozen", "is_resigned", "is_exited", "is_unjoin"))
-                and not user.get("is_frozen"))
+        return contact_status_allows_access(user, require_activation=True)
 
     @staticmethod
     def _profile(user, departments):
@@ -251,3 +262,15 @@ class PersistentFeishuDirectory(FeishuDirectory):
 @lru_cache
 def get_directory():
     return PersistentFeishuDirectory(get_settings())
+
+
+@lru_cache(maxsize=1)
+def _mall_client(app_id: str, app_secret: str) -> FeishuTenantClient:
+    return FeishuTenantClient(app_id, app_secret)
+
+
+def get_mall_gateway(settings) -> FeishuTenantClient:
+    """Bind the writer's token cache to the effective credential pair, including rotations."""
+    if settings.feishu_mall_app_id:
+        return _mall_client(settings.feishu_mall_app_id, settings.feishu_mall_app_secret)
+    return _mall_client(settings.feishu_app_id, settings.feishu_app_secret)

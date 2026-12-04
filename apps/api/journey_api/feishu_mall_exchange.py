@@ -1,4 +1,4 @@
-"""The Journey tenant application's exchange channel into the company points ledger."""
+"""Deliver and reconcile exchanges through the configured company ledger application."""
 import hmac
 import re
 from collections.abc import Callable
@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from journey_api.config import get_settings
 from journey_api.directory_cache_models import DirectoryMember
 from journey_api.errors import ApiError
-from journey_api.feishu_directory import get_directory
+from journey_api.feishu_directory import contact_status_allows_access, get_directory, get_mall_gateway
 from journey_api.identity import credential_hash
 
 
@@ -27,6 +27,7 @@ class ExchangeRecord:
 
 FIELD_NAMES = ("兑换单号", "兑换员工", "消耗经验", "兑换积分", "兑换时间", "到账状态", "到账时间", "入账凭证")
 OPEN_ID = re.compile(r"ou_[A-Za-z0-9_-]{1,170}")
+UNION_ID = re.compile(r"on_[A-Za-z0-9_-]{1,170}")
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 # Explicit permission, schema and input rejections from the single-record create API.
 # Timeouts, repeated-request errors, internal errors and UUID conflicts are ambiguous.
@@ -35,8 +36,47 @@ CREATE_REJECTED_CODES = {1254000, 1254001, 1254003, 1254004, 1254009, 1254015, 1
                          1254064, 1254066, 1254302, 1254304, 1254306, 99991400, 99991672, 99991676}
 
 
+def _mapping_unavailable() -> ApiError:
+    return ApiError(409, "MALL_EXCHANGE_MEMBER_UNAVAILABLE",
+                    "无法核对积分机器人中的飞书员工，请联系管理员检查应用归属和通讯录可见范围。")
+
+
+def _exchange_contact(gateway, id_type: str, identifier: str) -> dict:
+    # Callers validate the prefix and URL-safe alphabet before constructing this path.
+    try:
+        data = gateway.app_data(f"/contact/v3/users/{identifier}", {"user_id_type": id_type})
+    except ApiError as exc:
+        raise ApiError(503, "MALL_EXCHANGE_MEMBER_LOOKUP_UNAVAILABLE",
+                       "飞书暂时无法核对兑换员工，请检查两个应用的通讯录权限和员工可见范围。",
+                       retryable=exc.retryable, details=exc.details) from None
+    user = data.get("user") if isinstance(data, dict) else None
+    if (not isinstance(user, dict) or user.get(id_type) != identifier
+            or not contact_status_allows_access(user, require_activation=False)):
+        raise _mapping_unavailable()
+    return user
+
+
+def _writer_open_id(settings, login_open_id: str) -> str:
+    if not settings.feishu_mall_app_id or settings.feishu_mall_app_id == settings.feishu_app_id:
+        return login_open_id
+    # Union IDs are shared by internal apps of the same developer organization.
+    # Verify both sides with their own tenant token before reserving XP.
+    login_user = _exchange_contact(get_directory(), "open_id", login_open_id)
+    union_id = login_user.get("union_id")
+    if not isinstance(union_id, str) or not UNION_ID.fullmatch(union_id):
+        raise _mapping_unavailable()
+    writer_user = _exchange_contact(get_mall_gateway(settings), "union_id", union_id)
+    writer_open_id = writer_user.get("open_id")
+    if login_user.get("user_id") and writer_user.get("user_id") and login_user["user_id"] != writer_user["user_id"]:
+        raise _mapping_unavailable()
+    if (not isinstance(writer_open_id, str) or not OPEN_ID.fullmatch(writer_open_id)
+            or writer_open_id == login_open_id):
+        raise _mapping_unavailable()
+    return writer_open_id
+
+
 def resolve_exchange_open_id(session: Session, organization_id: UUID, subject: str) -> str:
-    """Match the signed-in identity's HMAC to the same app's directory. Names are not unique."""
+    """Return the ledger writer's Open ID for the authenticated OAuth subject."""
     settings = get_settings()
     if organization_id == settings.feishu_learner_organization_id and re.fullmatch(r"[a-f0-9]{64}", subject or ""):
         open_ids = session.scalars(select(DirectoryMember.open_id).where(
@@ -47,7 +87,7 @@ def resolve_exchange_open_id(session: Session, organization_id: UUID, subject: s
         for open_id in open_ids:
             digest = credential_hash(settings.identity_subject_secret, purpose, open_id)
             if hmac.compare_digest(digest, subject) and OPEN_ID.fullmatch(open_id):
-                return open_id
+                return _writer_open_id(settings, open_id)
     raise ApiError(409, "MALL_EXCHANGE_MEMBER_UNAVAILABLE",
                    "无法核对当前飞书员工，请联系管理员同步公司通讯录后再兑换。")
 
@@ -116,7 +156,7 @@ def sync_exchange_record(*, exchange_id: UUID, open_id: str, points: int, spent_
     fields = {"兑换单号": str(exchange_id), "兑换员工": [{"id": open_id}],
               "消耗经验": spent_xp, "兑换积分": points, "兑换时间": milliseconds, "到账状态": "待入账"}
     path = f"/bitable/v1/apps/{settings.feishu_mall_base_token}/tables/{settings.feishu_mall_table_id}/records"
-    gateway = get_directory()
+    gateway = get_mall_gateway(settings)
     creating = False
     try:
         matches = gateway.app_data(path + "/search", {"user_id_type": "open_id", "page_size": 2}, body={

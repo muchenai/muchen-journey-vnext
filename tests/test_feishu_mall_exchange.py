@@ -46,7 +46,7 @@ class Table:
 
 @pytest.fixture
 def account(monkeypatch):
-    settings = SimpleNamespace(feishu_app_id="testApp", feishu_mall_exchange_enabled=True,
+    settings = SimpleNamespace(feishu_app_id="testApp", feishu_mall_app_id="", feishu_mall_exchange_enabled=True,
                                feishu_learner_organization_id=uuid4(), identity_subject_secret="test",
                                feishu_mall_base_token="testBase", feishu_mall_table_id="tblTest")
     monkeypatch.setattr(exchange, "get_settings", lambda: settings)
@@ -56,7 +56,7 @@ def account(monkeypatch):
 @pytest.fixture
 def order(monkeypatch, account):
     table = Table()
-    monkeypatch.setattr(exchange, "get_directory", lambda: table)
+    monkeypatch.setattr(exchange, "get_mall_gateway", lambda settings: table)
     payload = dict(exchange_id=uuid4(), open_id="ou_test", spent_xp=80, points=8,
                    created_at=datetime(2026, 1, 1, tzinfo=UTC), before_create=table.consume_permit)
     return table, payload
@@ -185,6 +185,67 @@ def test_only_matching_application_and_organization_can_resolve_person(account):
         for org_id, uid in [(org, "ou_otherOrg"), (org, "ou_otherApp"), (other, "ou_otherOrg")]:
             with pytest.raises(ApiError, match="飞书员工"):
                 exchange.resolve_exchange_open_id(session, org_id, digest(uid))
+
+
+@pytest.mark.parametrize(("login_user", "writer_user", "expected"), [
+    ({"open_id": "ou_login", "union_id": "on_shared"}, {"union_id": "on_shared", "open_id": "ou_writer"}, "ou_writer"),
+    ({"open_id": "ou_other", "union_id": "on_shared"}, None, None),
+    ({"open_id": "ou_login", "name": "同名员工"}, None, None),
+    ({"open_id": "ou_login", "union_id": "on_bad/path"}, None, None),
+    ({"open_id": "ou_login", "union_id": "on_shared", "status": {"is_resigned": True}}, None, None),
+    ({"open_id": "ou_login", "union_id": "on_shared"}, {"union_id": "on_different", "open_id": "ou_writer"}, None),
+    ({"open_id": "ou_login", "union_id": "on_shared"}, {"union_id": "on_shared", "open_id": "ou_login"}, None),
+    ({"open_id": "ou_login", "union_id": "on_shared"}, {"union_id": "on_shared", "open_id": "on_shared"}, None),
+    ({"open_id": "ou_login", "union_id": "on_shared"}, {}, None),
+    ({"open_id": "ou_login", "union_id": "on_shared"},
+     {"union_id": "on_shared", "open_id": "ou_writer", "status": {"is_activated": False}}, None),
+    ({"open_id": "ou_login", "union_id": "on_shared", "user_id": "employee1"},
+     {"union_id": "on_shared", "open_id": "ou_writer", "user_id": "employee2"}, None),
+])
+def test_cross_app_mapping_requires_provider_evidence_from_both_apps(account, monkeypatch, login_user, writer_user, expected):
+    account.feishu_mall_app_id = "pointsBot"
+    org = account.feishu_learner_organization_id
+
+    def login_contact(path, params):
+        assert (path, params) == ("/contact/v3/users/ou_login", {"user_id_type": "open_id"})
+        return {"user": login_user}
+
+    def writer_contact(path, params):
+        assert writer_user is not None, "never send an unverified identifier to the writer"
+        assert (path, params) == ("/contact/v3/users/on_shared", {"user_id_type": "union_id"})
+        return {"user": writer_user}
+
+    monkeypatch.setattr(exchange, "get_directory", lambda: SimpleNamespace(app_data=login_contact))
+    monkeypatch.setattr(exchange, "get_mall_gateway", lambda settings: SimpleNamespace(app_data=writer_contact))
+    engine = create_engine("sqlite://")
+    DirectoryMember.__table__.create(engine)
+    subject = credential_hash(account.identity_subject_secret, "external:FEISHU:testApp", "ou_login")
+    with Session(engine) as session:
+        session.add(DirectoryMember(organization_id=org, app_id="testApp", open_id="ou_login",
+                                    search_name="同名员工", profile={"name": "同名员工"}))
+        session.flush()
+        if expected:
+            assert exchange.resolve_exchange_open_id(session, org, subject) == expected
+        else:
+            with pytest.raises(ApiError) as denied:
+                exchange.resolve_exchange_open_id(session, org, subject)
+            assert denied.value.code == "MALL_EXCHANGE_MEMBER_UNAVAILABLE"
+
+
+def test_writer_rejects_foreign_tenant_union_id(account, monkeypatch):
+    account.feishu_mall_app_id = "pointsBot"
+    login = SimpleNamespace(app_data=lambda *args: {"user": {"open_id": "ou_login", "union_id": "on_foreign"}})
+
+    def reject_cross_tenant(path, params):
+        assert (path, params) == ("/contact/v3/users/on_foreign", {"user_id_type": "union_id"})
+        raise ApiError(503, "DIRECTORY_UNAVAILABLE", "lookup failed", details={"provider_code": 99992381})
+
+    monkeypatch.setattr(exchange, "get_directory", lambda: login)
+    monkeypatch.setattr(exchange, "get_mall_gateway", lambda settings: SimpleNamespace(app_data=reject_cross_tenant))
+    with pytest.raises(ApiError) as denied:
+        exchange._writer_open_id(account, "ou_login")
+    assert denied.value.code == "MALL_EXCHANGE_MEMBER_LOOKUP_UNAVAILABLE"
+    assert denied.value.details["provider_code"] == 99992381
 
 
 def test_enabled_configuration_requires_oauth_organization_base_and_table():

@@ -16,7 +16,7 @@ from test_profile_mall_exchange import HISTORY, WALLET, company, data, exchange
 @pytest.fixture
 def ledger(company, monkeypatch):
     settings = SimpleNamespace(app_env="production", feishu_mall_exchange_enabled=True,
-        feishu_learner_organization_id=company["org"], feishu_app_id="cli_test",
+        feishu_learner_organization_id=company["org"], feishu_app_id="cli_test", feishu_mall_app_id="",
         feishu_mall_base_token="test-base", feishu_mall_table_id="test-table")
     monkeypatch.setattr(novice_economy, "get_settings", lambda: settings)
     monkeypatch.setattr(mall_exchange_delivery, "get_settings", lambda: settings)
@@ -90,6 +90,9 @@ def test_mismatched_target_locked_order_and_old_local_receipts_are_skipped(compa
     ledger.feishu_mall_exchange_enabled = True
     assert not process()
     new = data(exchange(company, 1))
+    ledger.feishu_mall_app_id = "another-writer"
+    assert not process()
+    ledger.feishu_mall_app_id = ""
     ledger.feishu_mall_table_id = "another-table"
     assert not process()
     ledger.feishu_mall_table_id = "test-table"
