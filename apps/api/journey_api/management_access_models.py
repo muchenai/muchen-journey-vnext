@@ -66,3 +66,22 @@ class MallPointExchange(Base):
     points: Mapped[int] = mapped_column(BigInteger)
     spent_xp: Mapped[int] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MallExchangeDelivery(Base):
+    """One external settlement per immutable receipt. Legacy local receipts have no delivery."""
+    __tablename__ = "mall_exchange_deliveries"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending', 'credited', 'failed')", name="ck_mall_delivery_status"),
+        Index("ix_mall_delivery_due", "target_hash", "status", "next_attempt_at"),
+    )
+    exchange_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("mall_point_exchanges.id"), primary_key=True)
+    target_hash: Mapped[str] = mapped_column(String(64))
+    open_id: Mapped[str] = mapped_column(String(180))
+    create_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    record_id: Mapped[str | None] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(12), default="pending")
+    receipt: Mapped[str | None] = mapped_column(String)
+    credited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    attempts: Mapped[int] = mapped_column(default=0)

@@ -67,7 +67,10 @@ test('growth history preserves prior reward types and verifies the debited XP ag
   }
   const exchange={...entry,kind:'mall_exchange',module:'沐晨商城',xp:-20,mallPoints:2,badgePoints:[]};
   assert.equal(page(exchange).items[0].xp,-20);
-  for(const override of [{mallPoints:undefined},{mallPoints:0},{mallPoints:-2},{mallPoints:'2'},{xp:-10},{xp:20}]){
+  for(const settlementStatus of ['pending','credited'])assert.equal(page({...exchange,settlementStatus,spentXp:20}).items[0].xp,-20);
+  assert.equal(page({...exchange,settlementStatus:'failed',spentXp:20,xp:0}).items[0].xp,0);
+  for(const override of [{mallPoints:undefined},{mallPoints:0},{mallPoints:-2},{mallPoints:'2'},{xp:-10},{xp:20},
+    {settlementStatus:'processing'},{settlementStatus:'failed'},{settlementStatus:'failed',spentXp:10,xp:0},{settlementStatus:'credited',xp:0}]){
     assert.throws(()=>page({...exchange,...override}));
   }
 });
@@ -96,27 +99,27 @@ test('exchange proxy forwards the learner request and retry key, rejecting malfo
 });
 
 // Render the form's event handlers with the same hook slots across a retry.
-function exchangeForm(fetch, mallExchangeAvailable = true) {
+function exchangeForm(fetch, mallExchangeAvailable = true, sessionStorage) {
   const slots=[];
   let cursor=0;
   const react={
     useRef(initial){const i=cursor++;return slots[i]??={current:initial};},
-    useState(initial){const i=cursor++;if(!(i in slots))slots[i]=initial;return [slots[i],value=>{slots[i]=value;}];},
+    useState(initial){const i=cursor++;if(!(i in slots))slots[i]=typeof initial==='function'?initial():initial;return [slots[i],value=>{slots[i]=value;}];},
   };
   const modules={react,'react/jsx-runtime':jsxRuntime,'./profileGrowth':helper(),'./ModuleShell':{ModuleIcon:'icon',ModulePanel:'section'}};
-  const {ProfileExchange}=load('../src/app/project29/ProfileExchange.tsx',{require:name=>modules[name],fetch,crypto});
+  const {ProfileExchange}=load('../src/app/project29/ProfileExchange.tsx',{require:name=>modules[name],fetch,crypto,window:{sessionStorage}});
   const receipts=[];
   function find(tree,type){
     if(!tree || typeof tree!=='object')return;
     if(tree.type===type)return tree;
     for(const child of [tree.props?.children].flat(Infinity)){const result=find(child,type);if(result)return result;}
   }
-  return {receipts,render(){
+  return {receipts,render(overrides={}){
     cursor=0;
-    const tree=ProfileExchange({wallet:{...wallet,mallPoints:0,mallExchangeAvailable},refresh(){},onExchanged:updated=>receipts.push(updated),showHistory(){}});
+    const tree=ProfileExchange({wallet:{...wallet,mallPoints:0,mallExchangeAvailable,...overrides},refresh(){},onExchanged:updated=>receipts.push(updated),showHistory(){}});
     const form=find(tree,'form');
     if (!form) return {form,entry:find(tree,'button').props,status:find(tree,'p')?.props?.children};
-    return {input:find(form,'input').props,button:find(form,'button').props,submit:()=>form.props.onSubmit({preventDefault(){}})};
+    return {input:find(form,'input').props,button:find(form,'button').props,status:find(tree,'p')?.props?.children,submit:()=>form.props.onSubmit({preventDefault(){}})};
   }};
 }
 
@@ -152,7 +155,10 @@ test('exchange form blocks invalid and in-flight submissions, reuses the uncerta
   assert.equal(calls.length,1);
   finish(Response.json({error:'暂时无法确认这笔兑换'},{status:503}));await first;
   assert.equal(view.receipts.length,0);assert.equal(view.render().button.disabled,false);
-  const second=view.render().submit();
+  const afterRefresh=view.render({availableXp:0});
+  assert.equal(afterRefresh.input.readOnly,true);assert.equal(afterRefresh.button.disabled,false);
+  afterRefresh.input.onChange({target:{value:'4'}});
+  const second=view.render({availableXp:0}).submit();
   assert.equal(calls.length,2);
   const retryKey=calls[0].init.headers['Idempotency-Key'];
   assert.match(retryKey,/^[\da-f-]{36}$/);
@@ -163,10 +169,48 @@ test('exchange form blocks invalid and in-flight submissions, reuses the uncerta
   }
   finish(Response.json(receipt));await second;
   assert.deepEqual(view.receipts,[receipt.wallet]);assert.equal(view.render().button.disabled,true);
+  assert.match(view.render().status,/Journey 已记录/);
+  assert.doesNotMatch(view.render().status,/已入账/);
   view.render().input.onChange({target:{value:'1'}});
   const next=view.render().submit();
   assert.notEqual(calls[2].init.headers['Idempotency-Key'],retryKey);
   finish(Response.json({wallet:{...receipt.wallet,availableXp:70,redeemedXp:30,mallPoints:3}}));await next;
+});
+
+test('the form distinguishes a reserved exchange, a confirmed external credit and a released reservation',async()=>{
+  for(const [settlementStatus,message] of [['pending',/待入账/],['credited',/已记入公司积分明细/],['failed',/10 经验已退回/]]){
+    const view=exchangeForm(async()=>Response.json({wallet,settlementStatus,points:1}));
+    await view.render().submit();
+    assert.match(view.render().status,message);
+    assert.equal(view.receipts.length,1);
+  }
+  for(const receipt of [{wallet,settlementStatus:'unknown',points:1},{wallet,settlementStatus:'credited',points:2}]){
+    const view=exchangeForm(async()=>Response.json(receipt));
+    await view.render().submit();
+    assert.match(view.render().status,/尚未确认/);assert.equal(view.receipts.length,0);
+    assert.equal(view.render().input.readOnly,true);
+  }
+  const refused=exchangeForm(async()=>Response.json({error:'可兑换经验不足'},{status:409}));
+  await refused.render().submit();assert.equal(refused.render().input.readOnly,false);assert.equal(refused.render().status,'可兑换经验不足');
+});
+
+test('after a lost response only the originating learner can resume the same order in the current tab',async()=>{
+  const rows=new Map();
+  const storage={getItem:key=>rows.get(key)??null,setItem:(key,value)=>rows.set(key,value),removeItem:key=>rows.delete(key)};
+  const account={exchangeAccountId:'learner-one'};
+  let firstKey;
+  const first=exchangeForm(async(_url,init)=>{firstKey=init.headers['Idempotency-Key'];throw new Error('offline');},true,storage);
+  await first.render(account).submit();
+  assert.equal(rows.size,1);
+  const other=exchangeForm(()=>assert.fail(),true,storage);
+  assert.equal(other.render({exchangeAccountId:'learner-two'}).input.readOnly,false);
+  const reloaded=exchangeForm(async(_url,init)=>{
+    assert.equal(init.headers['Idempotency-Key'],firstKey);
+    return Response.json({wallet,settlementStatus:'pending',points:1});
+  },true,storage);
+  const panel=reloaded.render({...account,availableXp:0});
+  assert.equal(panel.input.readOnly,true);assert.equal(panel.button.children,'重新确认这笔兑换');
+  await panel.submit();assert.equal(rows.size,0);assert.equal(reloaded.receipts.length,1);
 });
 
 test('growth history fetch stays in authenticated context and honors cancellation',async()=>{

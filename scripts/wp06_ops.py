@@ -36,7 +36,7 @@ LOCAL_DATABASE = "journey_next_dev"
 LOCAL_DATABASE_USER = "journey_next"
 TEST_DATABASE_USER = "journey_next"
 TEST_DATABASE_PASSWORD = "journey_next_test"
-EXPECTED_MIGRATION_HEAD = "0072_academy_homework_notices"
+EXPECTED_MIGRATION_HEAD = "0073_mall_exchange_delivery"
 AI_BASE_REVISION = "0035_phone_password_login"
 AI_TABLES = ("ai_self_checks",)
 REVIEW_TABLES = (
@@ -63,7 +63,7 @@ COURSE_WORKSPACE_TABLES = (
     "workspace_courses", "course_study_records", "course_study_preferences", "course_roster_codes",
     "course_study_awards", "exploration_material_chunks",
 )
-PROFILE_TABLES = ("mall_point_exchanges",)
+PROFILE_TABLES = ("mall_point_exchanges", "mall_exchange_deliveries")
 ACADEMY_HOMEWORK_TABLES = (
     "account_learning_rounds", "course_link_timers", "course_answer_files",
     "academy_homeworks", "academy_homework_recipients", "academy_homework_submissions",

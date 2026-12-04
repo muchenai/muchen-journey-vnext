@@ -136,7 +136,7 @@ def test_package_workflow_pins_restore_image_and_migration_range():
 
 def test_migration_head_parser_handles_merge_revision():
     assert migration_heads(Path("migrations/versions")) == [
-        "0072_academy_homework_notices"
+        "0073_mall_exchange_delivery"
     ]
 
 

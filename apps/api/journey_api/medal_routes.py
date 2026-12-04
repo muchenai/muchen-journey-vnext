@@ -15,7 +15,9 @@ from journey_api.account_learning_owner import current_round
 from journey_api.errors import ApiError
 from journey_api.models import ExternalIdentity, IdentitySession, User, UserStatus, Role
 from journey_api.identity import add_audit
-from journey_api.management_access_models import MallPointExchange
+from journey_api.management_access_models import MallExchangeDelivery, MallPointExchange
+from journey_api import feishu_mall_exchange, novice_economy
+from journey_api.mall_exchange_delivery import target_hash
 from journey_api.review_admin_models import MedalDefinition, MedalRedemption
 from journey_api.review_admin_access import require_publisher
 from journey_api.review_admin_routes import envelope, audit
@@ -168,14 +170,15 @@ def exchange_mall_points(command: ExchangeMallPoints, request: Request,
                          actor: Actor=Depends(get_actor), session: Session=Depends(get_db)):
     require_role(actor, Role.LEARNER)
     require_company_learner(actor)
-    if not mall_exchange_available():
+    settings = novice_economy.get_settings()
+    if not mall_exchange_available(actor.organization_id, settings):
         raise ApiError(403, "MALL_EXCHANGE_UNAVAILABLE", "暂未开放")
     # Migration locks the same receiving account. Resolve its learning record only after
     # taking this lock, so a simultaneous migration or second spend cannot use an old balance.
     active_user = session.scalar(select(User.id).where(
         User.id == actor.id, User.organization_id == actor.organization_id, User.status == UserStatus.ACTIVE
     ).with_for_update())
-    authenticated = session.scalar(select(ExternalIdentity.id).join(
+    authenticated = session.scalar(select(ExternalIdentity.subject).join(
         IdentitySession, IdentitySession.external_identity_id == ExternalIdentity.id).where(
         IdentitySession.id == actor.session_id, IdentitySession.user_id == actor.id, IdentitySession.role == Role.LEARNER,
         IdentitySession.organization_id == actor.organization_id, IdentitySession.revoked_at.is_(None),
@@ -185,31 +188,38 @@ def exchange_mall_points(command: ExchangeMallPoints, request: Request,
     if not active_user or not authenticated:
         raise ApiError(403, "COMPANY_ACCOUNT_REQUIRED", "请用公司认证的飞书账号进行登录和使用")
     owner = inherited_learner_ids(session, actor.organization_id, [actor.id]).get(actor.id, actor.id)
-    balance = wallet(session, replace(actor, id=owner))
+    learner = replace(actor, id=owner)
     receipt_owner = owner if current_round(session, actor.organization_id, actor.id) else actor.id
-    exchange = session.scalar(owned_exchanges(session, MallPointExchange, replace(actor, id=owner)).where(
+    exchange = session.scalar(owned_exchanges(session, MallPointExchange, learner).where(
         MallPointExchange.request_key == request_key).order_by(MallPointExchange.created_at).limit(1))
     if exchange:
         if exchange.points != command.points:
             raise ApiError(409, "IDEMPOTENCY_KEY_REUSED", "此兑换请求已用于其他数量，请重新确认。")
     else:
         cost = command.points * XP_PER_MALL_POINT
-        if cost > balance["availableXp"]:
+        if cost > wallet(session, learner)["availableXp"]:
             raise ApiError(409, "INSUFFICIENT_XP", "可兑换经验不足，请核对兑换数量。")
+        external = getattr(settings, "feishu_mall_exchange_enabled", False)
+        if external:
+            open_id = feishu_mall_exchange.resolve_exchange_open_id(session, actor.organization_id, authenticated)
         exchange = MallPointExchange(organization_id=actor.organization_id, user_id=receipt_owner,
                                      request_key=request_key, points=command.points, spent_xp=cost)
         session.add(exchange)
         session.flush()
+        if external:
+            session.add(MallExchangeDelivery(exchange_id=exchange.id, open_id=open_id, target_hash=target_hash(settings)))
         add_audit(session, request_id=request.state.request_id, organization_id=actor.organization_id,
                   actor_id=actor.id, action="profile.mall_exchange", resource_type="mall_point_exchange",
-                  resource_id=exchange.id, result="SUCCESS", details={"points":exchange.points, "spentXp":cost})
-        session.commit()
-        balance["availableXp"] -= cost
-        balance["redeemedXp"] += cost
-        balance["mallPoints"] += exchange.points
-    return envelope(request, {"id":str(exchange.id), "points":exchange.points, "spentXp":exchange.spent_xp,
-                              "xpPerPoint":exchange.spent_xp // exchange.points,
-                              "createdAt":exchange.created_at.isoformat(), "wallet":balance})
+                  resource_id=exchange.id, result="SUCCESS", details={"points":exchange.points, "spentXp":cost,
+                                                                      "settlement":"pending" if external else "local"})
+    balance, settlement = novice_economy.wallet_snapshot(session, learner, exchange.id)
+    response = {"id":str(exchange.id), "points":exchange.points, "spentXp":exchange.spent_xp,
+                "xpPerPoint":exchange.spent_xp // exchange.points,
+                "createdAt":exchange.created_at.isoformat(), "wallet":balance}
+    if settlement is not None:
+        response["settlementStatus"] = settlement
+    session.commit()
+    return envelope(request, response)
 
 
 @router.get("/me/novice/medals")

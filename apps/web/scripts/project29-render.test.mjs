@@ -86,8 +86,10 @@ test('personal profile places exchange beside growth and favorites before the ba
     previous=position;
   }
   assert.match(html,/<strong>520<\/strong><span>累计成长经验<\/span>/);
-  assert.match(html,/<strong>11<\/strong><span>商城积分<\/span>/);
-  assert.match(html,/class="profile-mall-number"><strong>11<\/strong><span>积分余额/);
+  assert.match(html,/<strong>11<\/strong><span>Journey 累计兑换积分<\/span>/);
+  assert.match(html,/class="profile-mall-number"><strong>11<\/strong><span>Journey 累计兑换积分/);
+  assert.doesNotMatch(html,/积分余额/);
+  assert.match(render({...props.wallet,availableXp:400,reservedXp:10}),/待入账兑换暂占 10 XP/);
   assert.match(html,/可兑换经验<\/span><strong>410/);
   assert.match(html,/已用于兑换<\/span><strong>110/);
   assert.match(html,/10 经验 = 1 商城积分/);
@@ -188,6 +190,19 @@ test('growth details show task origins, signed badge costs and mall exchanges',(
   assert.match(html,/沐晨商城 · 积分兑换/);assert.match(html,/−30 XP/);assert.match(html,/兑换 3 商城积分/);
   assert.match(html,/dateTime="2026-11-09T08:41:11Z"|datetime="2026-11-09T08:41:11Z"/);
   assert.match(html,/16:41/);assert.match(html,/加载更多/);assert.doesNotMatch(html,/\+0 XP|确认兑换|经验兑换商城积分/);
+});
+
+test('only a settled company exchange shows a positive points delta',()=>{
+  const exchange={id:'exchange',kind:'mall_exchange',occurredAt:'2026-11-07T08:41:11Z',module:'沐晨商城',title:'兑换 3 商城积分',xp:-30,mallPoints:3,spentXp:30,badgePoints:[],method:'经验兑换'};
+  for(const [settlementStatus,label] of [[undefined,/Journey 兑换记录/],['pending',/待入账/],['credited',/已入账/],['failed',/入账失败，经验已退回/]]){
+    const item={...exchange,settlementStatus,xp:settlementStatus==='failed'?0:-30};
+    const page={items:[item],total:1,hasMore:false,nextOffset:null};
+    const html=renderToStaticMarkup(React.createElement(GrowthHistoryContent,{page,loading:false,error:'',onRetry(){},onMore(){}}));
+    assert.match(html,label);
+    if(settlementStatus==='credited')assert.match(html,/\+3 积分/);
+    else assert.doesNotMatch(html,/\+3 积分/);
+    if(settlementStatus==='failed')assert.doesNotMatch(html,/−30 XP/);
+  }
 });
 
 test('growth details distinguish empty, failed and still loading states',()=>{
