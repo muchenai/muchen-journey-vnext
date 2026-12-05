@@ -258,14 +258,15 @@ def _verify_projection(gateway, path, summary, expected, source_record, posted):
         raise _conflict()
 
 
-def settle_verified_order(settings, gateway, record, expected, result):
+def settle_verified_order(settings, gateway, record, expected, result, readback=None):
     """Called for a unique UUID search result under the worker's delivery row lock."""
     rid = result.record_id
     fields = record["fields"]
     if expected["消耗经验"] != expected["兑换积分"] * XP_PER_MALL_POINT:
         raise _conflict()
     if result.status == "failed":
-        if _blank_text(fields.get(ACCOUNT)) or fields.get(POSTED) is not None:
+        if (_blank_text(fields.get(ACCOUNT)) or fields.get(POSTED) is not None
+                or (readback is not None and readback.stage in ("posted", "acknowledged"))):
             raise _conflict()
         return result
     verify_ledger_schema(settings, gateway)
@@ -278,6 +279,10 @@ def settle_verified_order(settings, gateway, record, expected, result):
         if not posted or result.receipt != receipt:
             raise _conflict()
         return result
+    if readback is not None and (readback.stage == "acknowledged" or (readback.stage == "posted" and not posted)):
+        # A stale search or formula read may still describe the state before our
+        # last successful write. Yield to the queue; never rewrite from that read.
+        return result
     if posted:
         update = {"到账状态": "已入账", "入账凭证": receipt}
     else:
@@ -285,6 +290,8 @@ def settle_verified_order(settings, gateway, record, expected, result):
         update = {ACCOUNT: summary["record_id"], POSTED: expected["兑换积分"], "到账时间": paid_at}
     gateway.app_data(source + "/records/" + rid, {"user_id_type": "open_id"}, method="PUT",
                      body={"fields": update}, retry_transport=False)
+    if readback is not None:
+        readback.stage = "acknowledged" if posted else "posted"
     # A write response is not a settlement receipt. The next reconciliation reads the
     # original by UUID, its full employee projection, and both recomputed balances.
     return result

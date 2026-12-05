@@ -48,13 +48,16 @@ export function PersonalProfile({name,onBack,onAcademy,onAcademyFavorites,onBadg
     document.addEventListener("visibilitychange",check);
     return()=>{window.clearTimeout(initial);pending.current?.abort();pending.current=null;window.clearInterval(timer);window.removeEventListener("focus",check);document.removeEventListener("visibilitychange",check);};
   },[refresh]);
-  function applyWallet(wallet: ProfileWallet) {
+  const refreshNow = useCallback(() => {
     pending.current?.abort();
     pending.current = null;
-    setCollection(current => current ? { ...current, wallet } : current);
     refresh();
+  }, [refresh]);
+  function applyWallet(wallet: ProfileWallet) {
+    setCollection(current => current ? { ...current, wallet } : current);
+    refreshNow();
   }
-  return <PersonalProfileView name={name} wallet={collection?.wallet??null} badges={collection?.badges??null} error={error} onExchanged={applyWallet} onRetry={refresh} onBack={onBack} onAcademy={onAcademy} onAcademyFavorites={onAcademyFavorites} onBadgeShop={onBadgeShop} onBadgeCatalog={onBadgeCatalog} onBadgeOwned={onBadgeOwned}/>;
+  return <PersonalProfileView name={name} wallet={collection?.wallet??null} badges={collection?.badges??null} error={error} onExchanged={applyWallet} onRetry={refreshNow} onBack={onBack} onAcademy={onAcademy} onAcademyFavorites={onAcademyFavorites} onBadgeShop={onBadgeShop} onBadgeCatalog={onBadgeCatalog} onBadgeOwned={onBadgeOwned}/>;
 }
 
 export function PersonalProfileView({name,wallet,badges,error,onRetry,onExchanged,onBack,onAcademy,onAcademyFavorites,onBadgeShop,onBadgeCatalog,onBadgeOwned}:{name:string;wallet:ProfileWallet|null;badges:Badge[]|null;error:string;onRetry:()=>void;onExchanged:(wallet:ProfileWallet)=>void;onBack:()=>void;onAcademy:()=>void;onAcademyFavorites:()=>void;onBadgeShop:()=>void;onBadgeCatalog:()=>void;onBadgeOwned:()=>void}){
@@ -88,12 +91,12 @@ export function PersonalProfileView({name,wallet,badges,error,onRetry,onExchange
         <p className="profile-xp-rule">每累计 500 XP 升一级，经验可通过学习、完成任务和线下培训获得。</p>
         <div className="profile-growth-actions"><span>每一份成长，都有记录可查。</span><button className="module-secondary" onClick={()=>{onRetry();setShowGrowth(true);}}>查看成长明细 →</button></div>
       </ModulePanel>
-      <ProfileExchange key={wallet?.exchangeAccountId} wallet={wallet} onExchanged={onExchanged} refresh={onRetry} showHistory={()=>{onRetry();setShowGrowth(true);}}/>
+      <ProfileExchange key={wallet?.exchangeAccountId} wallet={wallet} onExchanged={onExchanged} refresh={onRetry} historyOpen={showGrowth} showHistory={()=>{onRetry();setShowGrowth(true);}}/>
     </div>
     <AcademyFavoritesPreview onBrowse={onAcademy} onViewAll={onAcademyFavorites}/>
     <div className="profile-content-grid"><section><ProfileBadgeWall badges={badges} error={error} onRetry={onRetry} onShop={onBadgeShop} onOwned={onBadgeOwned}/><ModulePanel className="profile-next"><div className="profile-next-icon"><ModuleIcon file="d7bdc" size={28}/></div><div><h3>下一枚徽章，会属于怎样的你？</h3><p>从真实任务中积累经验，找到下一个成长目标。</p></div><button data-page-navigation className="module-secondary" onClick={onBadgeCatalog}>发现更多徽章 →</button></ModulePanel></section>
       <aside className="profile-aside"><ModulePanel className="profile-capabilities"><span className="badge-eyebrow">MY EXPLORATION</span><h3>能力足迹</h3><p>暂未开放</p></ModulePanel><ModulePanel className="profile-wallet"><div className="module-row"><h3>成长补给站</h3><ModuleIcon file="a03b5" pack="guild" size={24}/></div>{wallet?Object.entries(pointNames).map(([id,label])=><div className="module-badge-allocation" key={id}><span>{label}徽章点</span><span>{wallet.badgeBalances[id]??0} 点</span></div>):<p>{error?"数据读取失败":"正在读取徽章点…"}</p>}<p>完成任务并通过审核后，获得对应类型的徽章点。</p><button data-page-navigation className="module-secondary" onClick={onBadgeShop}>去兑换徽章 →</button></ModulePanel></aside>
     </div>
-    {showGrowth&&<GrowthHistoryDialog onClose={()=>setShowGrowth(false)} onRefreshSummary={onRetry}/>}
+    {showGrowth&&<GrowthHistoryDialog key={wallet?.exchangeAccountId} onClose={()=>setShowGrowth(false)} onRefreshSummary={onRetry}/>}
   </div>;
 }

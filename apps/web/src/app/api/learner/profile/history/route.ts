@@ -13,7 +13,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "成长明细分页无效，请重新加载。" }, { status: 400, headers });
   }
   try {
-    const data = await apiRequest(`/api/v1/me/novice/growth?offset=${Number(offset)}&limit=${Number(limit)}`, "LEARNER");
+    const kind = params.get("kind") === "mall_exchange" ? "&kind=mall_exchange" : "";
+    const data = await apiRequest(`/api/v1/me/novice/growth?offset=${Number(offset)}&limit=${Number(limit)}${kind}`, "LEARNER");
     return NextResponse.json(data, { headers });
   } catch (error) {
     return NextResponse.json({ error: error instanceof ApiRequestError ? error.message : "成长明细读取失败，请重试。" }, {

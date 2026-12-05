@@ -25,6 +25,8 @@ test('growth history proxy uses the current learner session and drops caller ide
   const result=await route(async(...args)=>{calls.push(args);return {items:[],total:0,hasMore:false,nextOffset:null};}).GET(request('?offset=40&limit=20&learnerId=someone-else&organizationId=another-org'));
   assert.equal(result.status,200);assert.equal(result.headers.get('Cache-Control'),'no-store');
   assert.deepEqual(calls,[['/api/v1/me/novice/growth?offset=40&limit=20','LEARNER']]);
+  await route(async(...args)=>{calls.push(args);return {};}).GET(request('?kind=mall_exchange&learnerId=other'));
+  assert.deepEqual(calls[1],['/api/v1/me/novice/growth?offset=0&limit=20&kind=mall_exchange','LEARNER']);
 });
 
 test('growth history proxy rejects invalid pagination without accessing the API',async()=>{
@@ -102,15 +104,28 @@ test('exchange proxy forwards the learner request and retry key, rejecting malfo
   }
 });
 
-// Render the form's event handlers with the same hook slots across a retry.
-function exchangeForm(fetch, mallExchangeAvailable = true, sessionStorage) {
+function componentHooks() {
   const slots=[];
   let cursor=0;
+  const effects=[];
   const react={
     useRef(initial){const i=cursor++;return slots[i]??={current:initial};},
-    useState(initial){const i=cursor++;if(!(i in slots))slots[i]=typeof initial==='function'?initial():initial;return [slots[i],value=>{slots[i]=value;}];},
+    useState(initial){const i=cursor++;if(!(i in slots))slots[i]=typeof initial==='function'?initial():initial;
+      return [slots[i],value=>{slots[i]=typeof value==='function'?value(slots[i]):value;}];},
+    useCallback(callback,deps){const i=cursor++,previous=slots[i];if(previous&&deps.every((v,n)=>previous.deps[n]===v))return previous.callback;
+      slots[i]={deps,callback};return callback;},
+    useEffect(effect,deps){const i=cursor++,previous=slots[i];if(previous&&deps.every((v,n)=>previous.deps[n]===v))return;
+      effects.push(()=>{previous?.cleanup?.();slots[i]={deps,cleanup:effect()};});},
   };
-  const modules={react,'react/jsx-runtime':jsxRuntime,'./profileGrowth':helper(),'./ModuleShell':{ModuleIcon:'icon',ModulePanel:'section'}};
+  return {react,render(fn){cursor=0;const tree=fn();effects.splice(0).forEach(effect=>effect());return tree;}};
+}
+
+// Render the form's event handlers with the same hook slots across a retry.
+function exchangeForm(fetch, mallExchangeAvailable = true, sessionStorage, growthOverrides = {}) {
+  const hooks=componentHooks(),react=hooks.react;
+  let refreshes=0;
+  const refresh=()=>{refreshes++;};
+  const modules={react,'react/jsx-runtime':jsxRuntime,'./profileGrowth':{...helper(),...growthOverrides},'./ModuleShell':{ModuleIcon:'icon',ModulePanel:'section'}};
   const {ProfileExchange}=load('../src/app/project29/ProfileExchange.tsx',{require:name=>modules[name],fetch,crypto,window:{sessionStorage}});
   const receipts=[];
   function find(tree,type){
@@ -118,9 +133,8 @@ function exchangeForm(fetch, mallExchangeAvailable = true, sessionStorage) {
     if(tree.type===type)return tree;
     for(const child of [tree.props?.children].flat(Infinity)){const result=find(child,type);if(result)return result;}
   }
-  return {receipts,render(overrides={}){
-    cursor=0;
-    const tree=ProfileExchange({wallet:{...wallet,mallPoints:0,mallExchangeAvailable,...overrides},refresh(){},onExchanged:updated=>receipts.push(updated),showHistory(){}});
+  return {receipts,get refreshes(){return refreshes;},render(overrides={},historyOpen=false){
+    const tree=hooks.render(()=>ProfileExchange({wallet:{...wallet,mallPoints:0,mallExchangeAvailable,...overrides},refresh,onExchanged:updated=>receipts.push(updated),showHistory(){},historyOpen}));
     const form=find(tree,'form');
     if (!form) return {form,entry:find(tree,'button').props,status:find(tree,'p')?.props?.children};
     return {input:find(form,'input').props,button:find(form,'button').props,status:find(tree,'p')?.props?.children,submit:()=>form.props.onSubmit({preventDefault(){}})};
@@ -188,7 +202,7 @@ test('local exchange success identifies the credited points as local',async()=>{
 });
 
 test('the form distinguishes a reserved exchange, a confirmed external credit and a released reservation',async()=>{
-  for(const [settlementStatus,message] of [['pending',/待入账/],['credited',/已记入公司积分明细/],['failed',/10 经验已退回/]]){
+  for(const [settlementStatus,message] of [['pending',/待入账/],['credited',/已到账，可在公司商城查看余额/],['failed',/10 经验已退回/]]){
     const view=exchangeForm(async()=>Response.json({wallet,settlementStatus,points:1}));
     await view.render().submit();
     assert.match(view.render().status,message);
@@ -204,6 +218,49 @@ test('the form distinguishes a reserved exchange, a confirmed external credit an
   await refused.render().submit();assert.equal(refused.render().input.readOnly,false);assert.equal(refused.render().status,'可兑换经验不足');
 });
 
+test('a pending receipt follows its own company order and refreshes balances on credit or refund without another submission',async()=>{
+  for(const final of ['credited','failed']){
+    const id=randomUUID(), reads=[];
+    let sends=0,check,stops=0;
+    const view=exchangeForm(async()=>{
+      sends++;return Response.json({id,points:1,settlementStatus:'pending',wallet:{...wallet,mallExchangeMode:'company'}});
+    },true,undefined,{
+      watchPendingExchange(callback){check=callback;return ()=>{stops++;};},
+      async readGrowthPage(offset,signal,kind){
+        reads.push([offset,signal,kind]);
+        return offset===0?{items:[{kind:'mall_exchange',id:'mall_exchange:older',mallPoints:1,settlementStatus:final}],nextOffset:20}
+          :{items:[{kind:'mall_exchange',id:'mall_exchange:'+id,mallPoints:1,settlementStatus:final}],nextOffset:null};
+      },
+    });
+    await view.render().submit();
+    assert.match(view.render().status,/待入账/);
+    const signal=new AbortController().signal;
+    assert.equal(await check(signal),true);assert.equal(view.refreshes,0);
+    assert.equal(await check(signal),false);assert.equal(view.refreshes,1);
+    assert.match(view.render().status,final==='credited'?/1 商城积分已到账，可在公司商城查看余额/:/10 经验已退回/);
+    assert.deepEqual(reads,[[0,signal,'mall_exchange'],[20,signal,'mall_exchange']]);
+    assert.equal(sends,1);assert.equal(stops,1);
+  }
+});
+
+test('foreground polling pauses in a hidden tab, backs off and cancels when the observed order is terminal',async()=>{
+  const timers=new Map(), listeners=new Map();
+  let sequence=0,now=100000,finish,reads=0,signal;
+  const doc={hidden:false,addEventListener:(type,fn)=>listeners.set(type,fn),removeEventListener:type=>listeners.delete(type)};
+  const win={setTimeout:(fn,delay)=>{timers.set(++sequence,{fn,delay});return sequence;},clearTimeout:id=>timers.delete(id)};
+  const {watchPendingExchange}=load('../src/app/project29/profileGrowth.ts',{window:win,document:doc,Date:{now:()=>now}});
+  const stop=watchPendingExchange(async current=>{reads++;signal=current;return new Promise(resolve=>{finish=resolve;});});
+  const tick=()=>{assert.equal(timers.size,1);const [id,timer]=[...timers][0];timers.delete(id);now+=timer.delay;return timer.fn();};
+  assert.equal([...timers.values()][0].delay,2000);
+  doc.hidden=true;listeners.get('visibilitychange')();assert.equal(timers.size,0);
+  doc.hidden=false;listeners.get('visibilitychange')();
+  for(const nextDelay of [3000,5000,10000,20000,60000,60000]){
+    const result=tick();assert.equal(timers.size,0);listeners.get('visibilitychange')();assert.equal(timers.size,0);
+    finish(true);await result;assert.equal([...timers.values()][0].delay,nextDelay);
+  }
+  const last=tick();finish(false);await last;
+  assert.equal(reads,7);assert.equal(timers.size,0);assert.equal(listeners.size,0);assert.equal(signal.aborted,true);stop();
+});
 test('after a lost response only the originating learner can resume the same order in the current tab',async()=>{
   const rows=new Map();
   const storage={getItem:key=>rows.get(key)??null,setItem:(key,value)=>rows.set(key,value),removeItem:key=>rows.delete(key)};
@@ -221,6 +278,36 @@ test('after a lost response only the originating learner can resume the same ord
   const panel=reloaded.render({...account,availableXp:0});
   assert.equal(panel.input.readOnly,true);assert.equal(panel.button.children,'重新确认这笔兑换');
   await panel.submit();assert.equal(rows.size,0);assert.equal(reloaded.receipts.length,1);
+});
+
+test('the open history updates an older loaded exchange in place, preserving earlier pages and pagination',async()=>{
+  const hooks=componentHooks(), calls=[];
+  const old={...entry,id:'mall_exchange:older',kind:'mall_exchange',settlementStatus:'pending',xp:-10,mallPoints:1};
+  let initial,check,refreshes=0,stops=0;
+  const refresh=()=>{refreshes++;};
+  const modules={react:hooks.react,'react/jsx-runtime':jsxRuntime,'./JourneyDialogSurface':{JourneyDialogSurface:'div'},
+    './VillageTaskCard':{},'./profileGrowth':{...helper(),
+      watchPendingExchange(fn){check=fn;return ()=>{stops++;};},
+      async readGrowthPage(offset,_signal,kind){
+        calls.push([offset,kind]);
+        if(!kind)return offset===0?{items:[entry],total:3,hasMore:true,nextOffset:1}
+          :{items:[old],total:3,hasMore:true,nextOffset:2};
+        return {items:[{...old,settlementStatus:'credited'}],total:1,hasMore:false,nextOffset:null};
+      }}};
+  const {GrowthHistoryDialog,GrowthHistoryContent}=load('../src/app/project29/GrowthHistoryDialog.tsx',{
+    require:name=>modules[name],window:{setTimeout(fn){initial=fn;return 1;},clearTimeout(){}}});
+  const render=()=>{
+    const tree=hooks.render(()=>GrowthHistoryDialog({onClose(){},onRefreshSummary:refresh}));
+    return tree.props.children.props.children.find(node=>node.type===GrowthHistoryContent).props;
+  };
+  render();initial();await new Promise(resolve=>setImmediate(resolve));
+  render().onMore();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(render().page.items[1].settlementStatus,'pending');
+  await check(new AbortController().signal);
+  const {page}=render();
+  assert.deepEqual(Array.from(page.items,item=>item.id),[entry.id,old.id]);
+  assert.equal(page.items[1].settlementStatus,'credited');assert.equal(page.nextOffset,2);assert.equal(page.total,3);
+  assert.equal(refreshes,1);assert.equal(stops,1);assert.deepEqual(calls,[[0,undefined],[1,undefined],[0,'mall_exchange']]);
 });
 
 test('growth history fetch stays in authenticated context and honors cancellation',async()=>{

@@ -87,10 +87,11 @@ class CompanyLedger:
                             "has_more": more, "page_token": "second"}
         return {"items": deepcopy(items), "total": len(items), "has_more": False}
 
-    def reconcile(self):
+    def reconcile(self, readback=None):
         return exchange.sync_exchange_record(exchange_id=self.order_id, open_id="ou_employee", points=20, spent_xp=200,
                                              created_at=self.exchange_time, record_id="recOrder",
-                                             before_create=lambda: pytest.fail("must use the original record"))
+                                             before_create=lambda: pytest.fail("must use the original record"),
+                                             readback=readback)
 
 
 @pytest.fixture
@@ -171,6 +172,29 @@ def test_projection_counts_distinct_equal_amounts_and_rejects_duplicate_order_ac
     with pytest.raises(ApiError):
         company.reconcile()
     assert len(company.writes) == 2
+
+
+def test_stale_reads_after_each_successful_native_write_do_not_resend_it(company):
+    readback = exchange.NativeReadback()
+    original = deepcopy(company.order["fields"])
+    assert company.reconcile(readback).status == "pending" and readback.stage == "posted"
+    posted = deepcopy(company.order["fields"])
+    company.order["fields"] = original
+    assert company.reconcile(readback).status == "pending"
+    assert len(company.writes) == 1
+    # A regressing source must not undo an already-issued official posting.
+    original["到账状态"] = "入账失败"
+    with pytest.raises(ApiError):
+        company.reconcile(readback)
+    company.order["fields"] = deepcopy(posted)
+    assert company.reconcile(readback).status == "pending" and readback.stage == "acknowledged"
+    confirmed = deepcopy(company.order["fields"])
+    company.order["fields"] = posted
+    assert company.reconcile(readback).status == "pending"
+    assert len(company.writes) == 2
+    company.order["fields"] = confirmed
+    assert company.reconcile(readback).status == "credited"
+    assert confirmed["到账时间"] == posted["到账时间"]
 
 
 def test_new_record_waits_for_unique_search_and_a_duplicate_create_echo_cannot_post(company, monkeypatch):

@@ -106,9 +106,9 @@ export function parseGrowthPage(value: unknown): GrowthPage {
   return value as GrowthPage;
 }
 
-export async function readGrowthPage(offset: number, signal: AbortSignal): Promise<GrowthPage> {
+export async function readGrowthPage(offset: number, signal: AbortSignal, kind?: "mall_exchange"): Promise<GrowthPage> {
   if (!count(offset)) throw new Error("成长明细分页异常，请重新加载。");
-  const response = await fetch(`/api/learner/profile/history?offset=${offset}&limit=20`, {
+  const response = await fetch(`/api/learner/profile/history?offset=${offset}&limit=20${kind ? "&kind=mall_exchange" : ""}`, {
     credentials: "same-origin", cache: "no-store", signal,
   });
   const data: unknown = await response.json();
@@ -116,6 +116,40 @@ export async function readGrowthPage(offset: number, signal: AbortSignal): Promi
   const page = parseGrowthPage(data);
   if (page.hasMore && page.nextOffset! <= offset) throw new Error("成长明细分页异常，请重新加载。");
   return page;
+}
+
+/** Only one foreground read at a time. A prolonged company settlement is checked once per minute. */
+export function watchPendingExchange(check: (signal: AbortSignal) => Promise<boolean>) {
+  const delays = [2000, 3000, 5000, 10000, 20000, 60000];
+  const controller = new AbortController();
+  let timer: number | undefined;
+  let checks = 0;
+  let reading = false;
+  let lastRead = 0;
+  function stop() {
+    controller.abort();
+    window.clearTimeout(timer);
+    document.removeEventListener("visibilitychange", visibility);
+  }
+  function schedule(delay: number) {
+    window.clearTimeout(timer);
+    if (!document.hidden && !controller.signal.aborted && !reading) timer = window.setTimeout(read, delay);
+  }
+  async function read() {
+    if (document.hidden || controller.signal.aborted || reading) return;
+    reading = true;
+    lastRead = Date.now();
+    try {
+      if (!await check(controller.signal)) { stop(); return; }
+    } catch { /* Read failures leave the exchange pending until the next observation. */ }
+    finally { reading = false; }
+    checks++;
+    schedule(delays[Math.min(checks, delays.length - 1)]);
+  }
+  function visibility() { schedule(Math.max(0, lastRead + delays[0] - Date.now())); }
+  document.addEventListener("visibilitychange", visibility);
+  schedule(delays[0]);
+  return stop;
 }
 
 export const formatGrowthCount = (value: number | undefined) => typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("zh-CN") : "—";
