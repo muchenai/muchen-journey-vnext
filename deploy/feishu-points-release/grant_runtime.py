@@ -8,14 +8,14 @@ MUTABLE = ("create_started_at", "record_id", "status", "receipt", "credited_at",
 ROLE = "journey_next_runtime"
 
 
-def configure(connection, enabled):
+def configure(connection, enabled, *, grant=True):
     from sqlalchemy import text
 
     for table in TABLES:
         name = "public." + table
-        if enabled:
+        if enabled and grant:
             connection.execute(text(f"GRANT SELECT, INSERT ON TABLE {name} TO {ROLE}"))
-        if enabled and table == "mall_exchange_deliveries":
+        if enabled and grant and table == "mall_exchange_deliveries":
             connection.execute(text(f"GRANT UPDATE ({', '.join(MUTABLE)}) ON TABLE {name} TO {ROLE}"))
         for action in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
             actual = connection.scalar(text("SELECT has_table_privilege(:role, :name, :action)"),
@@ -36,9 +36,11 @@ if __name__ == "__main__":
     from sqlalchemy import create_engine, text
 
     arguments = sys.argv[1:]
-    assert arguments in (["enabled"], ["disabled"], ["rollback"], ["enabled", "restore"], ["disabled", "restore"])
+    assert arguments in (["enabled"], ["verify-enabled"], ["disabled"], ["rollback"], ["enabled", "restore"], ["disabled", "restore"])
     rehearsal = "restore" in arguments
     with create_engine(os.environ["DATABASE_URL"]).begin() as connection:
+        if arguments == ["verify-enabled"]:
+            connection.execute(text("SET TRANSACTION READ ONLY"))
         assert connection.scalar(text("SELECT current_database()")) == (
             "restore" if rehearsal else "journey_next_canary_20260901_c72fea5")
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0073_mall_exchange_delivery"
@@ -53,4 +55,4 @@ if __name__ == "__main__":
             for table in TABLES:
                 connection.execute(text(f"REVOKE INSERT ON TABLE public.{table} FROM {ROLE}"))
             connection.execute(text(f"REVOKE UPDATE ({', '.join(MUTABLE)}) ON TABLE public.mall_exchange_deliveries FROM {ROLE}"))
-        configure(connection, enabled="enabled" in arguments)
+        configure(connection, enabled=arguments[0] in ("enabled", "verify-enabled"), grant=arguments[0] == "enabled")

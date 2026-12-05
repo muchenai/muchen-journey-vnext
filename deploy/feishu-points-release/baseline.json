@@ -1,11 +1,11 @@
 {
   "schema_version": 4,
-  "base_candidate": "5349b0f47d84f9029f6e4a838bf1b07477fee79b",
-  "base_web_candidate": "5349b0f47d84f9029f6e4a838bf1b07477fee79b",
-  "base_release": "/srv/journey-next-production/canary/releases/5349b0f47d84f9029f6e4a838bf1b07477fee79b-course-workspace",
+  "base_candidate": "9a9d515d8b8aca8dad6126742782c1f044653cb0",
+  "base_web_candidate": "9a9d515d8b8aca8dad6126742782c1f044653cb0",
+  "base_release": "/srv/journey-next-production/canary/releases/9a9d515d8b8aca8dad6126742782c1f044653cb0-feishu-points-enabled",
   "database": "journey_next_canary_20260901_c72fea5",
   "migrations": {
-    "from": "0072_academy_homework_notices",
+    "from": "0073_mall_exchange_delivery",
     "to": "0073_mall_exchange_delivery"
   },
   "images": {

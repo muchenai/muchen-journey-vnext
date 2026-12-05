@@ -33,14 +33,14 @@ class FeishuTenantClient:
         self._token_until = 0
         self._lock = RLock()
 
-    def _call(self, path, params=None, *, body=None, token=None, retry_transport=True):
+    def _call(self, path, params=None, *, body=None, token=None, retry_transport=True, method=None):
         url = "https://open.feishu.cn/open-apis" + path
         if params:
             url += "?" + parse.urlencode(params)
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if token:
             headers["Authorization"] = "Bearer " + token
-        req = request.Request(url, data=json.dumps(body).encode() if body else None, headers=headers)
+        req = request.Request(url, data=json.dumps(body).encode() if body else None, headers=headers, method=method)
         for attempt in range(2):
             try:
                 try:
@@ -101,10 +101,12 @@ class FeishuTenantClient:
                 self._token_until = time.monotonic() + max(0, min(int(result.get("expire", 0))-60, 3600))
             return self._token
 
-    def app_data(self, path, params=None, *, body=None, retry_transport=True):
-        """Send a tenant-authorized request. Mutating callers must supply an idempotency key."""
+    def app_data(self, path, params=None, *, body=None, retry_transport=True, method=None):
+        """Send a tenant-authorized request. Callers control retry semantics for writes."""
         token = self._tenant_token()
         kwargs = {'body': body} if body is not None else {}
+        if method is not None:
+            kwargs['method'] = method
         if not retry_transport:
             kwargs['retry_transport'] = False
         try:
