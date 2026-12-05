@@ -71,6 +71,9 @@ test('personal profile still shows rewards when an older wallet has no mall poin
   assert.match(failed,/可兑换经验<\/span><strong>—/);assert.match(failed,/已用于兑换<\/span><strong>—/);
   assert.match(failed,/等级数据读取失败/);assert.doesNotMatch(failed,/<progress|Lv\.1/);
   const loading=renderToStaticMarkup(React.createElement(PersonalProfileView,{...props,wallet:null,badges:null,error:''}));
+  assert.match(loading,/正在读取兑换信息/);
+  assert.match(failed,/兑换信息读取失败/);
+  for(const incomplete of [loading,failed])assert.doesNotMatch(incomplete,/经验兑换暂未开放|商城积分 · 暂未开放/);
   assert.match(loading,/正在读取成长等级/);assert.doesNotMatch(loading,/<progress|Lv\.1/);
 });
 
@@ -90,6 +93,10 @@ test('personal profile places exchange beside growth and favorites before the ba
   assert.match(html,/class="profile-mall-number"><strong>11<\/strong><span>Journey 累计兑换积分/);
   assert.doesNotMatch(html,/积分余额/);
   assert.match(render({...props.wallet,availableXp:400,reservedXp:10}),/待入账兑换暂占 10 XP/);
+  assert.match(render({...props.wallet,mallExchangeMode:'local'}),/本地试兑（仅记录本机积分）/);
+  for(const mallExchangeMode of ['company','closed']){
+    assert.doesNotMatch(render({...props.wallet,mallExchangeMode}),/本地试兑/);
+  }
   assert.match(html,/可兑换经验<\/span><strong>410/);
   assert.match(html,/已用于兑换<\/span><strong>110/);
   assert.match(html,/10 经验 = 1 商城积分/);

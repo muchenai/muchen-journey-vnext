@@ -5,6 +5,7 @@ export type ProfileWallet = {
   reservedXp?: number;
   mallPoints?: number;
   mallExchangeAvailable?: boolean;
+  mallExchangeMode?: "local" | "company" | "closed";
   exchangeAccountId?: string;
   ownedMedalCount: number;
   badgeBalances: Record<string, number>;
@@ -74,6 +75,8 @@ export function parseProfileWallet(value: unknown): ProfileWallet {
   if (!record(value) || !count(value.xp) || !count(value.availableXp) || !count(value.redeemedXp)
     || (value.mallPoints !== undefined && !count(value.mallPoints))
     || (value.reservedXp !== undefined && !count(value.reservedXp))
+    || (value.mallExchangeMode !== undefined && value.mallExchangeMode !== "local"
+      && value.mallExchangeMode !== "company" && value.mallExchangeMode !== "closed")
     || (value.exchangeAccountId !== undefined && (typeof value.exchangeAccountId !== "string" || !value.exchangeAccountId))
     || !count(value.ownedMedalCount) || !record(value.badgeBalances)
     || !Object.values(value.badgeBalances).every(integer)) {

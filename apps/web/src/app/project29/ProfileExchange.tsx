@@ -76,6 +76,7 @@ export function ProfileExchange({ wallet, onExchanged, refresh, showHistory }: {
       const result = status === "credited" ? `${quantity} 商城积分已记入公司积分明细。`
         : status === "pending" ? `${quantity} 积分待入账，可在兑换记录中查看进度。`
         : status === "failed" ? `本次入账失败，${formatGrowthCount(points * XP_PER_MALL_POINT)} 经验已退回。`
+        : updated.mallExchangeMode === "local" ? `本地试兑成功，${quantity} 积分仅记录在本机。`
         : `Journey 已记录本次兑换的 ${quantity} 积分。`;
       remember(null);
       onExchanged(updated);
@@ -103,6 +104,7 @@ export function ProfileExchange({ wallet, onExchanged, refresh, showHistory }: {
     <div className="module-row"><div><span className="badge-eyebrow">MUCHEN REWARDS</span><h3>沐晨商城积分</h3></div><ModuleIcon file="d7bdc" size={28}/></div>
     <div className="profile-mall-number"><strong>{formatGrowthCount(wallet?.mallPoints)}</strong><span>{hasTotal ? "Journey 累计兑换积分" : wallet ? "暂未开放" : "累计兑换积分待读取"}</span></div>
     {hasTotal && <>
+      {wallet.mallExchangeMode === "local" && <div className="profile-exchange-rate">本地试兑（仅记录本机积分）</div>}
       <div className="profile-exchange-rate"><span>兑换比例</span><b>{XP_PER_MALL_POINT} 经验 = 1 商城积分</b></div>
       {enabled ? <form onSubmit={exchange} className="xp-exchange-form">{exchangeControls}</form>
         : <div className="xp-exchange-form">{exchangeControls}</div>}

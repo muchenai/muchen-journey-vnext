@@ -55,6 +55,10 @@ test('wallet requires authoritative XP and badge counts rather than filling miss
   assert.throws(()=>parseProfileWallet({...wallet,badgeBalances:{product:'10'}}));
   assert.equal(parseProfileWallet(wallet).mallPoints,undefined);
   assert.equal(parseProfileWallet({...wallet,mallPoints:0}).mallPoints,0);
+  for(const mallExchangeMode of ['local','company','closed']){
+    assert.equal(parseProfileWallet({...wallet,mallExchangeMode}).mallExchangeMode,mallExchangeMode);
+  }
+  assert.throws(()=>parseProfileWallet({...wallet,mallExchangeMode:'other'}));
   for(const mallPoints of ['1',null,-1,1.5,Number.MAX_SAFE_INTEGER+1])
     assert.throws(()=>parseProfileWallet({...wallet,mallPoints}));
 });
@@ -175,6 +179,12 @@ test('exchange form blocks invalid and in-flight submissions, reuses the uncerta
   const next=view.render().submit();
   assert.notEqual(calls[2].init.headers['Idempotency-Key'],retryKey);
   finish(Response.json({wallet:{...receipt.wallet,availableXp:70,redeemedXp:30,mallPoints:3}}));await next;
+});
+
+test('local exchange success identifies the credited points as local',async()=>{
+  const view=exchangeForm(async()=>Response.json({wallet:{...wallet,mallExchangeMode:'local'},points:1}));
+  await view.render({mallExchangeMode:'local'}).submit();
+  assert.equal(view.render().status,'本地试兑成功，1 积分仅记录在本机。');
 });
 
 test('the form distinguishes a reserved exchange, a confirmed external credit and a released reservation',async()=>{

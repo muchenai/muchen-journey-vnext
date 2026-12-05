@@ -95,11 +95,15 @@ def learner_credits(model, actor):
     return select(model).where(model.organization_id == actor.organization_id, learner_owns(model.user_id, actor))
 
 
-def mall_exchange_available(organization_id, settings=None):
+def mall_exchange_mode(organization_id, settings=None):
     settings = settings or get_settings()
     if getattr(settings, "feishu_mall_exchange_enabled", False):
-        return organization_id == settings.feishu_learner_organization_id
-    return settings.app_env == "local"
+        return "company" if organization_id == settings.feishu_learner_organization_id else "closed"
+    return "local" if settings.app_env == "local" else "closed"
+
+
+def mall_exchange_available(organization_id=None, settings=None):
+    return mall_exchange_mode(organization_id, settings) != "closed"
 
 
 def with_settlement(query):
@@ -148,10 +152,11 @@ def wallet_snapshot(session, actor, exchange_id=None):
         .select_from(costs.join(points, true()))).one()
     medal_count = session.scalar(owned_exchanges(session, MedalRedemption, actor).with_only_columns(
         func.count(MedalRedemption.medal_id.distinct())))
+    mode = mall_exchange_mode(actor.organization_id)
     balance = dict(taskPoints=task_points, xp=xp, badgeBalances=balances,
                 availableXp=xp-int(spent)-int(reserved), redeemedXp=int(spent), reservedXp=int(reserved), mallPoints=int(total),
                 companyCreditedPoints=int(company_points),
-                mallExchangeAvailable=mall_exchange_available(actor.organization_id), exchangeAccountId=str(actor.id),
+                mallExchangeMode=mode, mallExchangeAvailable=mode != "closed", exchangeAccountId=str(actor.id),
                 ownedMedalCount=medal_count)
     return balance, settlement
 

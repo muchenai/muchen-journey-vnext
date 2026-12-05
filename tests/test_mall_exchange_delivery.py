@@ -39,6 +39,7 @@ def test_write_timeout_retry_then_read_company_settlement(company, ledger, monke
     key = uuid4().hex
     queued = data(exchange(company, 10, key))
     assert queued["settlementStatus"] == "pending"
+    assert queued["wallet"]["mallExchangeMode"] == "company"
     assert data(exchange(company, 10, key)) == queued
     assert queued["wallet"]["exchangeAccountId"] == str(company["id"])
     assert queued["wallet"]["availableXp"] == 5 and queued["wallet"]["reservedXp"] == 100
