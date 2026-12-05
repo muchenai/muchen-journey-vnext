@@ -48,13 +48,15 @@ def verify_member_mapping(session, settings, subject, login_id):
         assert writer_id == login_id and get_directory().get_user(login_id)["open_id"] == login_id, "MALL_SAME_APP_MEMBER"
     else:
         assert writer_id != login_id, "MALL_CROSS_APP_MEMBER"
+    return writer_id
 
 
-def verify_company_member(session, settings):
+def verify_company_member(session, settings, gateway):
     from sqlalchemy import select
     from journey_api.directory_cache_models import DirectoryMember
     from journey_api.errors import ApiError
     from journey_api.identity import credential_hash
+    from journey_api.feishu_points_ledger import find_employee_summary
     from journey_api.models import ExternalIdentity, Role, RoleAssignment, User, UserStatus
 
     org = settings.feishu_learner_organization_id
@@ -78,7 +80,8 @@ def verify_company_member(session, settings):
             break
         attempts += 1
         try:
-            verify_member_mapping(session, settings, subject, member_by_subject[subject])
+            writer_id = verify_member_mapping(session, settings, subject, member_by_subject[subject])
+            find_employee_summary(settings, gateway, writer_id)
             return
         except ApiError as exc:
             if exc.retryable:
@@ -91,16 +94,19 @@ def main():
     from journey_api.config import get_settings
     from journey_api.db import SessionLocal
     from journey_api.feishu_directory import get_mall_gateway
+    from journey_api.feishu_points_ledger import verify_ledger_schema
     from journey_api.novice_economy import mall_exchange_mode
 
     settings = get_settings()
     assert settings.app_env == "production" and not settings.allow_fixture_identity
     assert mall_exchange_mode(settings.feishu_learner_organization_id, settings) == "company"
     assert settings.feishu_mall_app_id
-    verify_target(settings, get_mall_gateway(settings))
+    gateway = get_mall_gateway(settings)
+    verify_target(settings, gateway)
+    verify_ledger_schema(settings, gateway)
     with SessionLocal() as session:
         session.execute(text("SET TRANSACTION READ ONLY"))
-        verify_company_member(session, settings)
+        verify_company_member(session, settings, gateway)
     print("MALL_TARGET_AND_COMPANY_MEMBER_VERIFIED")
 
 

@@ -157,10 +157,15 @@ def sync_exchange_record(*, exchange_id: UUID, open_id: str, points: int, spent_
               "消耗经验": spent_xp, "兑换积分": points, "兑换时间": milliseconds, "到账状态": "待入账"}
     path = f"/bitable/v1/apps/{settings.feishu_mall_base_token}/tables/{settings.feishu_mall_table_id}/records"
     gateway = get_mall_gateway(settings)
+    summary_id = getattr(settings, "feishu_mall_summary_table_id", "")
+    search_fields = FIELD_NAMES
+    if summary_id:
+        from journey_api import feishu_points_ledger
+        search_fields += feishu_points_ledger.POSTING_FIELDS
     creating = False
     try:
         matches = gateway.app_data(path + "/search", {"user_id_type": "open_id", "page_size": 2}, body={
-            "field_names": list(FIELD_NAMES),
+            "field_names": list(search_fields),
             "filter": {"conjunction": "and", "conditions": [
                 {"field_name": "兑换单号", "operator": "is", "value": [str(exchange_id)]}]},
         })
@@ -195,4 +200,12 @@ def sync_exchange_record(*, exchange_id: UUID, open_id: str, points: int, spent_
         # Timeouts, idempotency conflicts and access errors cannot establish settlement.
         raise ApiError(503, "MALL_EXCHANGE_SYNC_UNAVAILABLE", "暂时无法核对飞书积分表，系统将重试。",
                        retryable=True, details=exc.details) from None
-    return _verify_record(record, fields, record_id)
+    result = _verify_record(record, fields, record_id)
+    if summary_id:
+        if creating:
+            # A create response cannot prove there is exactly one order with this UUID.
+            if result.status != "pending":
+                raise _conflict()
+        else:
+            return feishu_points_ledger.settle_verified_order(settings, gateway, record, fields, result)
+    return result

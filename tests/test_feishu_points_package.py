@@ -54,7 +54,9 @@ def test_package_binds_the_mode_helpers_and_public_metadata(tmp_path, monkeypatc
     manifest = json.loads((output / "manifest.json").read_text())
     assert manifest["exchange_enabled"] is enabled
     assert manifest["candidate"] == CANDIDATE and manifest["package_run_id"] == RUN
-    assert manifest["migrations"] == {"from": "0072_academy_homework_notices", "to": TARGET}
+    assert manifest["migrations"] == {"from": TARGET, "to": TARGET}
+    assert manifest["base_candidate"] == manifest["base_web_candidate"] == "9a9d515d8b8aca8dad6126742782c1f044653cb0"
+    assert manifest["base_release"].endswith("/" + manifest["base_candidate"] + "-feishu-points-enabled")
     assert set(manifest["archives"]) == {"api", "web"}
     for name, source in {
         "activate.py": "feishu-points-release/activate.py",

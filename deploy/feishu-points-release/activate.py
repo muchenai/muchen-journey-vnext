@@ -1,4 +1,4 @@
-"""Upgrade the live 0072 workspace or enable its already deployed 0073 candidate."""
+"""Activate the points release from its pinned predecessor or its staged disabled build."""
 import hashlib
 import json
 import os
@@ -17,6 +17,10 @@ from dynamic_release import Activation, PACKAGE_FILES, SECRET_FILES, event
 BASE = "5349b0f47d84f9029f6e4a838bf1b07477fee79b"
 BEFORE_BASE = "49eaf7eb4ee93b11b99aff519a2f59e283f3c636"
 BASE_BUILD = "46894748870"
+LIVE = "9a9d515d8b8aca8dad6126742782c1f044653cb0"
+LIVE_BUILD = "47496673189"
+LIVE_TRANSPORT = {"api": "sha256:c3863f7ed40fdb30714fd3a7417e7dce721e1b39cf02dc888eb56f72df7d7f76",
+                  "web": "sha256:bd004787e3292b1ad79b6225ca69fb4bf82f861bd21556ce97061bea3fc7df3d"}
 SOURCE = "0072_academy_homework_notices"
 TARGET = "0073_mall_exchange_delivery"
 DATABASE = "journey_next_canary_20260901_c72fea5"
@@ -24,6 +28,8 @@ RESTORE_IMAGE = "ghcr.io/muchenai/muchen-journey-vnext-dbrestore@sha256:1517ffbd
 BASE_TRANSPORT = {"api": "sha256:cecf5864bac3439d8c5fd4b71122112bac9fb5c556431de07deafd2657073086",
                   "web": "sha256:1268e56a1504a6f6c2f5f3025c64f7ef08a079e835ebffdcfebb52bdbe1a680d"}
 WRITER_TARGET = "aa02c2e5018dd979599bedd1e0c896acd578d87be9be4c03695e02a9b4961ee6"
+INTAKE_TABLE = "tbleEg4BUYjcFuMz"
+SUMMARY_TABLE = "tblINj0L802kUsEb"
 WRITER_KEYS = ("feishu_mall_app_id", "feishu_mall_app_secret", "feishu_mall_base_token", "feishu_mall_table_id")
 
 
@@ -40,8 +46,9 @@ def api_overrides(enabled, writer):
                 and re.fullmatch(r"[A-Za-z0-9]{1,128}", base)
                 and re.fullmatch(r"tbl[A-Za-z0-9]{1,125}", table), "MALL_WRITER_CONFIGURATION")
         binding = hashlib.sha256("\0".join((app, base, table)).encode()).hexdigest()
-        require(binding == WRITER_TARGET, "MALL_TARGET_CHANGED")
+        require(binding == WRITER_TARGET and table == INTAKE_TABLE, "MALL_TARGET_CHANGED")
         result.update((key.upper(), value) for key, value in writer.items())
+        result["FEISHU_MALL_SUMMARY_TABLE_ID"] = SUMMARY_TABLE
     return result
 
 
@@ -59,29 +66,33 @@ class PointsActivation(Activation):
         self.enabled = manifest.get("exchange_enabled")
         self.api_env_overrides = api_overrides(self.enabled, writer)
         self.mode = "enabled" if self.enabled else "disabled"
-        self.restore_acl_on_rollback = False
+        self.restore_acl_on_rollback = None
         candidate, build = manifest["candidate"], manifest["package_run_id"]
-        require(re.fullmatch(r"[0-9a-f]{40}", candidate) and candidate != BASE, "CANDIDATE")
+        require(re.fullmatch(r"[0-9a-f]{40}", candidate) and candidate not in (BASE, LIVE), "CANDIDATE")
         require(re.fullmatch(r"[0-9]+", build), "PACKAGE_RUN")
         original = ROOT / "releases" / (BASE + "-course-workspace")
+        live = ROOT / "releases" / (LIVE + "-feishu-points-enabled")
         disabled = ROOT / "releases" / (candidate + "-feishu-points")
         enabled = disabled.with_name(disabled.name + "-enabled")
-        require(manifest.get("schema_version") == 4 and manifest["base_release"] == original.as_posix()
-                and manifest["base_candidate"] == manifest["base_web_candidate"] == BASE, "BASE_PATH")
-        require(manifest["database"] == DATABASE and manifest["migrations"] == {"from": SOURCE, "to": TARGET},
+        pinned_base = manifest["base_candidate"]
+        source_path, source_schema = (live, TARGET) if pinned_base == LIVE else (original, SOURCE)
+        require(manifest.get("schema_version") == 4 and manifest["base_release"] == source_path.as_posix()
+                and manifest["base_web_candidate"] == pinned_base and pinned_base in (BASE, LIVE), "BASE_PATH")
+        require(manifest["database"] == DATABASE and manifest["migrations"] == {"from": source_schema, "to": TARGET},
                 "SCHEMA_OR_DATABASE_PIN")
         require(manifest["images"]["dbrestore"] == RESTORE_IMAGE and manifest["old_images"] == {}, "IMAGE_PIN")
         current = self.current()
         self.new = enabled if self.enabled else disabled
         self.already_active = current == self.new
-        require(current == original or current == disabled or self.already_active, "CURRENT_CHANGED")
+        require(current == source_path or current == disabled or self.already_active, "CURRENT_CHANGED")
+        self.base_enabled = current in (live, enabled)
         self.base = current
         self.backup = ROOT / "backups" / ("feishu-points-" + candidate + "-" + self.mode)
-        self.base_api = self.base_web = BASE if current == original else candidate
+        self.base_api = self.base_web = pinned_base if current == source_path else candidate
         receipt = json.loads(read_file(current / "activation-receipt.json"))
         prepared = json.loads(read_file(current / "schema-upgrade-prepared.json"))
         previous = prepared["manifest"]
-        expected_build = BASE_BUILD if current == original else build
+        expected_build = {original: BASE_BUILD, live: LIVE_BUILD}.get(current, build)
         expected_schema = SOURCE if current == original else TARGET
         require(receipt.get("status") == "PASS" and receipt.get("release") == self.base_api
                 and receipt.get("schema") == expected_schema and receipt.get("package_run_id") == expected_build
@@ -90,17 +101,22 @@ class PointsActivation(Activation):
         require(previous["candidate"] == self.base_api and previous["package_run_id"] == expected_build
                 and previous["database"] == DATABASE and previous["images"]["dbrestore"] == RESTORE_IMAGE
                 and previous["migrations"]["to"] == expected_schema, "BASE_PREPARED_MANIFEST")
-        previous_candidate = BEFORE_BASE if current == original else BASE
-        previous_schema = "0065_submit_completion_source" if current == original else SOURCE
-        if current == original:
-            require(all(previous["archives"][key]["config_digest"] == ref for key, ref in BASE_TRANSPORT.items()),
+        if current == source_path:
+            previous_candidate, previous_schema = ((BASE, SOURCE) if current == live else
+                                                    (BEFORE_BASE, "0065_submit_completion_source"))
+            transport = LIVE_TRANSPORT if current == live else BASE_TRANSPORT
+            require(all(previous["archives"][key]["config_digest"] == ref for key, ref in transport.items()),
                     "BASE_TRANSPORT_IMAGE")
+            if current == live:
+                require(previous.get("exchange_enabled") is True, "BASE_POINTS_MODE")
         else:
-            require(previous.get("exchange_enabled") is (current == enabled)
+            require(previous.get("exchange_enabled") is self.base_enabled
                     and previous.get("registry_images") == manifest["registry_images"]
                     and previous["archives"] == manifest["archives"], "STAGED_CANDIDATE_BINDING")
-            if current == enabled and previous["base_candidate"] == candidate:
+            previous_candidate, previous_schema = pinned_base, source_schema
+            if self.base_enabled and previous["base_candidate"] == candidate:
                 previous_candidate, previous_schema = candidate, TARGET
+        if current != original:
             self.source_schema, self.new_tables = TARGET, ()
         require(previous["base_candidate"] == previous["base_web_candidate"] == previous_candidate
                 and receipt["previous_api_release"] == receipt["previous_web_release"] == previous_candidate
@@ -116,6 +132,12 @@ class PointsActivation(Activation):
             (name in required or re.fullmatch(r"secrets/[A-Za-z0-9_.-]+", name)) and re.fullmatch(r"[0-9a-f]{64}", value)
             for name, value in self.base_hashes.items()), "BASE_CONFIGURATION_PROOF")
         self.verify_base_configuration()
+        if current != original:
+            actual_env = env_values(read_file(current / "secrets/api.env"))
+            require(actual_env.get("FEISHU_MALL_EXCHANGE_ENABLED") == str(self.base_enabled).lower(), "BASE_POINTS_MODE")
+            if self.already_active:
+                require(actual_env.get("FEISHU_MALL_SUMMARY_TABLE_ID", "") == (SUMMARY_TABLE if self.enabled else ""),
+                        "BASE_SUMMARY_TARGET")
 
     def verify_base(self):
         super().verify_base()
@@ -161,6 +183,7 @@ assert s.app_env == 'production' and s.exploration_unlock_on_submission and s.ex
 assert '/api/v1/me/profile/exchange' in app.openapi()['paths']
 print(mall_exchange_mode(s.feishu_learner_organization_id, s))
 """
+        probe += "\nassert (s.feishu_mall_summary_table_id or '') == " + repr(SUMMARY_TABLE if self.enabled else "")
         expected = b"company" if self.enabled else b"closed"
         require(self.docker_api("secrets/api.env", "python", "-c", probe, read_only=True).strip() == expected,
                 "MALL_RUNTIME_MODE")
@@ -180,18 +203,18 @@ print(mall_exchange_mode(s.feishu_learner_organization_id, s))
                            "python", "/tmp/grant_runtime.py", mode])
 
     def configure_grants(self):
-        self.run_grants("disabled")
-        if self.enabled:
-            # The read-only ACL above proves exactly which grants a pre-write rollback may remove.
-            self.restore_acl_on_rollback = True
-            self.run_grants("enabled")
+        self.run_grants("verify-enabled" if self.base_enabled else "disabled")
+        if self.enabled != self.base_enabled:
+            # Restore the predecessor's verified ACL if the switch fails before new business writes.
+            self.restore_acl_on_rollback = "enabled" if self.base_enabled else "rollback"
+            self.run_grants("enabled" if self.enabled else "rollback")
 
     def up(self, path):
         if path == self.base and self.restore_acl_on_rollback:
             # The shared guard calls up(base) only before candidate startup or after proving
             # no business writes. All forward-fix branches call up(new) and retain the grants.
             try:
-                self.run_grants("rollback")
+                self.run_grants(self.restore_acl_on_rollback)
             finally:
                 super().up(path)
                 if self.current() != path:
@@ -206,7 +229,7 @@ print(mall_exchange_mode(s.feishu_learner_organization_id, s))
 
     def verify_runtime_schema(self):
         if self.source_schema == TARGET:
-            # A switch from the disabled candidate uses the existing 0073 schema.
+            # Same-schema releases verify the predecessor ACL before changing runtime mode.
             self.configure_grants()
         super().verify_runtime_schema()
         if self.enabled:

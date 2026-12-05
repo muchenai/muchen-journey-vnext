@@ -135,6 +135,7 @@ class Settings(BaseSettings):
     feishu_mall_app_secret: str = Field(default="", repr=False)
     feishu_mall_base_token: str = Field(default="", repr=False)
     feishu_mall_table_id: str = ""
+    feishu_mall_summary_table_id: str = ""
     attachment_storage_root: str = "/tmp/journey-next-attachments"
     attachments_enabled: bool = False
     attachment_storage_backend: str = "LOCAL"
@@ -335,6 +336,11 @@ class Settings(BaseSettings):
             or len(self.feishu_mall_app_secret) < 16 or any(c.isspace() for c in self.feishu_mall_app_secret)
         ):
             raise ValueError("Invalid Feishu mall writer credentials")
+        if self.feishu_mall_summary_table_id and (
+            not re.fullmatch(r"tbl[A-Za-z0-9]{1,125}", self.feishu_mall_summary_table_id)
+            or self.feishu_mall_summary_table_id == self.feishu_mall_table_id
+        ):
+            raise ValueError("FEISHU_MALL_SUMMARY_TABLE_ID must identify a separate employee summary table")
         if self.feishu_mall_exchange_enabled:
             if not self.feishu_oauth_enabled or not self.feishu_learner_organization_id:
                 raise ValueError("Feishu mall exchange requires the company OAuth application and organization")
