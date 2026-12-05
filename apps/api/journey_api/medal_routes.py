@@ -18,6 +18,7 @@ from journey_api.identity import add_audit
 from journey_api.management_access_models import MallExchangeDelivery, MallPointExchange
 from journey_api import feishu_mall_exchange, novice_economy
 from journey_api.mall_exchange_delivery import target_hash
+from journey_api.mall_exchange_worker import wake_exchange_worker
 from journey_api.review_admin_models import MedalDefinition, MedalRedemption
 from journey_api.review_admin_access import require_publisher
 from journey_api.review_admin_routes import envelope, audit
@@ -192,6 +193,7 @@ def exchange_mall_points(command: ExchangeMallPoints, request: Request,
     receipt_owner = owner if current_round(session, actor.organization_id, actor.id) else actor.id
     exchange = session.scalar(owned_exchanges(session, MallPointExchange, learner).where(
         MallPointExchange.request_key == request_key).order_by(MallPointExchange.created_at).limit(1))
+    queued_delivery = False
     if exchange:
         if exchange.points != command.points:
             raise ApiError(409, "IDEMPOTENCY_KEY_REUSED", "此兑换请求已用于其他数量，请重新确认。")
@@ -208,6 +210,7 @@ def exchange_mall_points(command: ExchangeMallPoints, request: Request,
         session.flush()
         if external:
             session.add(MallExchangeDelivery(exchange_id=exchange.id, open_id=open_id, target_hash=target_hash(settings)))
+            queued_delivery = True
         add_audit(session, request_id=request.state.request_id, organization_id=actor.organization_id,
                   actor_id=actor.id, action="profile.mall_exchange", resource_type="mall_point_exchange",
                   resource_id=exchange.id, result="SUCCESS", details={"points":exchange.points, "spentXp":cost,
@@ -219,6 +222,8 @@ def exchange_mall_points(command: ExchangeMallPoints, request: Request,
     if settlement is not None:
         response["settlementStatus"] = settlement
     session.commit()
+    if queued_delivery:
+        wake_exchange_worker()
     return envelope(request, response)
 
 

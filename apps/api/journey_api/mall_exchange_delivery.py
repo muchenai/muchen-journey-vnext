@@ -55,14 +55,26 @@ def process_next_exchange(session) -> bool:
         claimed_here = delivery.status == "pending" and delivery.record_id is None and delivery.create_started_at is not None
         return claimed_here
 
+    native = bool(getattr(settings, "feishu_mall_summary_table_id", ""))
+    readback = feishu_mall_exchange.NativeReadback() if native else None
+    sync_options = {"readback": readback} if native else {}
     try:
-        result = feishu_mall_exchange.sync_exchange_record(
-            exchange_id=exchange.id, open_id=delivery.open_id, points=exchange.points,
-            spent_xp=exchange.spent_xp, created_at=exchange.created_at, record_id=delivery.record_id,
-            before_create=before_create)
-        if (not result.record_id or result.status not in {"pending", "credited", "failed"}
-                or delivery.record_id and result.record_id != delivery.record_id):
-            raise ValueError("Unexpected exchange record")
+        # A new native order has at most three writes: create, post and acknowledge.
+        # Each step requires fresh provider evidence. External-ledger settlements
+        # keep their normal polling cadence while the company processes the order.
+        for _ in range(4 if native else 1):
+            previous_stage = readback.stage if readback else None
+            result = feishu_mall_exchange.sync_exchange_record(
+                exchange_id=exchange.id, open_id=delivery.open_id, points=exchange.points,
+                spent_xp=exchange.spent_xp, created_at=exchange.created_at, record_id=delivery.record_id,
+                before_create=before_create, **sync_options)
+            if (not result.record_id or result.status not in {"pending", "credited", "failed"}
+                    or delivery.record_id and result.record_id != delivery.record_id):
+                raise ValueError("Unexpected exchange record")
+            # Preserve the first verified record even if a later read fails.
+            delivery.record_id = result.record_id
+            if result.status != "pending" or not readback or readback.stage == previous_stage:
+                break
     except SQLAlchemyError:
         raise
     except Exception as error:
@@ -75,12 +87,17 @@ def process_next_exchange(session) -> bool:
         reason = error.code if isinstance(error, ApiError) else type(error).__name__
         logger.warning("Feishu exchange %s retry scheduled after %s", exchange.id, reason)
     else:
-        delivery.record_id = result.record_id
         delivery.status = result.status
         delivery.receipt = result.receipt
         delivery.credited_at = result.credited_at
-        delivery.attempts = 0
-        if result.status == "pending":
+        if result.status == "pending" and native:
+            delivery.attempts += 1
+            delay = min(120, 5 * 2 ** min(delivery.attempts - 1, 5))
+            delivery.next_attempt_at = datetime.now(UTC) + timedelta(seconds=delay)
+        elif result.status == "pending":
+            delivery.attempts = 0
             delivery.next_attempt_at = datetime.now(UTC) + timedelta(minutes=2)
+        else:
+            delivery.attempts = 0
     session.commit()
     return True

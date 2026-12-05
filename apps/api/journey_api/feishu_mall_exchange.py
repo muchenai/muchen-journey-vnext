@@ -25,6 +25,12 @@ class ExchangeRecord:
     credited_at: datetime | None
 
 
+@dataclass
+class NativeReadback:
+    """Last write issued for this locked order during one bounded reconciliation."""
+    stage: Literal["created", "posted", "acknowledged"] | None = None
+
+
 FIELD_NAMES = ("兑换单号", "兑换员工", "消耗经验", "兑换积分", "兑换时间", "到账状态", "到账时间", "入账凭证")
 OPEN_ID = re.compile(r"ou_[A-Za-z0-9_-]{1,170}")
 UNION_ID = re.compile(r"on_[A-Za-z0-9_-]{1,170}")
@@ -142,7 +148,7 @@ def _verify_record(record, expected, previous_id) -> ExchangeRecord:
 
 def sync_exchange_record(*, exchange_id: UUID, open_id: str, points: int, spent_xp: int,
                          created_at: datetime, before_create: Callable[[], bool],
-                         record_id: str | None = None) -> ExchangeRecord:
+                         record_id: str | None = None, readback: NativeReadback | None = None) -> ExchangeRecord:
     """Consume a durable create permit before sending. All subsequent ambiguous attempts are read-only."""
     settings = get_settings()
     if not settings.feishu_mall_exchange_enabled:
@@ -206,6 +212,8 @@ def sync_exchange_record(*, exchange_id: UUID, open_id: str, points: int, spent_
             # A create response cannot prove there is exactly one order with this UUID.
             if result.status != "pending":
                 raise _conflict()
+            if readback is not None:
+                readback.stage = "created"
         else:
-            return feishu_points_ledger.settle_verified_order(settings, gateway, record, fields, result)
+            return feishu_points_ledger.settle_verified_order(settings, gateway, record, fields, result, readback)
     return result

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { JourneyDialogSurface } from "./JourneyDialogSurface";
 import { pointNames } from "./VillageTaskCard";
-import { formatGrowthCount, formatGrowthDelta, readGrowthPage, type GrowthEntry, type GrowthPage } from "./profileGrowth";
+import { formatGrowthCount, formatGrowthDelta, readGrowthPage, watchPendingExchange, type GrowthEntry, type GrowthPage } from "./profileGrowth";
 
 export function GrowthHistoryContent({ page, loading, error, onRetry, onMore }: {
   page: GrowthPage | null;
@@ -92,6 +92,29 @@ export function GrowthHistoryDialog({ onClose, onRefreshSummary }: { onClose: ()
     const initial = window.setTimeout(() => void load(0), 0);
     return () => { window.clearTimeout(initial); pending.current?.abort(); pending.current = null; element?.close(); };
   }, [load]);
+  const pendingIds = page?.items.filter(item => item.settlementStatus === "pending").map(item => item.id).join("|") ?? "";
+  useEffect(() => {
+    if (!pendingIds) return;
+    const watched = new Set(pendingIds.split("|"));
+    let offset = 0;
+    return watchPendingExchange(async signal => {
+      if (pending.current) return true;
+      const result = await readGrowthPage(offset, signal, "mall_exchange");
+      if (signal.aborted) return false;
+      const matches = result.items.filter(item => watched.has(item.id) && item.kind === "mall_exchange");
+      for (const item of matches) watched.delete(item.id);
+      offset = watched.size ? result.nextOffset ?? 0 : 0;
+      if (!offset) for (const id of pendingIds.split("|")) watched.add(id);
+      const settled = new Map(matches.filter(item => item.settlementStatus === "credited" || item.settlementStatus === "failed")
+        .map(item => [item.id, item]));
+      if (settled.size) {
+        setPage(previous => previous && { ...previous, items: previous.items.map(item =>
+          item.settlementStatus === "pending" ? settled.get(item.id) ?? item : item) });
+        onRefreshSummary?.();
+      }
+      return true;
+    });
+  }, [pendingIds, onRefreshSummary]);
   const refresh = () => { if (pending.current) return; onRefreshSummary?.(); void load(0); };
   return <dialog ref={modal} className="module-dialog journey-dialog profile-growth-dialog" aria-labelledby="profile-growth-title" aria-describedby="profile-growth-description" onCancel={onClose}>
     <JourneyDialogSurface>

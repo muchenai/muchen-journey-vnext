@@ -1,6 +1,6 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ModuleIcon, ModulePanel } from "./ModuleShell";
-import { formatGrowthCount, parseProfileWallet, parseSettlementStatus, XP_PER_MALL_POINT, type ProfileWallet } from "./profileGrowth";
+import { formatGrowthCount, parseProfileWallet, parseSettlementStatus, readGrowthPage, watchPendingExchange, XP_PER_MALL_POINT, type ProfileWallet } from "./profileGrowth";
 
 type ExchangeRequest = { key: string; points: number };
 
@@ -21,23 +21,46 @@ function storeUnconfirmed(storageKey: string, order: ExchangeRequest | null) {
   } catch { /* The active form can still retry the same order when tab storage is unavailable. */ }
 }
 
-export function ProfileExchange({ wallet, onExchanged, refresh, showHistory }: {
+function settlementMessage(status: "credited" | "failed", points: number) {
+  return status === "credited" ? `${formatGrowthCount(points)} 商城积分已到账，可在公司商城查看余额。`
+    : `本次入账失败，${formatGrowthCount(points * XP_PER_MALL_POINT)} 经验已退回。`;
+}
+
+export function ProfileExchange({ wallet, onExchanged, refresh, showHistory, historyOpen = false }: {
   wallet: ProfileWallet | null;
   onExchanged: (updated: ProfileWallet) => void;
   refresh: () => void;
   showHistory: () => void;
+  historyOpen?: boolean;
 }) {
   const storageKey = wallet?.exchangeAccountId ? `journey.exchange.${wallet.exchangeAccountId}` : "";
   const [unconfirmed, setUnconfirmed] = useState(() => readUnconfirmed(storageKey));
   const [amount, setAmount] = useState("1");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [awaiting, setAwaiting] = useState<{ id: string; points: number } | null>(null);
   const pending = useRef(false);
   const hasTotal = wallet?.mallPoints !== undefined;
   const enabled = hasTotal && (wallet.mallExchangeAvailable === true || unconfirmed !== null);
   const maximum = Math.floor((wallet?.availableXp ?? 0) / XP_PER_MALL_POINT);
   const points = unconfirmed?.points ?? Number(amount);
   const valid = unconfirmed !== null || (Number.isSafeInteger(points) && points > 0 && points <= maximum);
+
+  useEffect(() => {
+    if (!awaiting || historyOpen) return;
+    let offset = 0;
+    return watchPendingExchange(async signal => {
+      const page = await readGrowthPage(offset, signal, "mall_exchange");
+      if (signal.aborted) return false;
+      const order = page.items.find(row => row.kind === "mall_exchange" && row.id === `mall_exchange:${awaiting.id}` && row.mallPoints === awaiting.points);
+      if (!order) offset = page.nextOffset ?? 0;
+      if (order?.settlementStatus !== "credited" && order?.settlementStatus !== "failed") return true;
+      setMessage(settlementMessage(order.settlementStatus, awaiting.points));
+      setAwaiting(null);
+      refresh();
+      return false;
+    });
+  }, [awaiting, refresh, historyOpen]);
 
   function remember(order: ExchangeRequest | null) {
     setUnconfirmed(order);
@@ -50,6 +73,7 @@ export function ProfileExchange({ wallet, onExchanged, refresh, showHistory }: {
     pending.current = true;
     setBusy(true);
     setMessage("");
+    setAwaiting(null);
     try {
       const order = unconfirmed ?? { key: crypto.randomUUID(), points };
       remember(order);
@@ -73,13 +97,14 @@ export function ProfileExchange({ wallet, onExchanged, refresh, showHistory }: {
       const status = parseSettlementStatus(receipt.settlementStatus);
       if (receipt.points !== undefined && receipt.points !== points) throw new Error();
       const quantity = formatGrowthCount(points);
-      const result = status === "credited" ? `${quantity} 商城积分已记入公司积分明细。`
+      const result = status === "credited" || status === "failed" ? settlementMessage(status, points)
         : status === "pending" ? `${quantity} 积分待入账，可在兑换记录中查看进度。`
-        : status === "failed" ? `本次入账失败，${formatGrowthCount(points * XP_PER_MALL_POINT)} 经验已退回。`
         : updated.mallExchangeMode === "local" ? `本地试兑成功，${quantity} 积分仅记录在本机。`
         : `Journey 已记录本次兑换的 ${quantity} 积分。`;
       remember(null);
       onExchanged(updated);
+      if (status === "pending" && typeof receipt.id === "string" && receipt.id && updated.mallExchangeMode !== "local")
+        setAwaiting({ id: receipt.id, points });
       setAmount("");
       setMessage(result);
     } catch {

@@ -34,6 +34,46 @@ def due(exchange_id):
         session.get(MallExchangeDelivery, UUID(exchange_id)).next_attempt_at = datetime.now(UTC) - timedelta(seconds=1)
 
 
+def test_native_followup_read_failure_preserves_pin_and_yields_to_other_orders(company, ledger, monkeypatch):
+    ledger.feishu_mall_summary_table_id = "tblStaff"
+    key = UUID(data(exchange(company, 1))["id"])
+    calls = []
+
+    def remote(*, readback, record_id, **kwargs):
+        calls.append(record_id)
+        if len(calls) == 1:
+            readback.stage = "created"
+            return feishu_mall_exchange.ExchangeRecord("recOriginal", "pending", None, None)
+        raise TimeoutError("readback unavailable")
+
+    monkeypatch.setattr(feishu_mall_exchange, "sync_exchange_record", remote)
+    assert process() and calls == [None, "recOriginal"]
+    assert not process()
+    with SessionLocal() as session:
+        delivery = session.get(MallExchangeDelivery, key)
+        assert delivery.record_id == "recOriginal" and delivery.status == "pending"
+        assert delivery.credited_at is None and delivery.receipt is None
+        assert delivery.next_attempt_at > datetime.now(UTC)
+
+
+def test_wake_happens_once_after_committed_exchange_is_visible(company, ledger, monkeypatch):
+    from journey_api import medal_routes
+    from journey_api.management_access_models import MallPointExchange
+
+    seen = []
+    key = uuid4().hex
+    def wake():
+        with SessionLocal() as session:
+            order = session.scalar(select(MallPointExchange).where(MallPointExchange.request_key == key))
+            assert session.get(MallExchangeDelivery, order.id).status == "pending"
+            seen.append(str(order.id))
+
+    monkeypatch.setattr(medal_routes, "wake_exchange_worker", wake)
+    original = data(exchange(company, 1, key))["id"]
+    assert data(exchange(company, 1, key))["id"] == original
+    assert seen == [original]
+
+
 @pytest.mark.parametrize("outcome", ["credited", "failed"])
 def test_write_timeout_retry_then_read_company_settlement(company, ledger, monkeypatch, outcome):
     key = uuid4().hex
