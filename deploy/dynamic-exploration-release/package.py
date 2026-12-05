@@ -24,17 +24,25 @@ def sha(path):
 
 def package(build, output, *, course_workspace=False):
     source = ROOT / "deploy/dynamic-exploration-release"
-    profile = ROOT / "deploy/course-workspace-release" if course_workspace else source
+    release_profile = "course-workspace" if course_workspace else os.environ.get("RELEASE_PROFILE", "dynamic-exploration")
+    if release_profile not in {"dynamic-exploration", "course-workspace", "feishu-points"}:
+        raise ValueError("UNKNOWN_RELEASE_PROFILE")
+    profile = ROOT / "deploy" / (release_profile + "-release")
     shared = ROOT / "deploy/academy-release"
     manifest = json.loads((profile / "baseline.json").read_text(encoding="utf-8"))
     manifest["candidate"] = os.environ["CANDIDATE"]
     manifest["package_run_id"] = os.environ["PACKAGE_RUN"]
+    if release_profile == "feishu-points":
+        exchange_enabled = os.environ["EXCHANGE_ENABLED"]
+        if exchange_enabled not in {"true", "false"}:
+            raise ValueError("INVALID_EXCHANGE_MODE")
+        manifest["exchange_enabled"] = exchange_enabled == "true"
     for line in (build / "SHA256SUMS").read_text().splitlines():
         expected, name = line.split(maxsplit=1)
         path = (build / name).resolve()
         assert path.parent == build.resolve() and sha(path) == expected, "HANDOFF_SHA"
     build_manifest = build / "release-manifest.json"
-    if course_workspace:
+    if release_profile in {"course-workspace", "feishu-points"}:
         assert json.loads(build_manifest.read_text())["migration"]["head"] == manifest["migrations"]["to"], "CANDIDATE_SCHEMA"
     binding = build_binding(build_manifest, manifest["package_run_id"])
     assert binding == json.loads((build / "candidate-binding.json").read_text()), "BINDING_CHANGED"
@@ -77,8 +85,11 @@ def package(build, output, *, course_workspace=False):
         "catalog_actor.py": source / "catalog_actor.py",
         "disk_space.py": shared / "disk_space.py", "image_transport.py": shared / "image_transport.py",
     }
-    if course_workspace:
+    if release_profile in {"course-workspace", "feishu-points"}:
         files["dynamic_release.py"] = source / "activate.py"
+    if release_profile == "feishu-points":
+        files["facts_guard.py"] = ROOT / "deploy/course-workspace-release/facts_guard.py"
+        files["mall_preflight.py"] = profile / "preflight.py"
     for name, path in files.items():
         shutil.copyfile(path, output / name)
     manifest["disk_budget"] = disk_budget(sum(path.stat().st_size for path in output.iterdir()) + 1024**2,
@@ -91,5 +102,4 @@ def package(build, output, *, course_workspace=False):
 
 
 if __name__ == "__main__":
-    package(Path(os.environ["BUILD_DIR"]), Path(os.environ["PACKAGE_DIR"]),
-            course_workspace=os.environ.get("RELEASE_PROFILE") == "course-workspace")
+    package(Path(os.environ["BUILD_DIR"]), Path(os.environ["PACKAGE_DIR"]))

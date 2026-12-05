@@ -28,9 +28,9 @@ Journey 会定期读取原记录。待入账期间预留经验，确认到账后
 
 ## Journey 运维
 
-1. 在正式发布流程中将数据库从 `0072_academy_homework_notices` 升至 `0073_mall_exchange_delivery`，部署匹配的 API 和学员端。使用公司现有的 OAuth 应用凭据、组织和通讯录同步配置。
-2. 为写表机器人单独设置服务端环境变量 `FEISHU_MALL_APP_ID`、`FEISHU_MALL_APP_SECRET`，并配置 `FEISHU_MALL_BASE_TOKEN`、`FEISHU_MALL_TABLE_ID`。登录应用继续使用原有登录凭据。启用前，先在测试表用指定的写表机器人联调员工匹配、公司记账回写、重复兑换请求及失败退回。
-3. 确认公司积分系统已接入后，由数据库部署账号执行以下授权，再置 `FEISHU_MALL_EXCHANGE_ENABLED=true` 并重新加载 API 服务。API 自带兑换处理线程，多实例通过数据库行锁领取订单。生产应用继续使用 `APP_ENV=production`。
+1. 在 GitHub 的 `production-canary-uat` 环境设置写表机器人的 `FEISHU_MALL_APP_ID`、`FEISHU_MALL_APP_SECRET` 和目标表的 `FEISHU_MALL_BASE_TOKEN`、`FEISHU_MALL_TABLE_ID`。登录应用沿用公司现有的 OAuth 凭据和通讯录配置。
+2. 将发布改动合入 `main`，等该提交的 `Mainline Candidate Gate` 成功。从 `main` 运行 `Feishu Points Exchange Release`，在 `expected_commit` 填完整提交 SHA，在 `package_run` 填上述成功构建的运行编号。确认公司积分系统已接通自动记账和回写后，勾选 `exchange_enabled`。
+3. 发布流程检查写表配置和员工身份关联，升级数据库至 `0073_mall_exchange_delivery`，并部署配套 API 和学员端。开启兑换时，流程为运行账号授予下列权限。API 的兑换线程通过数据库行锁领取订单，生产环境使用 `APP_ENV=production`。
 
 ```sql
 BEGIN;

@@ -1,0 +1,15 @@
+{
+  "schema_version": 4,
+  "base_candidate": "5349b0f47d84f9029f6e4a838bf1b07477fee79b",
+  "base_web_candidate": "5349b0f47d84f9029f6e4a838bf1b07477fee79b",
+  "base_release": "/srv/journey-next-production/canary/releases/5349b0f47d84f9029f6e4a838bf1b07477fee79b-course-workspace",
+  "database": "journey_next_canary_20260901_c72fea5",
+  "migrations": {
+    "from": "0072_academy_homework_notices",
+    "to": "0073_mall_exchange_delivery"
+  },
+  "images": {
+    "dbrestore": "ghcr.io/muchenai/muchen-journey-vnext-dbrestore@sha256:1517ffbd8fdf7c4946535604bfa8df5299456b7749e5396c0edcbb345fe76d6a"
+  },
+  "old_images": {}
+}
