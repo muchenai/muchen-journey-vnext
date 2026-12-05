@@ -14,15 +14,15 @@ RUNTIME_DOCKERFILES = (
 OPENSSL_PACKAGE_SHA256 = {
     "amd64": (
         "x86_64",
-        "042026082cc9bc7872d1baa81755c50efa70b05f03b5369fdc5f0a1303009720",
-        "18c5778cbe52e1991303f8531970b05d4e6e036ea08349322f7422f42a689dc7",
-        "ed11241475e5757ce8eb9788b18116a804a579395d4813605df12989a2acbabf",
+        "4d83ddbbfb98473a7a203abcef0388a1ded210d9e08d9605cc3efb1f5904c817",
+        "f854b75592662f5cf4057386deda2af70b88cf24c688ab516c45bb08039534a4",
+        "c6e17c4f37efd8d7393ee1b674a05dc529acedc1c10c20e3ee81eff682d491a6",
     ),
     "arm64": (
         "aarch64",
-        "58ea027d8bd64fffac7d2106a9034341d6735387298a5e01b551429c73a13c71",
-        "4aff30f84e7ac922b026f8b2dd574d91bb3bb01d22767a8a9a0a10c5ef64a44b",
-        "4f5adffa94887a87807d9222cf26930e906ae47e6a15ee9b8d1da034d695614d",
+        "98038bb712e8e3e9c89e892760c509c4ae2f48a8052d5a5d10973b69c0379ee2",
+        "48f49e5943321632c10d331fe6b27e4e5340df1573f5ee3a42fbe37b63311dc4",
+        "dc49880d64a0871bee7ec78e316796a714d43b581e34c84d25bce06c086d1c3d",
     ),
 }
 
@@ -53,7 +53,7 @@ def test_python_runtime_images_use_the_reviewed_digest_and_non_root_user() -> No
         assert "USER journey" in content
         assert "python:3.14.6-slim" not in content
         assert "sha256sum -c -" in content
-        assert "openssl-3.5.9-r1.apk" in content
+        assert "openssl-3.5.10-r0.apk" in content
         assert "apk add --no-network" in content
         assert content.index("RUN python -m pip install --require-hashes") < content.index(
             "ARG VCS_REF=local"
@@ -68,7 +68,7 @@ def test_web_runtime_removes_package_manager_toolchain_before_non_root_user() ->
     content = (ROOT / "apps/web/Dockerfile").read_text(encoding="utf-8")
     runtime = content.split(" AS runtime\n", 1)[1]
     assert "sha256sum -c -" in runtime
-    assert "openssl-3.5.9-r1.apk" in runtime
+    assert "openssl-3.5.10-r0.apk" in runtime
     assert "apk add --no-network" in runtime
     removal = runtime.index("RUN rm -rf /usr/local/lib/node_modules/npm")
     user = runtime.index("USER nextjs")

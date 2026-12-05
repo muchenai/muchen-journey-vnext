@@ -16,7 +16,7 @@ from facts_guard import snapshot
 from grant_runtime import TABLE_ACCESS, grant_homework_access, grant_read_access
 from journey_api.fixtures import ASSIGNMENT_ID, LEARNER_ID, OPERATOR_ID, ORGANIZATION_ID
 from scripts.wp06_ops import COURSE_WORKSPACE_TABLES as TABLES
-from scripts.wp06_ops import ACADEMY_HOMEWORK_TABLES, EXPECTED_MIGRATION_HEAD
+from scripts.wp06_ops import ACADEMY_HOMEWORK_TABLES
 
 SOURCE = "0060_migrated_ai_ownership"
 TARGET = "0063_admin_video_storage"
@@ -225,18 +225,19 @@ with engine.begin() as conn:
                         31, '2026-01-01T12:00:00.123400+00:00')"""), values)
 
 before_homework = facts()
+homework_head = "0072_academy_homework_notices"
 assert set(TABLE_ACCESS) == set(ACADEMY_HOMEWORK_TABLES)
 # Exercise receipt timestamps with a non-UTC PostgreSQL session, including
 # fractional seconds, while preserving the caller's connection settings.
 os.environ["PGOPTIONS"] = os.environ.get("PGOPTIONS", "") + " -c timezone=Asia/Shanghai"
 for attempt in range(2):
-    alembic("upgrade", "head")
+    alembic("upgrade", homework_head)
     after = facts()
     assert set(after) - set(before_homework) == set(ACADEMY_HOMEWORK_TABLES)
     assert all(after[name][0] == 0 for name in ACADEMY_HOMEWORK_TABLES)
     assert {name: after[name] for name in before_homework} == before_homework, "UNEXPECTED_HOMEWORK_MIGRATION_CHANGE"
     with engine.begin() as conn:
-        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == EXPECTED_MIGRATION_HEAD
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == homework_head
         for i, course_id in enumerate(study_ids):
             expected = dict(cases[i][2])
             if i == 0:
@@ -276,8 +277,47 @@ timer_facts = facts()
 refused = subprocess.run(["alembic", "downgrade", completion_head], capture_output=True, text=True)
 assert refused.returncode != 0 and "Preserve existing external course study time" in refused.stderr
 assert facts() == timer_facts, "REFUSED_TIMER_DOWNGRADE_CHANGED_RECORDS"
-alembic("upgrade", "head")
+alembic("upgrade", homework_head)
 with engine.connect() as conn:
     assert conn.scalar(text("SELECT sum(elapsed_ms) FROM course_link_timers")) == 1500
 print("0065 -> 0072: verified all eight tables, exact legacy completion receipts, original course data, "
       "runtime grants, clean downgrade/replay and populated downgrade refusal.", flush=True)
+
+delivery_head = "0073_mall_exchange_delivery"
+before_deliveries = facts()
+assert before_deliveries["mall_point_exchanges"][0] > 0
+with engine.begin() as conn:
+    # Simulate an installation whose default grants give the runtime role writes.
+    conn.execute(text("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO journey_next_runtime"))
+for attempt in range(2):
+    alembic("upgrade", delivery_head)
+    after = facts()
+    assert after.pop("mall_exchange_deliveries")[0] == 0, "HISTORICAL_EXCHANGE_QUEUED"
+    assert after == before_deliveries, "DELIVERY_UPGRADE_CHANGED_EXISTING_RECORD"
+    with engine.connect() as conn:
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == delivery_head
+        for table in ("public.mall_point_exchanges", "public.mall_exchange_deliveries"):
+            privileges = {"table": table}
+            assert conn.scalar(text("SELECT has_table_privilege('journey_next_runtime', :table, 'SELECT')"), privileges)
+            assert not conn.scalar(text("SELECT has_table_privilege('journey_next_runtime', :table, "
+                                        "'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')"), privileges)
+            assert not conn.scalar(text("SELECT has_any_column_privilege('journey_next_runtime', :table, "
+                                        "'INSERT, UPDATE, REFERENCES')"), privileges)
+    if attempt == 0:
+        alembic("downgrade", homework_head)
+        assert facts() == before_deliveries, "EMPTY_DELIVERY_DOWNGRADE_CHANGED_EXISTING_RECORD"
+
+with engine.begin() as conn:
+    exchange = {**params, "id": uuid.uuid4(), "target_hash": "a" * 64}
+    conn.execute(text("""INSERT INTO mall_point_exchanges (id, organization_id, user_id, request_key, points, spent_xp)
+        VALUES (:id, :org, :learner, 'delivery-rehearsal', 1, 10)"""), exchange)
+    conn.execute(text("""INSERT INTO mall_exchange_deliveries (exchange_id, target_hash, open_id, status, attempts)
+        VALUES (:id, :target_hash, 'test-employee', 'pending', 0)"""), exchange)
+protected = facts()
+refused = subprocess.run(["alembic", "downgrade", homework_head], capture_output=True, text=True)
+assert refused.returncode != 0 and "已有公司积分兑换单" in refused.stderr
+assert facts() == protected, "REFUSED_DELIVERY_DOWNGRADE_CHANGED_RECORDS"
+with engine.connect() as conn:
+    assert conn.scalar(text("SELECT version_num FROM alembic_version")) == delivery_head
+print("0072 -> 0073: preserved prior business records, created an empty delivery queue with read-only runtime access, "
+      "verified replay and refused downgrade of a pending delivery.", flush=True)

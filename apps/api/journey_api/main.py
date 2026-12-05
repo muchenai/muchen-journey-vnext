@@ -1,4 +1,4 @@
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 import logging
 import json
 import re
@@ -41,11 +41,12 @@ REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,100}$")
 @asynccontextmanager
 async def lifespan(app):
     from journey_api.directory_cache import start_worker
-    close = start_worker(settings)
-    try:
+    from journey_api.mall_exchange_worker import start_exchange_worker
+
+    with ExitStack() as shutdown:
+        shutdown.callback(start_worker(settings))
+        shutdown.callback(start_exchange_worker(settings))
         yield
-    finally:
-        close()
 
 
 docs_enabled = settings.app_env in {"local", "test"}

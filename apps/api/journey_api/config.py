@@ -1,3 +1,4 @@
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
@@ -39,7 +40,7 @@ class DatabaseSettings(BaseSettings):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=None, extra="ignore")
+    model_config = SettingsConfigDict(env_file=None, extra="ignore", hide_input_in_errors=True)
 
     app_env: str = "local"
     app_release: str = "dev"
@@ -127,8 +128,13 @@ class Settings(BaseSettings):
     feishu_learner_shared_reviewer_ids: Annotated[list[UUID], NoDecode] = Field(default_factory=list)
     reviewer_excluded_user_ids: Annotated[list[UUID], NoDecode] = Field(default_factory=list)
     feishu_app_id: str = ""
-    feishu_app_secret: str = ""
+    feishu_app_secret: str = Field(default="", repr=False)
     feishu_oauth_redirect_uri: str = "http://localhost:3000/auth/feishu/callback"
+    feishu_mall_exchange_enabled: bool = False
+    feishu_mall_app_id: str = ""
+    feishu_mall_app_secret: str = Field(default="", repr=False)
+    feishu_mall_base_token: str = Field(default="", repr=False)
+    feishu_mall_table_id: str = ""
     attachment_storage_root: str = "/tmp/journey-next-attachments"
     attachments_enabled: bool = False
     attachment_storage_backend: str = "LOCAL"
@@ -322,6 +328,20 @@ class Settings(BaseSettings):
             or self.attachment_scanner_backend != "TEST"
         ):
             raise ValueError("local/test attachments must use isolated local test adapters")
+        if bool(self.feishu_mall_app_id) != bool(self.feishu_mall_app_secret):
+            raise ValueError("FEISHU_MALL_APP_ID and FEISHU_MALL_APP_SECRET must be configured together")
+        if self.feishu_mall_app_id and (
+            not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", self.feishu_mall_app_id)
+            or len(self.feishu_mall_app_secret) < 16 or any(c.isspace() for c in self.feishu_mall_app_secret)
+        ):
+            raise ValueError("Invalid Feishu mall writer credentials")
+        if self.feishu_mall_exchange_enabled:
+            if not self.feishu_oauth_enabled or not self.feishu_learner_organization_id:
+                raise ValueError("Feishu mall exchange requires the company OAuth application and organization")
+            if not re.fullmatch(r"[A-Za-z0-9]{1,128}", self.feishu_mall_base_token):
+                raise ValueError("FEISHU_MALL_BASE_TOKEN must contain the Bitable app token")
+            if not re.fullmatch(r"tbl[A-Za-z0-9]{1,125}", self.feishu_mall_table_id):
+                raise ValueError("FEISHU_MALL_TABLE_ID must contain the Bitable table ID")
         if self.feishu_oauth_enabled:
             if not self.feishu_app_id or len(self.feishu_app_secret) < 16:
                 raise ValueError("independent Feishu app credentials must be configured")

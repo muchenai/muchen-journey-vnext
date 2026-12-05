@@ -4,10 +4,10 @@ No demo balance or browser state is authoritative. Old published snapshots keep
 their original reward schedule; updated publications opt into reward rules v2.
 """
 from decimal import Decimal, ROUND_FLOOR
-from sqlalchemy import BigInteger, select, func, literal, union_all, or_
+from sqlalchemy import BigInteger, select, func, literal, union_all, or_, true
 from journey_api.config import get_settings
 from journey_api.models import Assignment, AssignmentStatus, CompletionCode, Enrollment, Evaluation, Decision
-from journey_api.management_access_models import MallPointExchange, OfflineExperienceGrant
+from journey_api.management_access_models import MallExchangeDelivery, MallPointExchange, OfflineExperienceGrant
 from journey_api.course_workspace_models import CourseStudyAward
 from journey_api.review_admin_models import PublishedTaskContent, MedalRedemption, NoviceUnlockDebit
 
@@ -95,11 +95,27 @@ def learner_credits(model, actor):
     return select(model).where(model.organization_id == actor.organization_id, learner_owns(model.user_id, actor))
 
 
-def mall_exchange_available():
-    return get_settings().app_env == "local"
+def mall_exchange_mode(organization_id, settings=None):
+    settings = settings or get_settings()
+    if getattr(settings, "feishu_mall_exchange_enabled", False):
+        return "company" if organization_id == settings.feishu_learner_organization_id else "closed"
+    return "local" if settings.app_env == "local" else "closed"
+
+
+def mall_exchange_available(organization_id=None, settings=None):
+    return mall_exchange_mode(organization_id, settings) != "closed"
+
+
+def with_settlement(query):
+    return query.select_from(MallPointExchange).outerjoin(
+        MallExchangeDelivery, MallExchangeDelivery.exchange_id == MallPointExchange.id)
 
 
 def wallet(session, actor):
+    return wallet_snapshot(session, actor)[0]
+
+
+def wallet_snapshot(session, actor, exchange_id=None):
     contents = session.execute(completed_rewards_query(actor)).all()
     balances = dict.fromkeys(POINT_TYPES, 0)
     task_points = xp = 0
@@ -116,16 +132,33 @@ def wallet(session, actor):
         for item in redemption.content["costs"]: balances[item["badgeId"]] -= item["points"]
     for model in (OfflineExperienceGrant, CourseStudyAward):
         xp += int(session.scalar(learner_credits(model, actor).with_only_columns(func.coalesce(func.sum(model.xp), 0))))
-    spent = session.scalar(learner_credits(MallPointExchange, actor).with_only_columns(
-        func.coalesce(func.sum(MallPointExchange.spent_xp), 0)))
-    points = session.scalar(owned_exchanges(session, MallPointExchange, actor).with_only_columns(
-        func.coalesce(func.sum(MallPointExchange.points), 0)))
+    # Only a confirmed failure releases reserved XP. An older local redemption
+    # has no external settlement and keeps its original accounting treatment.
+    status = MallExchangeDelivery.status
+    credited = or_(status.is_(None), status == "credited")
+    costs = with_settlement(learner_credits(MallPointExchange, actor)).with_only_columns(
+        func.coalesce(func.sum(MallPointExchange.spent_xp).filter(credited), 0).label("spent"),
+        func.coalesce(func.sum(MallPointExchange.spent_xp).filter(status == "pending"), 0).label("reserved")
+    ).subquery()
+    points = with_settlement(owned_exchanges(session, MallPointExchange, actor)).where(credited).with_only_columns(
+        func.coalesce(func.sum(MallPointExchange.points), 0).label("total"),
+        func.coalesce(func.sum(MallPointExchange.points).filter(status == "credited"), 0).label("company")
+    ).subquery()
+    receipt_status = select(status).where(MallExchangeDelivery.exchange_id == exchange_id).scalar_subquery() if exchange_id else literal(None)
+    # Snapshot the order and its balance together when a client replays a request
+    # while the company confirms settlement in a concurrent transaction.
+    spent, reserved, total, company_points, settlement = session.execute(
+        select(costs.c.spent, costs.c.reserved, points.c.total, points.c.company, receipt_status)
+        .select_from(costs.join(points, true()))).one()
     medal_count = session.scalar(owned_exchanges(session, MedalRedemption, actor).with_only_columns(
         func.count(MedalRedemption.medal_id.distinct())))
-    return dict(taskPoints=task_points, xp=xp, badgeBalances=balances,
-                availableXp=xp-int(spent), redeemedXp=int(spent), mallPoints=int(points),
-                mallExchangeAvailable=mall_exchange_available(),
+    mode = mall_exchange_mode(actor.organization_id)
+    balance = dict(taskPoints=task_points, xp=xp, badgeBalances=balances,
+                availableXp=xp-int(spent)-int(reserved), redeemedXp=int(spent), reservedXp=int(reserved), mallPoints=int(total),
+                companyCreditedPoints=int(company_points),
+                mallExchangeMode=mode, mallExchangeAvailable=mode != "closed", exchangeAccountId=str(actor.id),
                 ownedMedalCount=medal_count)
+    return balance, settlement
 
 
 def growth_history(session, actor, *, offset=0, limit=20, kind=None):
@@ -142,10 +175,10 @@ def growth_history(session, actor, *, offset=0, limit=20, kind=None):
     study = learner_credits(CourseStudyAward, actor).with_only_columns(
         CourseStudyAward.id, literal("course_reward"), CourseStudyAward.created_at,
         CourseStudyAward.course_id, literal(None), CourseStudyAward.title, CourseStudyAward.xp, CourseStudyAward.scope)
-    exchanges = owned_exchanges(session, MallPointExchange, actor).with_only_columns(
+    exchanges = with_settlement(owned_exchanges(session, MallPointExchange, actor)).with_only_columns(
         MallPointExchange.id, literal("mall_exchange"), MallPointExchange.created_at,
         MallPointExchange.user_id, literal(None), literal(None), -MallPointExchange.spent_xp,
-        literal(None), MallPointExchange.points)
+        MallExchangeDelivery.status, MallPointExchange.points)
     no_points = literal(None, type_=BigInteger).label("mall_points")
     sources = union_all(completed_rewards_query(actor).add_columns(*empty, no_points),
                         grants.add_columns(no_points), study.add_columns(no_points),
@@ -172,6 +205,10 @@ def growth_history(session, actor, *, offset=0, limit=20, kind=None):
         elif row.kind == "mall_exchange":
             item.update(module="沐晨商城", title="经验兑换商城积分", xp=row.credit_xp, badgePoints=[],
                         mallPoints=row.mall_points, xpPerPoint=-row.credit_xp // row.mall_points, method="经验兑换")
+            if row.credit_detail:
+                item.update(settlementStatus=row.credit_detail, spentXp=-row.credit_xp)
+                if row.credit_detail == "failed":
+                    item["xp"] = 0
         else:
             name = row.content.get("medalName") or "历史徽章"
             item.update(title=name, xp=0, medal=dict(id=str(row.subject_id), name=name),

@@ -2,8 +2,11 @@ export type ProfileWallet = {
   xp: number;
   availableXp: number;
   redeemedXp: number;
+  reservedXp?: number;
   mallPoints?: number;
   mallExchangeAvailable?: boolean;
+  mallExchangeMode?: "local" | "company" | "closed";
+  exchangeAccountId?: string;
   ownedMedalCount: number;
   badgeBalances: Record<string, number>;
 };
@@ -17,6 +20,8 @@ export type GrowthEntry = {
   taskId?: string;
   xp: number;
   mallPoints?: number;
+  settlementStatus?: SettlementStatus;
+  spentXp?: number;
   badgePoints: { id: string; points: number }[];
   medal?: { id: string; name: string };
   method: string;
@@ -36,6 +41,21 @@ const integer = (value: unknown): value is number => typeof value === "number" &
 export const XP_PER_GROWTH_LEVEL = 500;
 export const XP_PER_MALL_POINT = 10;
 
+type SettlementStatus = "pending" | "credited" | "failed";
+
+export function parseSettlementStatus(value: unknown): SettlementStatus | undefined {
+  if (value === undefined || value === "pending" || value === "credited" || value === "failed") return value;
+  throw new Error("兑换状态尚未确认。");
+}
+
+function validExchangeEntry(item: Record<string, unknown>): boolean {
+  const status = parseSettlementStatus(item.settlementStatus);
+  if (!count(item.mallPoints) || item.mallPoints < 1) return false;
+  const cost = item.mallPoints * XP_PER_MALL_POINT;
+  if (!Number.isSafeInteger(cost) || (item.spentXp !== undefined && item.spentXp !== cost)) return false;
+  return status === "failed" ? item.xp === 0 && item.spentXp === cost : item.xp === -cost;
+}
+
 // Levels use lifetime task rewards, independently of any spendable XP balance.
 export function profileGrowthLevel(lifetimeXp: number | undefined) {
   if (!count(lifetimeXp)) return null;
@@ -54,6 +74,10 @@ export function profileGrowthLevel(lifetimeXp: number | undefined) {
 export function parseProfileWallet(value: unknown): ProfileWallet {
   if (!record(value) || !count(value.xp) || !count(value.availableXp) || !count(value.redeemedXp)
     || (value.mallPoints !== undefined && !count(value.mallPoints))
+    || (value.reservedXp !== undefined && !count(value.reservedXp))
+    || (value.mallExchangeMode !== undefined && value.mallExchangeMode !== "local"
+      && value.mallExchangeMode !== "company" && value.mallExchangeMode !== "closed")
+    || (value.exchangeAccountId !== undefined && (typeof value.exchangeAccountId !== "string" || !value.exchangeAccountId))
     || !count(value.ownedMedalCount) || !record(value.badgeBalances)
     || !Object.values(value.badgeBalances).every(integer)) {
     throw new Error("成长数据不完整，请重新加载。");
@@ -69,7 +93,7 @@ export function parseGrowthPage(value: unknown): GrowthPage {
   for (const item of value.items) {
     if (!record(item) || typeof item.id !== "string" || !item.id
       || !["task_reward", "medal_redemption", "offline_grant", "course_reward", "mall_exchange"].includes(String(item.kind))
-      || (item.kind === "mall_exchange" && (!count(item.mallPoints) || item.mallPoints < 1 || item.xp !== -item.mallPoints * XP_PER_MALL_POINT))
+      || (item.kind === "mall_exchange" && !validExchangeEntry(item))
       || typeof item.occurredAt !== "string" || !Number.isFinite(Date.parse(item.occurredAt))
       || typeof item.title !== "string" || typeof item.module !== "string" || typeof item.method !== "string"
       || !integer(item.xp) || !Array.isArray(item.badgePoints)

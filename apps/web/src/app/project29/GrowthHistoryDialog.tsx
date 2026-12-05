@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { JourneyDialogSurface } from "./JourneyDialogSurface";
 import { pointNames } from "./VillageTaskCard";
-import { formatGrowthDelta, readGrowthPage, type GrowthEntry, type GrowthPage } from "./profileGrowth";
+import { formatGrowthCount, formatGrowthDelta, readGrowthPage, type GrowthEntry, type GrowthPage } from "./profileGrowth";
 
 export function GrowthHistoryContent({ page, loading, error, onRetry, onMore }: {
   page: GrowthPage | null;
@@ -33,9 +33,13 @@ function GrowthHistoryRow({ item, expanded, onToggle }: { item: GrowthEntry; exp
   const detailId = useId();
   const at = new Date(item.occurredAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
   const pointTypes = new Set(item.badgePoints.filter(point => point.points !== 0).map(point => point.id)).size;
+  const exchangeLabel = item.settlementStatus === "pending" ? "待入账"
+    : item.settlementStatus === "credited" ? "已入账"
+    : item.settlementStatus === "failed" ? "入账失败，经验已退回" : "Journey 兑换记录";
+  const exchangePoints = item.settlementStatus === "credited" ? formatGrowthDelta(item.mallPoints!) : formatGrowthCount(item.mallPoints);
   const summary = item.kind === "medal_redemption"
     ? `获得 1 枚徽章${pointTypes ? ` · 消耗 ${pointTypes} 类徽章点` : ""}`
-    : [item.xp ? `${formatGrowthDelta(item.xp)} XP` : "", item.mallPoints ? `${formatGrowthDelta(item.mallPoints)} 商城积分` : "", pointTypes ? `${pointTypes} 类徽章点` : ""].filter(Boolean).join(" · ");
+    : [item.xp ? `${formatGrowthDelta(item.xp)} XP` : "", item.kind === "mall_exchange" ? `${exchangePoints} 积分 · ${exchangeLabel}` : "", pointTypes ? `${pointTypes} 类徽章点` : ""].filter(Boolean).join(" · ");
   return <li className="profile-growth-entry">
     <button type="button" className="profile-growth-toggle" aria-expanded={expanded} aria-controls={detailId} onClick={onToggle}>
       <span className="profile-growth-entry-heading"><span className="module-tag">{item.module} · {{ task_reward: "学习奖励", medal_redemption: "获得徽章", offline_grant: "经验发放", course_reward: "学习奖励", mall_exchange: "积分兑换" }[item.kind]}</span><time dateTime={item.occurredAt}>{at}</time></span>
@@ -45,8 +49,9 @@ function GrowthHistoryRow({ item, expanded, onToggle }: { item: GrowthEntry; exp
     <div id={detailId} className="profile-growth-details" hidden={!expanded}>
     <p className="profile-growth-method">{item.method}{item.medal ? ` · 已获得「${item.medal.name}」` : ""}</p>
     <div className="profile-growth-changes">
-      {item.xp !== 0 && <span data-direction={item.xp > 0 ? "gain" : "cost"}><b>{formatGrowthDelta(item.xp)} XP</b><small>经验值</small></span>}
-      {item.kind === "mall_exchange" && <span data-direction="gain"><b>{formatGrowthDelta(item.mallPoints!)} 积分</b><small>商城积分</small></span>}
+      {item.xp !== 0 && <span data-direction={item.xp > 0 ? "gain" : "cost"}><b>{formatGrowthDelta(item.xp)} XP</b><small>{item.settlementStatus === "pending" ? "兑换暂占经验" : "经验值"}</small></span>}
+      {item.settlementStatus === "failed" && <span><b>{formatGrowthCount(item.spentXp)} XP</b><small>已退回经验</small></span>}
+      {item.kind === "mall_exchange" && <span data-direction={item.settlementStatus === "credited" ? "gain" : undefined}><b>{exchangePoints} 积分</b><small>{exchangeLabel}</small></span>}
       {item.badgePoints.filter(point => point.points !== 0).map(point => <span key={point.id} data-direction={point.points > 0 ? "gain" : "cost"}><b>{formatGrowthDelta(point.points)} 点</b><small>{pointNames[point.id] || point.id}徽章点</small></span>)}
     </div>
     </div>

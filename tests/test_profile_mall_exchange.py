@@ -63,6 +63,7 @@ def test_exchange_rate_history_and_isolation(company):
     client = company["client"]
     before = data(client.get(WALLET))
     assert before["mallExchangeAvailable"] is True
+    assert before["mallExchangeMode"] == "local"
     key = uuid4().hex
     first = data(exchange(company, 3, key))
     assert (first["points"], first["spentXp"], first["xpPerPoint"]) == (3, 30, 10)
@@ -93,6 +94,7 @@ def test_nonlocal_exchange_is_closed_even_for_a_preexisting_request(company, mon
     before = data(company["client"].get(WALLET))
     history = data(company["client"].get(HISTORY))
     assert before["mallExchangeAvailable"] is False
+    assert before["mallExchangeMode"] == "closed"
     for request_key in (key, uuid4().hex):
         result = exchange(company, 1, request_key)
         assert result.status_code == 403
