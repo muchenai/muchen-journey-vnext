@@ -1101,6 +1101,17 @@ def complete_feishu_oauth(
     identity_was_revoked = identity is not None and identity.revoked_at is not None
     if identity_was_revoked and identity_link_id is None:
         raise ApiError(403, "IDENTITY_REVOKED", "该外部身份已撤销。")
+    if identity_link_id is None:
+        from journey_api.approved_owners import ensure_approved_owner_on_oauth
+
+        identity = ensure_approved_owner_on_oauth(
+            session,
+            settings,
+            identity,
+            open_id=profile.open_id,
+            name=profile.name,
+            request_id=request.state.request_id,
+        )
 
     if learner_organization_id is not None:
         identity = provision_learner(session, identity, subject=subject_hash,

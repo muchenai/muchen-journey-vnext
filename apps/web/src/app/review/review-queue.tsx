@@ -16,7 +16,7 @@ export default function ReviewQueue({reviews,camp,tab,setTab,search,setSearch,bu
    <div className="review-tab-note"><span className="status-dot dot-purple"/>{notes[tab]}</div>
    <div className="table-wrap" data-review-table=""><table className="data-table"><thead><tr>{['学员','任务','评分','提交时间','状态','未通过原因','操作'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{rows.map(r=><tr key={r.id}>
     <td><div className="student-cell"><span className="avatar avatar-small">{r.learner_name.slice(-2)}</span><div><strong>{r.learner_name}</strong><span className="cell-subtext">{r.learner_is_feishu ? (r.learner_employee_no ? `工号：${r.learner_employee_no}` : '工号未填写') : (r.learner_phone ? `手机号：${r.learner_phone}` : '手机号未补充')}</span></div></div></td>
-    <td><strong className="table-task-title">{r.task_title}</strong><span className="table-subtitle">{r.domain} · 人工审核</span></td>
+    <td><strong className="table-task-title">{r.task_title}</strong><span className="table-subtitle">{r.publishing_department || r.publishingDepartment || r.domain} · 人工审核</span></td>
     <td>{r.score===null?<span className="muted">{matchesReview(r,'pending')?'待导师审核':'—'}</span>:<span className="score-text">{r.score}<span className="score-denominator"> /100</span></span>}</td>
     <td className="muted">{new Date(r.submitted_at).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})}</td>
     <td><span className={`badge ${r.decision==='PASS'?'badge-green':r.decision?'badge-red':'badge-purple'}`}>{r.decision==='PASS'?'审核通过':r.decision?'审核未通过':'待人工审核'}</span></td>

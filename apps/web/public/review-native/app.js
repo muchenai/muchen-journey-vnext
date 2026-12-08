@@ -3,7 +3,7 @@ import {createKnowledgeStore} from './knowledge-store.js?v=20261103-module-publi
 import {createKnowledgeController} from './knowledge.js?v=20261103-module-publication';
 import {createGuildStore} from './guild-store.js?v=20261028-server';
 import {createGuildController} from './guild.js?v=20261028-server';
-import {createPublicationReviewController} from './publication-review.js?v=20261202-file-tasks-reviews';
+import {createPublicationReviewController} from './publication-review.js?v=20261208-summary-label-v2';
 import { createTaskWorkflow, isTaskUpdate } from './task-workflow.js?v=20261127-member-publication';
 import {createMedalsApi} from './medals-api.js?v=20261028-publication-local';
 import {createMedalsController} from './medals.js?v=20261103-badge-layout-fix';
@@ -17,26 +17,26 @@ import {rubricScoreTotal, rubricDimensionErrors} from './rubric-policy.js?v=2026
 import {createRubricLinkEditor, renderRubricAttachments} from './rubric-link-editor.js?v=20261118-answer-link';
 import { nextExplorationOrder, isPinnedExplorationTask, explorationDisplayOrder } from './exploration-order.js';
 import { EXPLORATION_COMPLETION_MODES, explorationCompletionMode, requiresTaskAssessment, taskCompletionLabel, supportsExplorationTaskFiles, explorationTaskFiles, explorationTaskResourceErrors, taskResourceLinks } from './exploration-completion.js?v=20261202-file-tasks-reviews';
-import { BADGES, DIFFICULTY_PRESETS, REVIEW_CAMPS, getReviewCamp, getSubmissionStatus, applyDifficultyPreset, normalizeBadgeWeights, escapeHtml as e, icon, rewardBreakdown, validateBadgeWeights, validateTask } from './core.js?v=20261202-file-tasks-reviews';
+import { BADGES, DIFFICULTY_PRESETS, REVIEW_CAMPS, getReviewCamp, getSubmissionStatus, applyDifficultyPreset, normalizeBadgeWeights, escapeHtml as e, icon, rewardBreakdown, validateBadgeWeights, validateTask } from './core.js?v=20261208-summary-label-v2';
 import {canEditTask} from './task-publication-access.js?v=20261127-task-management';
-import { ApiStore, newDraft, createJourneyService, request } from './native-api.js?v=20261202-file-tasks-reviews';
+import { ApiStore, newDraft, createJourneyService, request } from './native-api.js?v=20261208-summary-label-v2';
 import { createSandboxController } from './sandbox.js?v=20261118-document-rubric';
-import { renderReview, bindReview, openSubmission } from './review.js?v=20261026-passed-tab';
-import { renderLibrary, bindLibrary, openTask, getLibraryCamp } from './library.js?v=20261202-file-tasks-reviews';
+import { renderReview, bindReview, openSubmission } from './review.js?v=20261208-summary-label-v2';
+import { renderLibrary, bindLibrary, openTask, getLibraryCamp } from './library.js?v=20261208-summary-label-v2';
 import { learnerPortalHref } from './learner-links.js';
-import { openCertificationCenter } from './certification-center.js?v=20261127-member-publication';
-import { openAccountReset } from './account-reset.js';
+import { openCertificationCenter } from './certification-center.js?v=20261208-owner-xp-grant';
+import { openAccountReset } from './account-reset.js?v=20261208-selective-reset';
 import { createAcademyWorkspace } from './academy-workspace.js?v=20261202-homework-publisher-filter';
-import { bindOfflineExperience } from './offline-experience.js?v=20261126-single';
+import { bindOfflineExperience } from './offline-experience.js?v=20261208-xp-upgrade';
 import { renderVillagePublishType } from './publish-content-type.js?v=20261126-task-delivery';
-import { isInviteLoggedIn, getCurrentInviteUser, clearInviteSession, renderInviteLogin, bindInviteLogin, onInviteSessionChange } from './native-api.js?v=20261202-file-tasks-reviews';
-import { createAcademyStore } from './native-api.js?v=20261202-file-tasks-reviews';
+import { isInviteLoggedIn, getCurrentInviteUser, clearInviteSession, renderInviteLogin, bindInviteLogin, onInviteSessionChange } from './native-api.js?v=20261208-summary-label-v2';
+import { createAcademyStore } from './native-api.js?v=20261208-summary-label-v2';
 import { createAcademyController } from './academy.js?v=20261105-sources';
 
 import {taskCategoryOptions, departmentLabel, isTaskCategory} from './publishing-departments.js';
 import { createMaterialEditor } from './material-editor.js?v=20261202-file-tasks-reviews';
 import { isMaterialLink } from './material-validation.js';
-import { TASK_FIELD_LIMITS, taskFieldLength, taskIssue, taskSummaryLabel, taskSummaryServerIssue, validateTaskFieldLimits } from './task-field-limits.js';
+import { TASK_FIELD_LIMITS, taskFieldLength, taskIssue, taskSummaryLabel, taskSummaryServerIssue, validateTaskFieldLimits } from './task-field-limits.js?v=20261208-summary-label-v2';
 import { bindFieldFeedback, clearFieldError, showFieldError } from './field-feedback.js';
 import { showTaskIssues } from './task-form-feedback.js';
 
@@ -321,7 +321,7 @@ function render() {
   $('#theme-toggle').onclick = () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark', true);
   $('#notification-btn').onclick = () => { const submission=store.data.submissions.find(s=>!s.supersededBy&&getSubmissionStatus(s,store.getTask(s.taskId)||{})==='pending'); if(submission)reviewCamp=getReviewCamp(submission,store.getTask(submission.taskId)||{}); navigate('review'); };
   $('#logout-btn').onclick = async () => { try { await clearInviteSession(); academy.reset(); villageCourses.reset(); } catch (error) { toast(error.message,'error'); } };
-  $('#guide-btn').onclick = () => openModal(`<div class="modal-heading"><h2>使用指南</h2></div><div class="guide-list">${[['填写基础信息','填写任务标题和探索营任务要求或新手村任务简述。新手村普通任务可选择多类徽章点，按整数百分比分配，合计为 100%。'],['添加学习材料','添加文档链接、图片或文件。'],['设置任务要求','探索营的实作任务由导师审核。新手村普通任务可选择审核方式。'],['查看右侧预览','普通管理员提交后由超级管理员审核，超级管理员可直接发布。']].map(([title,description])=>`<div><section><strong>${title}</strong><p>${description}</p></section></div>`).join('')}</div><div class="notice">任务、提交和审核记录来自本地服务。编辑中的草稿保存在当前账号的浏览器中。探索营的任务文件供学员查阅，可直接确认完成。单独要求提交成果的测试由导师审核。</div>`);
+  $('#guide-btn').onclick = () => openModal(`<div class="modal-heading"><h2>使用指南</h2></div><div class="guide-list">${[['填写基础信息','填写任务标题和任务简述与要求。新手村普通任务可选择多类徽章点，按整数百分比分配，合计为 100%。'],['添加学习材料','添加文档链接、图片或文件。'],['设置任务要求','探索营的实作任务由导师审核。新手村普通任务可选择审核方式。'],['查看右侧预览','普通管理员提交后由超级管理员审核，超级管理员可直接发布。']].map(([title,description])=>`<div><section><strong>${title}</strong><p>${description}</p></section></div>`).join('')}</div><div class="notice">任务、提交和审核记录来自本地服务。编辑中的草稿保存在当前账号的浏览器中。探索营的任务文件供学员查阅，可直接确认完成。单独要求提交成果的测试由导师审核。</div>`);
   if (page === 'publish') {bindEditor();bindVillagePublishType();if(draftPublication()?.status==='pending'){$('.main-content').querySelectorAll('input,textarea,select,button').forEach(el=>el.disabled=true);$('#new-task').disabled=false;$('#publish-task').textContent='待审核';}}
   else if(page==='experience')void bindOfflineExperience($('.main-content'),ui);
   else if(page===villagePublishPage){bindVillagePublishType();villageCourses.bind($('.main-content'));}
@@ -336,7 +336,8 @@ function render() {
 
 function refreshPermissionViews(change) {
   if (Array.isArray(change?.issuers)) {
-    store.capabilities.canGrantExperience = change.issuers.includes(store.actor.id);
+    store.capabilities.canGrantExperience =
+      store.capabilities?.canGrantSuperAdmins === true || change.issuers.includes(store.actor.id);
     syncExperienceAccess();
   }
   void academy.refreshPermissions?.();
@@ -441,7 +442,7 @@ function renderPublicationFields(d, course = false) {
   const limit = course ? 150 : 60;
   const attrs = key => course ? `name="${key}"` : `data-field="${key}"`;
   return `<label class="form-field full"><span class="field-label">${course?'名称':'任务标题'} <i>*</i></span><div class="input-counter"><input ${attrs('title')} value="${e(d.title)}" maxlength="${limit}" placeholder="填写清晰、具体的名称"><span id="title-counter">${d.title.length}/${limit}</span></div></label>
-    <label class="form-field full"><span class="field-label">${course?'简介':'任务简述 <i>*</i>'}</span><textarea ${attrs('summary')} rows="3" maxlength="${course?2000:400}" placeholder="简要介绍背景与学习目标">${e(d.summary)}</textarea><span class="field-hint">让学员快速了解：要做什么，以及为什么做。</span></label>`;
+    <label class="form-field full"><span class="field-label">${course?'简介':'任务简述与要求 <i>*</i>'}</span><textarea ${attrs('summary')} rows="3" maxlength="${course?2000:400}" placeholder="${course?'简要介绍背景与学习目标':'简要介绍任务背景、学习目标与具体完成要求'}">${e(d.summary)}</textarea>${course?'<span class="field-hint">让学员快速了解：要做什么，以及为什么做。</span>':''}</label>`;
 }
 function renderBasics() {
   const d = store.data.draft;
@@ -449,7 +450,7 @@ function renderBasics() {
   const pinned = isPinnedExplorationTask(d);
   return `<section class="card" id="task-basics" tabindex="-1" aria-label="基础信息">${cardHeader('基础信息',`<div class="basics-header-actions"><span class="required-note"><i>*</i> 为必填项</span><button class="btn btn-secondary btn-sm" id="new-task">${icon('plus',15)} 新建任务</button></div>`)}<div class="card-body form-grid">
     <label class="form-field full"><span class="field-label">任务标题 <i>*</i></span><div class="input-counter"><input data-field="title" value="${e(d.title)}" maxlength="${TASK_FIELD_LIMITS.title}" placeholder="给任务起一个清晰、具体的名字"><span id="title-counter">${taskFieldLength(d.title)}/${TASK_FIELD_LIMITS.title}</span></div></label>
-    <label class="form-field full"><span class="field-label">${taskSummaryLabel(d)} <i>*</i></span><textarea data-field="summary" rows="3" maxlength="${TASK_FIELD_LIMITS.summary}" placeholder="${exploration?'填写学员需要完成的内容':'简要介绍任务背景与学习目标'}">${e(d.summary)}</textarea><span class="field-hint task-summary-hint"><span>${exploration?'学员会在任务详情的「任务要求」中看到这段内容。':'让学员快速了解：要做什么，以及为什么做。'}</span><span id="summary-counter">${taskFieldLength(d.summary)}/${TASK_FIELD_LIMITS.summary}</span></span></label>
+    <label class="form-field full"><span class="field-label">${taskSummaryLabel(d)} <i>*</i></span><textarea data-field="summary" rows="3" maxlength="${TASK_FIELD_LIMITS.summary}" placeholder="${exploration?'填写学员需要完成的内容':'简要介绍任务背景、学习目标与具体完成要求'}">${e(d.summary)}</textarea><span class="field-hint task-summary-hint"><span></span><span id="summary-counter">${taskFieldLength(d.summary)}/${TASK_FIELD_LIMITS.summary}</span></span></label>
     ${renderCampField(getReviewCamp({},d),'data-field="camp"')}
     ${exploration ? `<label class="form-field full"><span class="field-label">任务排序${pinned?'':' <i>*</i>'}</span>${pinned?'<input type="text" value="固定在毕业码前" readonly aria-label="任务排序：固定在毕业码前"><span class="field-hint">培训签退固定为倒数第二项，新增普通任务自动排在它前面。</span>':`<input data-field="order" type="number" min="1" max="9999" step="1" required value="${e(d.order ?? 1)}" placeholder="例如：1"><span class="field-hint">发布后按此位置插入，后续普通任务自动顺延；培训签退固定在毕业码前，超出普通任务数量时插入培训签退前。${Number.isInteger(d.publishedOrder)?` 当前已发布排序：第 ${d.publishedOrder} 个。`:''}</span>`}</label>` : ''}
     ${exploration && explorationTaskFiles(d).length ? `<div class="form-field full"><span class="field-label">完成方式</span><strong>查看任务文件，直接完成</strong></div>` : exploration ? `<fieldset class="form-field full exploration-task-choice"><legend class="field-label">是否需要学员提交成果 <i>*</i></legend><div class="review-options">${[[false,'不需要提交','任务文件供学员查阅'],[true,'需要提交','学员提交答案，由导师审核']].map(([required,label,description])=>`<label class="review-option ${requiresTaskAssessment(d)===required?'selected':''}"><input type="radio" name="requires-task" data-requires-task="${required}" ${requiresTaskAssessment(d)===required?'checked':''}><div><strong>${label}</strong><p>${description}</p></div><span class="radio-circle"></span></label>`).join('')}</div></fieldset>${!requiresTaskAssessment(d)?`<label class="form-field full"><span class="field-label">完成方式 <i>*</i></span><select data-field="completionMode">${EXPLORATION_COMPLETION_MODES.filter(mode=>mode.id!=='assessment').map(mode=>`<option value="${mode.id}" ${explorationCompletionMode(d)===mode.id?'selected':''}>${mode.label}</option>`).join('')}</select><span class="field-hint">${e(EXPLORATION_COMPLETION_MODES.find(mode=>mode.id===explorationCompletionMode(d)).description)}</span></label>`:''}` : ''}
@@ -834,8 +835,20 @@ async function refreshRecords(afterPermissionChange = false) {
 }
 setInterval(refreshRecords, 12000);
 window.addEventListener('focus', refreshRecords);
-const requestedReview = new URL(location.href).searchParams.get('review');
-if (requestedReview && page==='review') {
+const entryUrl = new URL(location.href);
+const requestedReview = entryUrl.searchParams.get('review');
+if (['http://localhost:3000', 'http://127.0.0.1:3000'].includes(entryUrl.origin)
+    && entryUrl.searchParams.get('add_member') === '1') {
+  entryUrl.searchParams.delete('add_member');
+  history.replaceState(history.state, '', entryUrl);
+  if (ui.isSuperAdmin) {
+    $('#cert-btn')?.focus();
+    openCertificationCenter(store, ui, { preferred: 'members', onPermissionsChanged: refreshPermissionViews });
+    $('#member-access-form input[name="name"]')?.focus();
+  } else {
+    toast('添加成员权限需要使用本机已授权的超级管理员账号。', 'error');
+  }
+} else if (requestedReview && page==='review') {
   const submission = store.data.submissions.find(s => s.id === requestedReview);
   if (submission) { reviewCamp = submission.camp; navigate('review'); await openSubmission(store, ui, requestedReview); }
   else toast('当前账号未找到这条审核记录。','error');

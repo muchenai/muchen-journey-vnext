@@ -17,10 +17,11 @@ from dynamic_release import Activation, PACKAGE_FILES, SECRET_FILES, event
 BASE = "5349b0f47d84f9029f6e4a838bf1b07477fee79b"
 BEFORE_BASE = "49eaf7eb4ee93b11b99aff519a2f59e283f3c636"
 BASE_BUILD = "46894748870"
-LIVE = "9a9d515d8b8aca8dad6126742782c1f044653cb0"
-LIVE_BUILD = "47496673189"
-LIVE_TRANSPORT = {"api": "sha256:c3863f7ed40fdb30714fd3a7417e7dce721e1b39cf02dc888eb56f72df7d7f76",
-                  "web": "sha256:bd004787e3292b1ad79b6225ca69fb4bf82f861bd21556ce97061bea3fc7df3d"}
+PRIOR_LIVE = "9a9d515d8b8aca8dad6126742782c1f044653cb0"
+LIVE = "67564a67fc7cb69e6807f45d700ac3f528954842"
+LIVE_BUILD = "47532836844"
+LIVE_TRANSPORT = {"api": "sha256:613b10054ecf36e1de8c1032a133f3fe1b871285202d88de894cc6e5626a8500",
+                  "web": "sha256:cf47eb545711dcfa8c5686037e63ce5041147dd8214231f003b30c0182b27672"}
 SOURCE = "0072_academy_homework_notices"
 TARGET = "0073_mall_exchange_delivery"
 DATABASE = "journey_next_canary_20260901_c72fea5"
@@ -102,7 +103,7 @@ class PointsActivation(Activation):
                 and previous["database"] == DATABASE and previous["images"]["dbrestore"] == RESTORE_IMAGE
                 and previous["migrations"]["to"] == expected_schema, "BASE_PREPARED_MANIFEST")
         if current == source_path:
-            previous_candidate, previous_schema = ((BASE, SOURCE) if current == live else
+            previous_candidate, previous_schema = ((PRIOR_LIVE, TARGET) if current == live else
                                                     (BEFORE_BASE, "0065_submit_completion_source"))
             transport = LIVE_TRANSPORT if current == live else BASE_TRANSPORT
             require(all(previous["archives"][key]["config_digest"] == ref for key, ref in transport.items()),

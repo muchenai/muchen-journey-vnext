@@ -1,6 +1,13 @@
 .account-reset-dialog { max-width: min(560px, calc(100vw - 24px)); }
 .account-reset-body { display: grid; gap: 16px; color: var(--ink); }
-.account-reset-body h3 { margin: 0 0 8px; font-size: 15px; }
+.account-reset-body h3 { margin: 0; font-size: 15px; }
+.account-reset-scope-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.account-reset-toggle-all {
+  padding: 2px 8px; border: 1px solid var(--border); border-radius: 6px;
+  background: transparent; color: var(--primary-dark, var(--primary)); font-size: 12px; cursor: pointer;
+}
+.account-reset-toggle-all:hover:not(:disabled), .account-reset-toggle-all:focus-visible { border-color: var(--primary); }
+.account-reset-toggle-all:disabled { opacity: .5; cursor: not-allowed; }
 .account-reset-hint, .account-reset-status { margin: 0; color: var(--text); font-size: 13px; line-height: 1.65; }
 .account-reset-status:empty, .account-reset-results:empty { display: none; }
 .account-reset-status[role="alert"] { color: var(--red); }
@@ -16,9 +23,18 @@
 .account-reset-account:hover, .account-reset-account:focus-visible { border-color: var(--primary); }
 .account-reset-body small { display: block; color: var(--text); line-height: 1.6; overflow-wrap: anywhere; }
 .account-reset-action { flex: none; font-size: 12px; color: var(--primary-dark); }
-.account-reset-sections { margin: 0; }
-.account-reset-sections div { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
-.account-reset-sections dd { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.account-reset-sections { margin: 0; border-top: 1px solid var(--border); }
+.account-reset-section-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 9px 6px; border-bottom: 1px solid var(--border); font-size: 13px; cursor: pointer;
+  border-radius: 4px; transition: background-color .12s ease;
+}
+.account-reset-section-row:hover { background: var(--surface-alt); }
+.account-reset-section-row:has(input:checked) { background: var(--surface-alt); }
+.account-reset-section-label { flex: 1; min-width: 0; }
+.account-reset-section-meta { display: inline-flex; align-items: center; gap: 12px; flex: none; }
+.account-reset-section-count { font-weight: 650; font-variant-numeric: tabular-nums; min-width: 20px; text-align: right; }
+.account-reset-section-meta input[type="checkbox"] { width: 17px; height: 17px; margin: 0; flex: none; accent-color: var(--primary); cursor: pointer; }
 .account-reset-confirm { line-height: 1.6; font-size: 13px; cursor: pointer; }
 .account-reset-confirm input { width: 17px; height: 17px; flex: none; accent-color: var(--primary); }
 .account-reset-body .modal-actions { margin-top: 0; flex-wrap: wrap; }

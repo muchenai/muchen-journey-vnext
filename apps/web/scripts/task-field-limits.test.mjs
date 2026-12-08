@@ -10,7 +10,7 @@ const task = (title = '任务标题', summary = '用于验证任务发布长度�
   badges: [{id: 'product', weight: 100}], materials: [{id: 'one', name: '学习材料', type: 'link', url: 'https://example.com'}],
 });
 
-for (const [field, limit, label] of [['title', 60, '任务标题'], ['summary', 400, '任务简述']]) {
+for (const [field, limit, label] of [['title', 60, '任务标题'], ['summary', 400, '任务简述与要求']]) {
   test(`${field} accepts the limit and rejects one character over for publication`, () => {
     for (const length of [limit - 1, limit, limit + 1]) {
       const input = {...task(), [field]: '字'.repeat(length)};
@@ -32,7 +32,7 @@ for (const [field, limit, label] of [['title', 60, '任务标题'], ['summary', 
 
 test('empty drafts remain saveable while publication keeps its minimum requirements', () => {
   assert.deepEqual(validateTaskFieldLimits(task('', '')), []);
-  assert.deepEqual(validateTask(task('', '')), ['任务标题至少需要 3 个字', '任务简述至少需要 10 个字，当前 0 个字']);
+  assert.deepEqual(validateTask(task('', '')), ['任务标题至少需要 3 个字', '任务简述与要求至少需要 10 个字，当前 0 个字']);
 });
 
 test('real draft adapter rejects oversized content without requests, mutation or truncation', async () => {
@@ -44,8 +44,8 @@ test('real draft adapter rejects oversized content without requests, mutation or
   try {
     for (const [title, summary, message] of [
       ['字'.repeat(61), '描述'.repeat(10), '任务标题不能超过 60 字'],
-      ['标题', '字'.repeat(401), '任务简述不能超过 400 字'],
-      ['字'.repeat(80), '字'.repeat(500), '任务标题不能超过 60 字；任务简述不能超过 400 字'],
+      ['标题', '字'.repeat(401), '任务简述与要求不能超过 400 字'],
+      ['字'.repeat(80), '字'.repeat(500), '任务标题不能超过 60 字；任务简述与要求不能超过 400 字'],
     ]) {
       const draft = task(title, summary), before = structuredClone(draft);
       await assert.rejects(store.saveTask(draft), {message});

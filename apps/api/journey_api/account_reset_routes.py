@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from journey_api.account_reset_progress import apply_progress_reset, progress_plan
+from journey_api.account_reset_progress import apply_progress_reset, normalize_selected_sections, progress_plan
 from journey_api.auth import Actor, get_actor
 from journey_api.config import get_settings
 from journey_api.db import get_db
@@ -34,6 +34,7 @@ class ResetConfirmation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     confirmedAccountId: UUID
     previewToken: str = Field(pattern=r"^[0-9]{1,12}\.[0-9a-f]{64}$")
+    sections: list[str] | None = None
 
 
 def eligible_accounts(session, actor, *, lock_actor=False):
@@ -161,11 +162,13 @@ def reset_account(account_id: UUID, command: ResetConfirmation, request: Request
     plan = progress_plan(session, actor.organization_id, user.id, lock=True)
     if not compare_digest(command.previewToken, preview_token(expires, actor, user, identities, account, plan)):
         raise ApiError(409, "PREVIEW_CHANGED", "账号或学习数据已变化，请重新预览后确认。")
-    new_record_id = apply_progress_reset(session, actor.organization_id, user.id, plan)
-    result = {"reset": True, "accountId": str(user.id), "sections": plan.sections}
+    selected_keys = normalize_selected_sections(command.sections, plan)
+    selected_sections = [item for item in plan.sections if item["key"] in set(selected_keys)]
+    new_record_id = apply_progress_reset(session, actor.organization_id, user.id, plan, selected_keys=selected_keys)
+    result = {"reset": True, "accountId": str(user.id), "sections": selected_sections}
     add_audit(session, request_id=request.state.request_id, actor_id=actor.id, organization_id=actor.organization_id,
               action=RESET_COMMAND, resource_type="learner_account", resource_id=user.id, result="SUCCESS",
-              details={"new_record_id": str(new_record_id), "sections": plan.sections})
+              details={"new_record_id": str(new_record_id), "sections": selected_sections, "selected_keys": selected_keys})
     store_result(session, actor_id=actor.id, command=RESET_COMMAND, key=idempotency_key, payload=payload, response=result)
     session.commit()
     return envelope(request, result)

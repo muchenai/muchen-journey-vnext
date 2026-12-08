@@ -3,7 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { openCertificationCenter } from '../public/review-native/certification-center.js';
-import { canSaveIssuers, issuerHistory, issuerSearchRows, issuerWarning } from '../public/review-native/experience-permissions.js';
+import { canSaveIssuers, defaultIssuersSummary, issuerHistory, issuerSearchRows, issuerWarning } from '../public/review-native/experience-permissions.js';
 import { searchRows } from '../public/review-native/member-access.js';
 
 const person = (id, hasManagementAccess = true) => ({ id, openId:'ou_'+id, name:'张三', hasManagementAccess });
@@ -48,6 +48,34 @@ test('permission history shows the operator, slot and previous and next assignee
   assert.match(html, /&lt;张&gt;/);
   assert.match(html, /发放管理员 2/);
   assert.match(html, /未指定<\/td><td>李四/);
+});
+
+test('default highest-authority super admins summary escapes markup and preserves experience access when saving extra slots', () => {
+  assert.equal(defaultIssuersSummary([]), '');
+  const summary = defaultIssuersSummary([
+    { id: '1', name: '李鑫波', employeeNo: 'MCE00002305' },
+    { id: '2', name: '李忠旭', employeeNo: 'MCE00001352' },
+  ]);
+  assert.match(summary, /不占下方名额/);
+  assert.match(summary, /李鑫波（MCE00002305）、李忠旭（MCE00001352）/);
+
+  const entry = readFileSync(new URL('../public/review-native/app.js', import.meta.url), 'utf8');
+  const fnSource = entry.match(/^function refreshPermissionViews\(change\) \{[\s\S]*?^\}/m)[0];
+  let synced = 0;
+  const store = { actor: { id: 'owner-1' }, capabilities: { canGrantSuperAdmins: true, canGrantExperience: true } };
+  const refresh = vm.runInNewContext(fnSource + '\nrefreshPermissionViews', {
+    store,
+    syncExperienceAccess: () => { synced += 1; },
+    academy: {},
+    villageCourses: { refreshPermissions: () => {} },
+    refreshRecords: () => {},
+  });
+  refresh({ issuers: ['extra-1', 'extra-2'] });
+  assert.equal(store.capabilities.canGrantExperience, true);
+  assert.equal(synced, 1);
+  store.capabilities.canGrantSuperAdmins = false;
+  refresh({ issuers: ['extra-1', 'extra-2'] });
+  assert.equal(store.capabilities.canGrantExperience, false);
 });
 
 function openAdminPage(suffix, capabilities={}, draft={}) {

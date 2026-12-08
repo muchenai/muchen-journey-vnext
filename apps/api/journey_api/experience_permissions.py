@@ -85,9 +85,23 @@ def eligible_issuer_ids(session, organization_id, ids):
     return set(allowed).difference(get_settings().reviewer_excluded_user_ids)
 
 
+def default_issuer_ids(session, organization_id):
+    candidates = list(session.scalars(select(ReviewAdminAccess.user_id).where(
+        ReviewAdminAccess.organization_id == organization_id,
+        ReviewAdminAccess.access_role == "super_admin",
+        ReviewAdminAccess.can_grant_super_admin.is_(True),
+        ReviewAdminAccess.revoked_at.is_(None),
+    )))
+    return eligible_issuer_ids(session, organization_id, candidates)
+
+
 def can_issue(session, actor, state):
-    return bool(state and str(actor.id) in state.issuers and Role.REVIEWER in actor.roles
-                and eligible_issuer_ids(session, actor.organization_id, [actor.id]))
+    if Role.REVIEWER not in actor.roles:
+        return False
+    configured = bool(state and str(actor.id) in state.issuers)
+    if not configured and not permissions(session, actor)["canGrantSuperAdmins"]:
+        return False
+    return bool(eligible_issuer_ids(session, actor.organization_id, [actor.id]))
 
 
 def require_issuer(session, actor, *, lock=False):

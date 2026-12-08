@@ -1,8 +1,8 @@
 {
   "schema_version": 4,
-  "base_candidate": "9a9d515d8b8aca8dad6126742782c1f044653cb0",
-  "base_web_candidate": "9a9d515d8b8aca8dad6126742782c1f044653cb0",
-  "base_release": "/srv/journey-next-production/canary/releases/9a9d515d8b8aca8dad6126742782c1f044653cb0-feishu-points-enabled",
+  "base_candidate": "67564a67fc7cb69e6807f45d700ac3f528954842",
+  "base_web_candidate": "67564a67fc7cb69e6807f45d700ac3f528954842",
+  "base_release": "/srv/journey-next-production/canary/releases/67564a67fc7cb69e6807f45d700ac3f528954842-feishu-points-enabled",
   "database": "journey_next_canary_20260901_c72fea5",
   "migrations": {
     "from": "0073_mall_exchange_delivery",

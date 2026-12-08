@@ -121,57 +121,117 @@ export function openAccountReset({ openModal, closeModal, currentUser, canResetO
       }
       if (requestNumber !== revision) return;
       const target = data.account;
-      const key = crypto.randomUUID();
+      let key = crypto.randomUUID();
+      let lastSelectionKey = '';
       body.innerHTML = `<div class="account-reset-selected">${accountIdentity(target)}</div>
-        <section aria-labelledby="account-reset-scope"><h3 id="account-reset-scope">本次重置范围</h3>
-          <dl class="account-reset-sections">${data.sections.map(section =>
-            `<div><dt>${e(section.label)}</dt><dd>${e(section.count)}</dd></div>`).join('')}</dl>
+        <section aria-labelledby="account-reset-scope">
+          <div class="account-reset-scope-head">
+            <h3 id="account-reset-scope">本次重置范围</h3>
+            <button type="button" class="account-reset-toggle-all" data-toggle-all>全选</button>
+          </div>
+          <div class="account-reset-sections" role="group" aria-labelledby="account-reset-scope">${data.sections.map(section =>
+            `<label class="account-reset-section-row">
+              <span class="account-reset-section-label">${e(section.label)}</span>
+              <span class="account-reset-section-meta">
+                <strong class="account-reset-section-count">${e(section.count)}</strong>
+                <input type="checkbox" data-section="${e(section.key)}" value="${e(section.key)}" aria-label="重置${e(section.label)}">
+              </span>
+            </label>`).join('')}</div>
         </section>
-        <p class="account-reset-hint">这些板块将一起开启新一轮学习，任务进度和可用经验从零开始。原手机号、飞书绑定和管理权限继续有效，已兑换的徽章及商城积分保留。</p>
-        <label class="account-reset-confirm"><input type="checkbox">我已核对身份，确认重置「${e(target.name)}」的学习数据</label>
+        <p class="account-reset-hint">勾选需要重置的项目，未勾选的项目保留原数据不变。原手机号、飞书绑定和管理权限继续有效，已兑换的徽章及商城积分保留。</p>
+        <label class="account-reset-confirm"><input type="checkbox" data-confirm>我已核对身份，确认重置「${e(target.name)}」已勾选的学习数据</label>
         <p class="account-reset-status" role="alert"></p>
-        <div class="modal-actions"><button class="btn btn-secondary" data-back>返回选择</button>
-          <button class="btn btn-secondary" data-reload hidden>重新预览</button>
-          <button class="btn account-reset-submit" data-apply disabled>确认重置</button></div>`;
-      const checkbox = body.querySelector('input');
+        <div class="modal-actions"><button class="btn btn-secondary" type="button" data-back>返回选择</button>
+          <button class="btn btn-secondary" type="button" data-reload hidden>重新预览</button>
+          <button class="btn account-reset-submit" type="button" data-apply disabled>请先勾选重置项</button></div>`;
+      const sectionBoxes = [...body.querySelectorAll('input[data-section]')];
+      const toggleAll = body.querySelector('[data-toggle-all]');
+      const checkbox = body.querySelector('input[data-confirm]');
       const apply = body.querySelector('[data-apply]');
       const back = body.querySelector('[data-back]');
       const reload = body.querySelector('[data-reload]');
       const status = body.querySelector('[role=alert]');
+      const labelsByKey = new Map(data.sections.map(section => [section.key, section.label]));
+
+      function selectedKeys() {
+        return sectionBoxes.filter(box => box.checked).map(box => box.value);
+      }
+
+      function syncControls() {
+        const chosen = selectedKeys();
+        const selectionKey = chosen.join(',');
+        if (selectionKey !== lastSelectionKey) {
+          lastSelectionKey = selectionKey;
+          key = crypto.randomUUID();
+        }
+        const allChecked = sectionBoxes.length > 0 && chosen.length === sectionBoxes.length;
+        toggleAll.textContent = allChecked ? '取消全选' : '全选';
+        apply.textContent = chosen.length ? `确认重置（已选 ${chosen.length} 项）` : '请先勾选重置项';
+        apply.disabled = !(chosen.length > 0 && checkbox.checked);
+      }
+
       back.onclick = searchView;
       reload.onclick = () => preview(account);
-      checkbox.onchange = () => { apply.disabled = !checkbox.checked; };
-      checkbox.focus();
+      toggleAll.onclick = () => {
+        const shouldCheck = selectedKeys().length !== sectionBoxes.length;
+        sectionBoxes.forEach(box => { box.checked = shouldCheck; });
+        syncControls();
+      };
+      sectionBoxes.forEach(box => { box.onchange = syncControls; });
+      checkbox.onchange = syncControls;
+      syncControls();
+      sectionBoxes[0]?.focus();
+
       apply.onclick = async () => {
-        if (apply.disabled || !checkbox.checked) return;
+        const chosen = selectedKeys();
+        if (apply.disabled || !checkbox.checked || !chosen.length) return;
         modal.dataset.operationPending = 'true';
-        apply.disabled = checkbox.disabled = back.disabled = true;
+        const setDisabled = flag => {
+          apply.disabled = checkbox.disabled = back.disabled = toggleAll.disabled = flag;
+          sectionBoxes.forEach(box => { box.disabled = flag; });
+        };
+        setDisabled(true);
         apply.textContent = '重置中…';
         status.textContent = '';
         try {
           await accountRequest(path + '/reset', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
-            body: JSON.stringify({ confirmedAccountId: target.id, previewToken: data.previewToken }),
+            body: JSON.stringify({
+              confirmedAccountId: target.id,
+              previewToken: data.previewToken,
+              sections: chosen,
+            }),
           });
           changed = true;
           modal.dataset.operationPending = 'false';
-          body.innerHTML = `<div role="status"><h3>账号数据已重置</h3>
-            <p class="account-reset-hint">「${e(target.name)}」可用原账号重新登录学员端，从头开始做任务。</p></div>
-            <div class="modal-actions"><button class="btn btn-primary" data-done>完成</button></div>`;
+          const summary = chosen.length === sectionBoxes.length
+            ? '全部学习板块已重置'
+            : `已重置：${chosen.map(item => labelsByKey.get(item) || item).join('、')}；未勾选的数据已保留`;
+          body.innerHTML = `<div role="status"><h3>账号数据已按勾选重置</h3>
+            <p class="account-reset-hint">「${e(target.name)}」${e(summary)}。</p></div>
+            <div class="modal-actions">
+              <button class="btn btn-secondary" type="button" data-again>查看最新范围</button>
+              <button class="btn btn-primary" type="button" data-done>完成</button>
+            </div>`;
+          const again = body.querySelector('[data-again]');
           const done = body.querySelector('[data-done]');
+          again.onclick = () => preview(target);
           done.onclick = closeModal;
           done.focus();
         } catch (error) {
           modal.dataset.operationPending = 'false';
           back.disabled = false;
           status.textContent = error.message;
-          apply.textContent = '确认重置';
           if (error.status === 409 || error.status === 410) {
+            syncControls();
+            setDisabled(true);
+            back.disabled = false;
             reload.hidden = false;
             reload.focus();
           } else {
-            apply.disabled = checkbox.disabled = false;
+            setDisabled(false);
+            syncControls();
             apply.focus();
           }
         }

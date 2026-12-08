@@ -78,7 +78,7 @@ export async function readWorkbook(buffer, legacy) {
     const rows = tableRows(workbook.Sheets[name]);
     if (rows.length) return rows;
   }
-  throw new Error('工作簿中没有可读取的名单，请在可见工作表填写姓名和线下积分。');
+  throw new Error('工作簿中没有可读取的名单，请在可见工作表填写工号、姓名和线下积分。');
 }
 
 if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {

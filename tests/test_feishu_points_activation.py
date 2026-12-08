@@ -32,8 +32,8 @@ def inputs(enabled, staged=False, *, live=False, already_enabled=False):
     if staged:
         current = current.parent / (SHA + "-feishu-points" + ("-enabled" if already_enabled else ""))
     active = SHA if staged else pinned
-    earlier = pinned if staged else (points.BASE if live else points.BEFORE_BASE)
-    source = manifest["migrations"]["from"] if staged else (points.SOURCE if live else "0065_submit_completion_source")
+    earlier = pinned if staged else (points.PRIOR_LIVE if live else points.BEFORE_BASE)
+    source = manifest["migrations"]["from"] if staged else (points.TARGET if live else "0065_submit_completion_source")
     target = points.TARGET if staged or live else points.SOURCE
     base_enabled = already_enabled if staged else live
     receipt = dict(release=active, status="PASS", schema=target, package_run_id="5678" if staged else (points.LIVE_BUILD if live else points.BASE_BUILD),
@@ -115,7 +115,7 @@ def test_live_forward_deployment_refuses_unbound_predecessor(changed):
     elif changed == "predecessor":
         receipt["previous_api_release"] = SHA
     elif changed == "schema":
-        receipt["database_schema_changed"] = False
+        receipt["database_schema_changed"] = not receipt["database_schema_changed"]
     else:
         current = current.parent / (points.BASE + "-course-workspace")
     with pytest.raises(RuntimeError, match="BASE_|CURRENT_CHANGED"):

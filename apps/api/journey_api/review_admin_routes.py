@@ -221,6 +221,10 @@ def reviews(request: Request, actor: Actor = Depends(get_actor), session: Sessio
             continue
         item = queue_item(session, ctx).model_dump(mode="json")
         profile = session.get(ReviewAdminTask, ctx.definition.id)
+        published = session.get(PublishedTaskContent, ctx.task.id)
+        published_dept = (published.content.get("publishingDepartment") or "").strip() if published else ""
+        profile_dept = (profile.content.get("publishingDepartment") or "").strip() if profile else ""
+        publishing_department = profile_dept or published_dept
         meta = session.get(ReviewAdminDecision, ctx.review.id)
         decision = ctx.evaluation or ctx.coaching_feedback
         checks = review_document_ai_checks(session, ctx)
@@ -232,6 +236,8 @@ def reviews(request: Request, actor: Actor = Depends(get_actor), session: Sessio
             learner_phone=phones.get(identity_id, ""),
             camp=task_camp(ctx.definition, profile),
             domain=profile.content.get("domain", "产品开发") if profile else "探索营",
+            publishing_department=publishing_department,
+            publishingDepartment=publishing_department,
             review_mode=profile.content.get("reviewMode", "manual") if profile and not (get_settings().exploration_manual_review_only and task_camp(ctx.definition, profile) == "exploration") else "manual",
             decision=decision.decision.value if decision else None,
             feedback=decision.feedback if decision else "",
@@ -255,7 +261,11 @@ def detail(review_id:uuid.UUID, request:Request, actor:Actor=Depends(get_actor),
     data["task_learning_materials"]=context.task.learning_materials
     from journey_api.review_admin_models import PublishedTaskContent
     published = session.get(PublishedTaskContent, context.task.id)
+    profile = session.get(ReviewAdminTask, context.definition.id)
     content = published.content if published else {}
+    data["task_publishing_department"] = (
+        ((profile.content.get("publishingDepartment") if profile else "") or content.get("publishingDepartment") or "").strip()
+    )
     assessment = content.get("camp") == "exploration" and (content.get("completionMode") or "assessment") == "assessment"
     data["task_completion_mode"] = (content.get("completionMode") or "assessment") if content.get("camp") == "exploration" else None
     data["task_task_files"] = content.get("taskFiles", []) if assessment else []

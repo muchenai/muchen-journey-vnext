@@ -153,8 +153,9 @@ def wallet_snapshot(session, actor, exchange_id=None):
     medal_count = session.scalar(owned_exchanges(session, MedalRedemption, actor).with_only_columns(
         func.count(MedalRedemption.medal_id.distinct())))
     mode = mall_exchange_mode(actor.organization_id)
-    balance = dict(taskPoints=task_points, xp=xp, badgeBalances=balances,
-                availableXp=xp-int(spent)-int(reserved), redeemedXp=int(spent), reservedXp=int(reserved), mallPoints=int(total),
+    clamped_balances = {key: max(0, value) for key, value in balances.items()}
+    balance = dict(taskPoints=max(0, task_points), xp=xp, badgeBalances=clamped_balances,
+                availableXp=max(0, xp-int(spent)-int(reserved)), redeemedXp=int(spent), reservedXp=int(reserved), mallPoints=int(total),
                 companyCreditedPoints=int(company_points),
                 mallExchangeMode=mode, mallExchangeAvailable=mode != "closed", exchangeAccountId=str(actor.id),
                 ownedMedalCount=medal_count)

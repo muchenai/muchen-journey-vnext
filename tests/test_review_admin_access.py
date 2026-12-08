@@ -315,7 +315,8 @@ def test_issuer_search_uses_company_directory_and_name_or_employee_number(admin_
         assert candidate["departmentPaths"] == profile["department_paths"]
     assert assert_ok(client.get(endpoint + "/search",params={"q":"0001"}))["items"] == [before[1]]
     rights = assert_ok(client.get("/api/v1/review-admin/capabilities"))
-    assert rights["canConfigureExperience"] and not rights["canGrantExperience"]
+    assert rights["canConfigureExperience"] and rights["canGrantExperience"]
+    assert_ok(client.get("/api/v1/ops/experience"))
     # A failed assignment cannot replace an existing issuer; no privilege is conferred on selection.
     before_config = assert_ok(client.get(endpoint))
     invalid = client.post(endpoint,headers=headers,json={"action":"configure","issuers":[member["id"],str(uuid.uuid4())],"revision":before_config["revision"]})
