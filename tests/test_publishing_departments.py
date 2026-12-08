@@ -133,3 +133,28 @@ def test_department_only_edit_does_not_restore_access_or_allow_ordinary_edit(adm
         session.add(outsider);session.flush()
         outside_id=str(outsider.id)
     assert client.put(f'/api/v1/review-admin/members/{outside_id}/department',headers=headers,json={'expected_revision':0,'department':'IT部'}).status_code==404
+
+
+def test_review_queue_and_detail_expose_task_publishing_department():
+    from journey_api.models import Assignment
+    from journey_api.review_admin_models import ReviewAdminTask
+    from test_reviewer_workbench import create_submission, client_for, REVIEWER_HEADERS
+
+    flow = create_submission('dept-review-' + uuid.uuid4().hex[:8])
+    with SessionLocal.begin() as session:
+        assignment = session.get(Assignment, uuid.UUID(flow['assignment_id']))
+        session.merge(ReviewAdminTask(
+            task_definition_id=assignment.task_definition_id,
+            organization_id=assignment.organization_id,
+            revision=1,
+            status='published',
+            content={**content(), 'domain': '产品开发', 'publishingDepartment': '高质量数据构建交付线'},
+        ))
+    c = client_for('dept-review-reader-' + uuid.uuid4().hex)
+    queue = assert_ok(c.get('/api/v1/review-admin/reviews', headers=REVIEWER_HEADERS))
+    item = next(r for r in queue['items'] if r['id'] == str(flow['review_id']))
+    assert item['publishing_department'] == '高质量数据构建交付线'
+    assert item['publishingDepartment'] == '高质量数据构建交付线'
+    detail = assert_ok(c.get(f"/api/v1/review-admin/reviews/{flow['review_id']}", headers=REVIEWER_HEADERS))
+    assert detail['task_publishing_department'] == '高质量数据构建交付线'
+

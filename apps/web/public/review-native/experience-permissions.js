@@ -26,6 +26,14 @@ export function issuerSearchRows(people) {
   })));
 }
 
+export function defaultIssuersSummary(defaultIssuers = []) {
+  if (!Array.isArray(defaultIssuers) || !defaultIssuers.length) return '';
+  const labels = defaultIssuers
+    .map(person => e(person.employeeNo ? `${person.name}（${person.employeeNo}）` : person.name))
+    .join('、');
+  return `<p class="field-hint" data-default-issuers>默认拥有发放权限（最高权限超级管理员，不占下方名额）：<strong>${labels}</strong></p>`;
+}
+
 export function issuerHistory(history) {
   const rows = history.map(item => {
     const time = new Date(item.time);
@@ -67,7 +75,9 @@ export async function bindExperiencePermissions(root, ui, onChange) {
     if (!panel.isConnected) return;
     const original = [data.issuers[0] ?? null, data.issuers[1] ?? null];
     const people = original.map(id => id ? data.selected.find(person => person.id === id) ?? {id, name:'原管理员'} : null);
-    panel.innerHTML = '<h3>发放管理员</h3><p class="field-hint">按姓名或工号搜索公司成员，指定两位经验发放管理员。</p>' +
+    const defaultIds = new Set((data.defaultIssuers || []).map(person => person.id));
+    panel.innerHTML = '<h3>发放管理员</h3><p class="field-hint">最高权限超级管理员默认拥有经验发放权限，不占用下方名额；下方可按姓名或工号搜索公司成员，额外指定两位经验发放管理员。</p>' +
+      defaultIssuersSummary(data.defaultIssuers) +
       '<form id="xp-roles"><div class="form-grid">' + issuerSlot(0) + issuerSlot(1) +
       '</div><div id="xp-issuer-results" data-issuer-results class="member-search-results" aria-live="polite" hidden></div>' +
       '<p data-save-error class="inline-error" role="alert" hidden></p>' +
@@ -104,7 +114,10 @@ export async function bindExperiencePermissions(root, ui, onChange) {
         const input = slot.querySelector('input');
         input.disabled = saving;
         input.setAttribute('aria-invalid', String(!warning.hidden));
-        slot.querySelector('[data-issuer-info]').textContent = person?.employeeNo ? '工号：' + person.employeeNo : '';
+        const infoParts = [];
+        if (person?.employeeNo) infoParts.push('工号：' + person.employeeNo);
+        if (person?.id && defaultIds.has(person.id)) infoParts.push('最高权限超级管理员默认已可发放，无需占用此名额');
+        slot.querySelector('[data-issuer-info]').textContent = infoParts.join(' · ');
       });
       submit.disabled = saving || !readyToSave();
     }

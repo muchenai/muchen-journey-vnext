@@ -1,5 +1,5 @@
 import { mountMemberCertification } from './member-access.js?v=20261125-certification';
-import { bindExperiencePermissions } from './experience-permissions.js?v=20261127-member-publication';
+import { bindExperiencePermissions } from './experience-permissions.js?v=20261208-owner-xp-grant';
 
 export function openCertificationCenter(store, ui, { preferred = 'members', memberSearch = '', onPermissionsChanged } = {}) {
   const tabs = [

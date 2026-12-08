@@ -1,6 +1,6 @@
 import { escapeHtml as e, icon } from './core.js?v=20261030-member-action-spacing';
 import {effectiveRubric, rubricDimensionErrors} from './rubric-policy.js?v=20261118-document-rubric';
-import {taskIssue} from './task-field-limits.js';
+import {taskIssue, taskSummaryLabel} from './task-field-limits.js?v=20261208-summary-label-v2';
 
 const MAX_ANSWER_LENGTH = 20000;
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -48,7 +48,7 @@ function configuration(task = {}) {
 
 function evaluationIssues(task) {
   if (!text(task.title)) return [taskIssue('title','请先填写任务标题。')];
-  if (!text(task.summary)) return [taskIssue('summary','请先填写任务简述。')];
+  if (!text(task.summary)) return [taskIssue('summary', `请先填写${taskSummaryLabel(task)}。`)];
   if (!task.materials?.length) return [taskIssue('materials','请先添加学习材料。')];
   const rubricIssues = rubricDimensionErrors(task,taskIssue);
   if (rubricIssues.length) return rubricIssues;

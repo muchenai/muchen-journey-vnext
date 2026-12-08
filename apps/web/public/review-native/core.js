@@ -1,5 +1,5 @@
 import {isMaterialLink} from './material-validation.js';
-import {validateTaskFieldLimits as fieldLimits, issueMessage, taskSummaryLabel} from './task-field-limits.js';
+import {validateTaskFieldLimits as fieldLimits, issueMessage, taskSummaryLabel} from './task-field-limits.js?v=20261208-summary-label-v2';
 import {isTaskCategory as isPublishingDepartment} from './publishing-departments.js';
 import { EXPLORATION_COMPLETION_MODES, requiresTaskAssessment, explorationTaskResourceErrors } from './exploration-completion.js?v=20261202-file-tasks-reviews';
 import {rubricDimensionErrors} from './rubric-policy.js?v=20261118-document-rubric';

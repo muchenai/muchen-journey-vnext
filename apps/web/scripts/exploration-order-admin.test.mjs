@@ -43,7 +43,10 @@ function basics(draft){
 
 test('actual sign-out editor explains its fixed position without an editable numeric order control',()=>{
   const fixed=basics(signout);
-  assert.match(fixed, /任务要求 <i>\*<\/i><\/span><textarea data-field="summary"/);
+  assert.match(fixed, /任务简述与要求 <i>\*<\/i><\/span><textarea data-field="summary"/);
+  assert.match(fixed, /<span class="field-hint task-summary-hint"><span><\/span><span id="summary-counter">/);
+  assert.doesNotMatch(fixed, /让学员快速了解：任务背景、要做什么，以及具体完成要求。/);
+  assert.doesNotMatch(fixed, /学员会在任务详情的/);
   assert.match(fixed,/<input[^>]+value="固定在毕业码前"[^>]+readonly/);
   assert.doesNotMatch(fixed,/data-field="order"/);
   assert.match(fixed,/新增普通任务自动排在它前面/);

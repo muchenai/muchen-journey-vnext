@@ -8,8 +8,8 @@ export function taskFieldLength(value) {
 export const taskIssue = (field, message, index) => ({field, message, index});
 export const issueMessage = (field, message) => message;
 
-export function taskSummaryLabel(task) {
-  return ['exploration', '探索营'].includes(task?.camp) ? '任务要求' : '任务简述';
+export function taskSummaryLabel(_task) {
+  return '任务简述与要求';
 }
 
 export function taskSummaryServerIssue(task, message) {

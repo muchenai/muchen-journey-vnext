@@ -1,10 +1,10 @@
 export async function createExcelTemplate() {
   const { utils, write } = await import('../vendor/sheetjs-0.20.3/xlsx.mjs');
   const workbook = utils.book_new();
-  const sheet = utils.aoa_to_sheet([['姓名','线下积分']]);
-  sheet['!cols'] = [{wch:18},{wch:14}];
+  const sheet = utils.aoa_to_sheet([['工号', '姓名', '线下积分']]);
+  sheet['!cols'] = [{ wch: 18 }, { wch: 16 }, { wch: 14 }];
   utils.book_append_sheet(workbook, sheet, '培训积分名单');
-  return new Uint8Array(write(workbook, {type:'array',bookType:'xlsx',compression:true}));
+  return new Uint8Array(write(workbook, { type: 'array', bookType: 'xlsx', compression: true }));
 }
 
 export async function readExcelTable(file) {
@@ -18,11 +18,11 @@ export async function readExcelTable(file) {
   }
 
   // Decoding the workbook in a short-lived worker keeps the review form responsive.
-  const worker = new Worker(new URL('./offline-experience-workbook.js', import.meta.url), { type:'module' });
+  const worker = new Worker(new URL('./offline-experience-workbook.js', import.meta.url), { type: 'module' });
   try {
-    return await new Promise((resolve,reject) => {
+    return await new Promise((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error('Excel 读取超时，请将名单单独另存为工作簿后重试。')), 30000);
-      worker.onmessage = ({data}) => {
+      worker.onmessage = ({ data }) => {
         clearTimeout(timeout);
         if (data.error) reject(new Error(data.error));
         else resolve(data.rows);
@@ -31,7 +31,7 @@ export async function readExcelTable(file) {
         clearTimeout(timeout);
         reject(new Error('无法加载本地 Excel 读取组件，请刷新页面后重试。'));
       };
-      worker.postMessage({buffer,legacy},[buffer]);
+      worker.postMessage({ buffer, legacy }, [buffer]);
     });
   } finally {
     worker.terminate();

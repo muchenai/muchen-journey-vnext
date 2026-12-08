@@ -146,3 +146,50 @@ def test_phone_graduation_then_corporate_reset_uses_current_learning_record(
     assert assert_ok(company.get("/api/v1/session"))["user_id"] == company_id
     assert tasks(company).isdisjoint(active_tasks | old_tasks)
     assert company.get(f"/api/v1/me/assignments/{next(iter(active_tasks))}").status_code == 404
+
+
+def test_account_reset_route_validates_and_applies_selective_sections(admin_setup):
+    from journey_api.fixtures import REVIEWER_ID
+    from journey_api.management_access_models import OfflineExperienceGrant
+
+    super_client, headers, *_ = admin_setup
+    name = "分项重置" + uuid.uuid4().hex[:8]
+    with SessionLocal.begin() as session:
+        learner_id, _ = add_learner(session, ORGANIZATION_ID, name, "FEISHU")
+        session.add(OfflineExperienceGrant(
+            organization_id=ORGANIZATION_ID,
+            user_id=learner_id,
+            issuer_id=REVIEWER_ID,
+            batch="api-selective-" + uuid.uuid4().hex[:8],
+            reason="retain",
+            xp=100,
+            content={},
+        ))
+
+    preview = assert_ok(super_client.get(f"{ACCOUNTS}/{learner_id}/preview"))
+    for invalid_sections in ([], ["invalid_section"], ["novice", "novice"]):
+        bad = super_client.post(
+            f"{ACCOUNTS}/{learner_id}/reset",
+            headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+            json={
+                "confirmedAccountId": str(learner_id),
+                "previewToken": preview["previewToken"],
+                "sections": invalid_sections,
+            },
+        )
+        assert bad.status_code == 422
+
+    res = assert_ok(super_client.post(
+        f"{ACCOUNTS}/{learner_id}/reset",
+        headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+        json={
+            "confirmedAccountId": str(learner_id),
+            "previewToken": preview["previewToken"],
+            "sections": ["novice", "courses"],
+        },
+    ))
+    assert [item["key"] for item in res["sections"]] == ["novice", "courses"]
+    after_preview = assert_ok(super_client.get(f"{ACCOUNTS}/{learner_id}/preview"))
+    counts = {item["key"]: item["count"] for item in after_preview["sections"]}
+    assert counts["rewards"] == 1
+

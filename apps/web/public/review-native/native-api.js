@@ -1,9 +1,9 @@
 import {canEditTask, taskAvailabilityError} from './task-publication-access.js?v=20261127-task-management';
-import { taskView, taskWrite, reviewView, detailView, reasonNames, reviewFeedbackError } from './native-model.js?v=20261202-file-tasks-reviews';
-import { applyDifficultyPreset, normalizeBadgeWeights } from './core.js?v=20261030-member-action-spacing';
+import { taskView, taskWrite, reviewView, detailView, reasonNames, reviewFeedbackError } from './native-model.js?v=20261208-dept-summary';
+import { applyDifficultyPreset, normalizeBadgeWeights } from './core.js?v=20261208-dept-summary';
 import { createAcademyApi } from './academy-api.js?v=20261105-sources';
 import { nextExplorationOrder, validExplorationOrder, isPinnedExplorationTask } from './exploration-order.js';
-import {validateTaskFieldLimits} from './task-field-limits.js';
+import {validateTaskFieldLimits} from './task-field-limits.js?v=20261208-dept-summary';
 import {taskResourceLinks} from './exploration-completion.js?v=20261202-file-tasks-reviews';
 let activeStore;
 export async function request(body, reviewId) {

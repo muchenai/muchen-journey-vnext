@@ -560,7 +560,12 @@ def download_attachment(
     )
     if attachment is None:
         raise ApiError(404, "NOT_FOUND", "没有找到可访问的附件。")
-    allowed = actor.has_role(Role.LEARNER) and attachment.owner_id == actor.learner_record_id
+    from journey_api.account_learning_owner import learning_owner_history
+
+    allowed = (
+        actor.has_role(Role.LEARNER)
+        and attachment.owner_id in learning_owner_history(session, actor.organization_id, actor.learner_record_id)
+    )
     if allowed:
         require_assignment_camp(session, actor, attachment.assignment_id)
     if not allowed and actor.has_role(Role.REVIEWER):

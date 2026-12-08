@@ -1,7 +1,9 @@
-import { BADGES, FAILURE_REASONS, getSubmissionStatus, getSubmissionFailureReasons, getReviewCamp, escapeHtml as e, icon, rewardBreakdown } from './core.js?v=20261030-member-action-spacing';
-import { reviewFeedbackError } from './native-model.js?v=20261028-publication-local';
+import { BADGES, FAILURE_REASONS, getSubmissionStatus, getSubmissionFailureReasons, getReviewCamp, escapeHtml as e, icon, rewardBreakdown } from './core.js?v=20261208-summary-label-v2';
+import { reviewFeedbackError } from './native-model.js?v=20261208-dept-summary';
 import { localMaterialUrl } from './exploration-material-files.js';
 import {validAssessmentUrl} from './exploration-completion.js';
+import { departmentLabel } from './publishing-departments.js';
+import { taskSummaryLabel } from './task-field-limits.js?v=20261208-summary-label-v2';
 
 const campStates = { exploration: { tab: 'pending', query: '' }, novice: { tab: 'pending', query: '' } };
 let currentCamp = 'novice';
@@ -15,8 +17,16 @@ const hasScore = value => value !== null && value !== undefined && String(value)
 const fmt = value => Number.isInteger(num(value)) ? String(num(value)) : num(value).toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
 const iconFor = name => { try { return icon(({ 'arrow-right': 'arrowRight', 'file-text': 'file', 'external-link': 'external', 'chevron-down': 'chevronDown' })[name] || name, 16); } catch { return ''; } };
 
+const reviewDepartmentLabel = (camp, task) => camp === 'exploration' ? '探索营' : departmentLabel(task?.publishingDepartment);
+
 function taskOf(store, submission) {
-  return submission.taskSnapshot || store.getTask(submission.taskId) || { title: '任务已归档', passScore: 60, xp: 0, taskPoints: 0, badges: [] };
+  const live = store.getTask?.(submission.taskId);
+  if (submission.taskSnapshot) {
+    return live && !submission.taskSnapshot.publishingDepartment && live.publishingDepartment
+      ? { ...submission.taskSnapshot, publishingDepartment: live.publishingDepartment }
+      : submission.taskSnapshot;
+  }
+  return live || { title: '任务已归档', passScore: 60, xp: 0, taskPoints: 0, badges: [] };
 }
 function modeOf(store, submission) {
   return submission.reviewMode || taskOf(store, submission).reviewMode || 'manual';
@@ -59,7 +69,10 @@ function submissionsInTab(store, tab) {
 }
 function filteredSubmissions(store) {
   const query = state.query.trim().toLocaleLowerCase();
-  return submissionsInTab(store, state.tab).filter(submission => !query || `${submission.studentName || ''} ${taskOf(store, submission).title || ''}`.toLocaleLowerCase().includes(query)).sort((a, b) => new Date(b.submittedAt) - new Date(a.submittedAt));
+  return submissionsInTab(store, state.tab).filter(submission => {
+    const task = taskOf(store, submission);
+    return !query || `${submission.studentName || ''} ${task.title || ''} ${reviewDepartmentLabel(currentCamp, task)}`.toLocaleLowerCase().includes(query);
+  }).sort((a, b) => new Date(b.submittedAt) - new Date(a.submittedAt));
 }
 const tableColumns = {
   pending: ['学员', '任务', '提交时间', '状态', '操作'],
@@ -85,7 +98,7 @@ function renderRows(store) {
     const action = submission.claim ? (submission.claim.mine ? '继续审核' : '他人审核中') : status === 'pending' && state.tab !== 'ai' ? '去审核' : '查看详情';
     const cells = {
       '学员': `<div class="student-cell"><span class="avatar avatar-small">${e((submission.studentName || '学员').slice(-2))}</span><div><strong>${e(submission.studentName || '未命名学员')}</strong><span class="cell-subtext">${e(learnerIdentityLabel(submission))}</span></div></div>`,
-      '任务': `<span class="table-task-title">${e(task.title)}</span><span class="cell-subtext">${e(task.domain || '综合能力')} · ${aiMode ? 'AI 自测' : '人工审核'}</span>${num(submission.attempt) > 1 ? `<span class="review-attempt">第 ${fmt(submission.attempt)} 次提交</span>` : ''}`,
+      '任务': `<span class="table-task-title">${e(task.title)}</span><span class="cell-subtext">${e(reviewDepartmentLabel(currentCamp, task))} · ${aiMode ? 'AI 自测' : '人工审核'}</span>${num(submission.attempt) > 1 ? `<span class="review-attempt">第 ${fmt(submission.attempt)} 次提交</span>` : ''}`,
       '评分': hasScore(submission.finalScore) ? `${fmt(submission.finalScore)} / 100` : '—',
       '提交时间': e(dateLabel(submission.submittedAt)),
       '状态': statusBadge(store, submission),
@@ -196,13 +209,13 @@ function renderDetail(store, submission) {
   const feedback = manual ? submission.reviewComment || submission.comment : ai.comment || submission.reviewComment || submission.comment;
   return `<div class="review-detail">
     <div class="review-detail-heading"><div><div class="eyebrow">${manual ? 'MANUAL REVIEW' : 'AI SELF-ASSESSMENT'}</div><h2>${editable ? '审核学员答案' : '提交详情'}</h2><p class="muted">${e(submission.studentName || '学员')} · ${e(dateFull(submission.submittedAt))}</p></div></div>
-    <div class="review-detail-meta"><strong>${e(task.title)}</strong>${statusBadge(store, submission)}<span class="badge badge-neutral">${manual ? '人工审核' : 'AI 自测'}</span><span class="badge badge-neutral">${campLabel(camp)}</span></div>
+    <div class="review-detail-meta"><strong>${e(task.title)}</strong>${statusBadge(store, submission)}<span class="badge badge-neutral">${manual ? '人工审核' : 'AI 自测'}</span><span class="badge badge-neutral">${campLabel(camp)}</span>${camp === 'exploration' ? '' : `<span class="badge badge-neutral">${e(departmentLabel(task.publishingDepartment))}</span>`}</div>
     ${num(submission.attempt) > 1 || previousSubmission || nextSubmission ? `<div class="review-attempt">${num(submission.attempt) > 1 ? `第 ${fmt(submission.attempt)} 次提交` : '提交历史'}${previousSubmission ? `<button class="btn btn-text" type="button" data-review-history="${e(previousSubmission.id)}">查看上次提交</button>` : ''}${nextSubmission ? `<button class="btn btn-text" type="button" data-review-history="${e(nextSubmission.id)}">已有新提交，查看详情</button>` : ''}</div>` : ''}
     ${failedStatus(status) ? `<section class="rejection-feedback"><h3>${status === 'returned' ? '退回原因' : '未通过原因'}</h3><div class="rejection-reasons">${e(failureText(store, submission))}</div><h4>具体修改建议</h4><p class="answer-text">${e(feedback || '暂无具体建议，请联系导师补充。')}</p><p class="small muted">${getReviewCamp(submission,task)==='exploration'?'按反馈修改后重新提交，审核通过后完成任务。':rewards.claimed ? '修改后重新提交；本任务已有奖励发放记录，不会重复发放。' : '修改后重新提交，当前未发放奖励。'}</p></section>` : ''}
     <div class="review-detail-grid">
       <div class="review-answer-column">
         <section class="detail-section"><h3>学员提交答案</h3><div class="answer-text answer-box">${textLinks(answer || '学员未填写文字答案。')}</div>${renderFiles(submission.attachments || [], '本次提交无附件')}</section>
-        <details class="review-reference"><summary>任务要求与学习材料${iconFor('chevron-down')}</summary><div class="review-reference-content"><h4>任务要求</h4>${camp==='exploration'?`<p class="answer-text">${e(task.summary || '尚未填写任务要求')}</p>`:Array.isArray(task.questions) && task.questions.length ? task.questions.map((question, index) => `<div class="review-task-question"><strong>${index + 1}. ${e(question.title)}</strong><p class="answer-text">${e(question.description || '')}</p></div>`).join('') : `<p class="answer-text">${e(task.instructions || task.requirements || task.question || task.description || task.summary || '暂无补充说明')}</p>`}<h4>学习材料</h4>${renderFiles(task.materials || [], '暂无学习材料')}${camp==='exploration'?`<h4>任务文件</h4>${renderFiles(task.taskFiles || [],'暂无任务文件')}${task.assessmentUrl&&validAssessmentUrl(task.assessmentUrl)?`<p><a href="${e(task.assessmentUrl)}" target="_blank" rel="noopener noreferrer">打开培训测试链接 ↗</a></p>`:''}`:''}</div></details>
+        <details class="review-reference"><summary>${taskSummaryLabel({ camp })}与学习材料${iconFor('chevron-down')}</summary><div class="review-reference-content"><h4>${taskSummaryLabel({ camp })}</h4>${camp==='exploration'?`<p class="answer-text">${e(task.summary || '尚未填写任务简述与要求')}</p>`:`<p class="answer-text">${e(task.summary || task.description || task.instructions || '尚未填写任务简述与要求')}</p>`}<h4>学习材料</h4>${renderFiles(task.materials || [], '暂无学习材料')}${camp==='exploration'?`<h4>任务文件</h4>${renderFiles(task.taskFiles || [],'暂无任务文件')}${task.assessmentUrl&&validAssessmentUrl(task.assessmentUrl)?`<p><a href="${e(task.assessmentUrl)}" target="_blank" rel="noopener noreferrer">打开培训测试链接 ↗</a></p>`:''}`:''}</div></details>
         ${manual ? '' : `<details class="review-reference"><summary>AI 评分标准（Rubric）${iconFor('chevron-down')}</summary><div class="review-reference-content">${renderRubric(task)}</div></details>`}
       </div>
       <div class="review-evaluation-column">

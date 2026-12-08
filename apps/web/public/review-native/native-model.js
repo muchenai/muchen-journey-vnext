@@ -18,6 +18,7 @@ export function taskWrite(task) {
   return { ...task, ...(task.camp==='exploration'?{reviewMode:'manual',completionMode:explorationCompletionMode(task),assessmentUrl:explorationTestLink(task),taskFiles:explorationTaskFiles(task)}:{}), passScore: task.passScore ?? 60, revision: task.revision || 0, badges: (task.badges || []).map(b => ({ ...b, id: fromBadge[b.id] || b.id })) };
 }
 export function reviewView(item, task) {
+  const publishingDepartment = item.publishing_department || item.publishingDepartment || task?.publishingDepartment || '';
   return { id: item.id, taskId: item.task_id, taskStableKey: task?.stableKey, studentId: item.learner_id, studentName: item.learner_name,
     studentAccountDisabled: item.learner_account_disabled === true,
     studentIsFeishu: item.learner_is_feishu === true, studentEmployeeNo: item.learner_employee_no || '', studentPhone: item.learner_phone || '',
@@ -27,7 +28,7 @@ export function reviewView(item, task) {
     actualReviewer: item.actual_reviewer ?? null, reviewedAt: item.reviewed_at ?? null,
     claim: item.claim ?? null, aiStatus: checkStatus[item.ai_status] || '暂无自查记录', aiCheckedAt: item.ai_checked_at ?? null,
     hasAi: (item.ai_statuses || []).some(s => s !== 'NOT_FOUND'), canReview: ['ASSIGNED','IN_REVIEW'].includes(item.status) && (item.allowed_commands || []).some(c => ['start', 'approve', 'request_revision'].includes(c)),
-    taskSnapshot: { title: learnerTaskTitle(task?.stableKey, item.task_title), domain: item.domain, reviewMode: 'manual', camp: item.camp, badges: [], xp: 0, taskPoints: 0 },
+    taskSnapshot: { title: learnerTaskTitle(task?.stableKey, item.task_title), publishingDepartment, domain: item.domain, reviewMode: 'manual', camp: item.camp, badges: task?.badges || [], xp: task?.xp || 0, taskPoints: task?.taskPoints || 0 },
   };
 }
 const checkStatus = { COMPLETED: '已完成', RUNNING: '自查中', SENDING: '正在写入评论', UNCERTAIN: '评论状态待确认', FAILED: '自查未完成', NOT_FOUND: '暂无自查记录' };
@@ -54,6 +55,7 @@ export function detailView(base, detail, task, origin) {
     reviewComment: evaluation?.overall_feedback || base.reviewComment || '',
     attachments: (detail.materials?.attachments || []).map(a => ({ name: a.original_filename, url: a.status === 'READY' && a.scan_status === 'CLEAN' ? `${origin}/review/${encodeURIComponent(detail.id)}/attachments/${encodeURIComponent(a.id)}` : '' })),
     taskSnapshot: { ...(task || base.taskSnapshot), title: learnerTaskTitle(task?.stableKey || base.taskStableKey, detail.task_title), summary: detail.task_purpose, camp: base.camp, reviewMode: 'manual',
+      publishingDepartment: detail.task_publishing_department || task?.publishingDepartment || base.taskSnapshot?.publishingDepartment || '',
       ...(base.camp==='exploration'?{completionMode:detail.task_completion_mode||'assessment'}:{}),
       questions: (detail.completion_criteria || []).map(title => ({ title })),
       materials: (detail.task_learning_materials || []).filter(m=>!['任务题目文件','任务测试入口'].includes(m.source_label)).map(m => ({ name: m.title, url: m.url || '', text: m.body || '', type: m.url ? 'link' : 'text' })),

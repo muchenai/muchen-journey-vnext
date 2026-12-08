@@ -16,7 +16,7 @@ export type AdminTask = {
  revision: number; status: string; author?: string; authorId?: string; stableKey?: string;
  participants?: number; completions?: number; version?: number;
 };
-export type AdminReview = ReviewItem & { learner_id: string; learner_is_feishu?: boolean; learner_employee_no?: string; learner_phone?: string; task_id: string; camp: string; domain: string; review_mode: string;
+export type AdminReview = ReviewItem & { learner_id: string; learner_is_feishu?: boolean; learner_employee_no?: string; learner_phone?: string; task_id: string; camp: string; domain: string; publishing_department?: string; publishingDepartment?: string; review_mode: string;
  decision: string | null; feedback: string; score: number | null; reasons: string[]; ai_statuses: string[] };
 export type Member = { id: string; name: string; employee_no?: string; departments?: string[]; department_paths?: string[]; roles: string[]; revision: number; departmentRevision?: number; protectedAdmin?: boolean; accessRole?: string; status?: string; certification: { domain: string; department?: string; level: string } | null };
 export type AdminCapabilities = { isSuperAdmin: boolean; canResetOwnAccount?: boolean; canResetOtherAccounts?: boolean; canGrantSuperAdmins: boolean; canConfigureExperience: boolean; canGrantExperience: boolean; canPublish: boolean; level: string; allowedDifficulties: string[] };

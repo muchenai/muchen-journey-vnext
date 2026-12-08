@@ -153,6 +153,8 @@ def sync_once(directory, *, force=False):
                     state.department_tree = tree
                     state.error_code = None
                 logger.info('directory.sync_success count=%d', len(profiles))
+                from journey_api.approved_owners import reconcile_approved_owners_from_cache
+                reconcile_approved_owners_from_cache(settings)
                 return True
             except Exception as exc:
                 code = exc.code if isinstance(exc, ApiError) else 'DIRECTORY_SYNC_FAILED'
@@ -170,11 +172,15 @@ def sync_once(directory, *, force=False):
 
 def start_worker(settings):
     stop = Event()
-    if settings.app_env == 'test' or not all((settings.feishu_app_id, settings.feishu_app_secret, settings.feishu_learner_organization_id)):
+    if settings.app_env == 'test' or not settings.feishu_directory_sync_enabled:
+        return lambda: None
+    if not all((settings.feishu_app_id, settings.feishu_app_secret, settings.feishu_learner_organization_id)):
         return lambda: None
 
     def run():
+        from journey_api.approved_owners import reconcile_approved_owners_from_cache
         from journey_api.feishu_directory import get_directory
+        reconcile_approved_owners_from_cache(settings)
         while not stop.is_set():
             try:
                 # Avoid lock/row writes while the snapshot remains fresh.

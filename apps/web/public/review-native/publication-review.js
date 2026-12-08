@@ -1,7 +1,7 @@
 import { estimatedTime } from "./learning-duration.js";
-import {taskSummaryLabel} from './task-field-limits.js';
+import {taskSummaryLabel} from './task-field-limits.js?v=20261208-summary-label-v2';
 import {departmentLabel} from './publishing-departments.js';
-import { escapeHtml as e, rewardBreakdown, BADGES, getReviewCamp } from './core.js?v=20261030-member-action-spacing';
+import { escapeHtml as e, rewardBreakdown, BADGES, getReviewCamp } from './core.js?v=20261208-summary-label-v2';
 import { localMaterialUrl } from './exploration-material-files.js';
 import {explorationTaskFiles, requiresTaskAssessment, taskCompletionLabel, explorationTestLink} from './exploration-completion.js?v=20261202-file-tasks-reviews';
 
@@ -55,7 +55,7 @@ export function createPublicationReviewController({ store, service, ui }) {
     if (!rows.length) return `<div class="pub-empty">${state.query ? '没有找到匹配的任务' : { pending: '暂无待审核的任务', approved: '暂无已通过的任务', rejected: '暂无已退回的任务' }[state.status]}</div>`;
     return `<div class="pub-table-scroll"><table class="pub-table"><thead><tr><th>任务</th><th>提交人</th><th>提交时间</th><th>状态</th>${state.status === 'rejected' ? '<th>退回原因</th>' : ''}<th>操作</th></tr></thead><tbody>${rows.map(request => {
       const task = request.task || {};
-      return `<tr><td><button type="button" class="pub-task-title" data-pub-open="${e(request.id)}">${e(task.title || '未命名任务')}</button>${request.isDemo ? '<span class="pub-demo">演示</span>' : ''}<small>${e(campName(task))} · ${e(departmentLabel(task.publishingDepartment))} · ${e(task.difficulty || '未设置难度')}</small></td><td><strong>${e(request.submittedBy?.name || '未记录')}</strong><small>普通管理员</small></td><td class="pub-date">${e(date(request.submittedAt))}</td><td>${statusTag(request.status)}</td>${state.status === 'rejected' ? `<td class="pub-reason-cell">${e(request.comment || '未填写退回原因')}</td>` : ''}<td><div class="pub-row-actions"><button type="button" class="text-btn" data-pub-open="${e(request.id)}">${canDecide(request) ? '审核任务' : '查看详情'} ${ui.icon('arrowRight', 14)}</button>${canRevise(request) ? `<button type="button" class="text-btn" data-pub-revise="${e(request.id)}">修改并重新提交</button>` : ''}</div></td></tr>`;
+      return `<tr><td><button type="button" class="pub-task-title" data-pub-open="${e(request.id)}">${e(task.title || '未命名任务')}</button>${request.isDemo ? '<span class="pub-demo">演示</span>' : ''}<small>${getReviewCamp({}, task) === 'exploration' ? `${e(campName(task))} · ${e(taskCompletionLabel(task))}` : `${e(campName(task))} · ${e(departmentLabel(task.publishingDepartment))} · ${e(task.difficulty || '未设置难度')}`}</small></td><td><strong>${e(request.submittedBy?.name || '未记录')}</strong><small>普通管理员</small></td><td class="pub-date">${e(date(request.submittedAt))}</td><td>${statusTag(request.status)}</td>${state.status === 'rejected' ? `<td class="pub-reason-cell">${e(request.comment || '未填写退回原因')}</td>` : ''}<td><div class="pub-row-actions"><button type="button" class="text-btn" data-pub-open="${e(request.id)}">${canDecide(request) ? '审核任务' : '查看详情'} ${ui.icon('arrowRight', 14)}</button>${canRevise(request) ? `<button type="button" class="text-btn" data-pub-revise="${e(request.id)}">修改并重新提交</button>` : ''}</div></td></tr>`;
     }).join('')}</tbody></table></div><div class="pub-table-footer">共 ${rows.length} 条记录</div>`;
   }
   function materialRows(files, offset = 0) {

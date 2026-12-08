@@ -114,8 +114,15 @@ def test_racing_same_batch_posts_credit_once_and_visible_in_history(accounts):
         assert {(row["kind"], row["xp"]) for row in history["items"]} == {("offline_grant", 60), ("course_reward", 10)}
         assert history["total"] == 2 and growth_history(session, owner)["total"] == 0
         assert len(read_experience(request(), issuer, session)["data"]["grants"]) == 1
+        assert len(read_experience(request(), owner, session)["data"]["grants"]) == 1
+
+    # Standard super admin (can_grant_super_admin=False) outside configured slots still cannot issue.
+    ordinary_super = person(owner.organization_id, "普通超管", "super_admin")
+    with SessionLocal.begin() as session:
+        session.get(ReviewAdminAccess, ordinary_super.id).can_grant_super_admin = False
+    with SessionLocal() as session:
         with pytest.raises(ApiError) as denied:
-            read_experience(request(), owner, session)
+            read_experience(request(), ordinary_super, session)
         assert denied.value.status_code == 403
 
 
@@ -224,3 +231,194 @@ def test_cannot_assign_someone_without_review_login(accounts, reason, monkeypatc
     with pytest.raises(ApiError) as blocked:
         configure(owner, issuer, other)
     assert blocked.value.status_code == 422
+
+
+def test_feishu_directory_selection_sync_employee_no_batch_and_cloud_doc_parsing(accounts, monkeypatch):
+    from journey_api.config import get_settings
+    from journey_api.directory_cache_models import DirectoryMember, DirectorySync
+    from journey_api.feishu_roster_import import parse_feishu_cloud_url, read_feishu_cloud_roster
+    from journey_api.review_admin_routes import directory_subject
+
+    owner, issuer, other, _ = accounts
+    configure(owner, issuer, other)
+    settings = get_settings()
+    monkeypatch.setattr(settings, "feishu_app_id", "cli_test_xp_app")
+    monkeypatch.setattr(settings, "feishu_learner_organization_id", owner.organization_id)
+
+    now = datetime.now(UTC)
+    with SessionLocal.begin() as session:
+        session.add(DirectorySync(
+            organization_id=owner.organization_id,
+            app_id="cli_test_xp_app",
+            last_attempt=now,
+            last_success=now,
+            finished_at=now,
+            member_count=2,
+            department_tree=[],
+        ))
+        session.add_all([
+            DirectoryMember(
+                organization_id=owner.organization_id,
+                app_id="cli_test_xp_app",
+                open_id="ou_new_colleague_1",
+                search_name="张三",
+                profile={
+                    "open_id": "ou_new_colleague_1",
+                    "name": "张三",
+                    "employee_no": "MCE00008001",
+                    "departments": ["产品部"],
+                    "department_paths": ["平台中心 / 产品部"],
+                },
+            ),
+            DirectoryMember(
+                organization_id=owner.organization_id,
+                app_id="cli_test_xp_app",
+                open_id="ou_new_colleague_2",
+                search_name="张三",
+                profile={
+                    "open_id": "ou_new_colleague_2",
+                    "name": "张三",
+                    "employee_no": "MCE00008002",
+                    "departments": ["研发部"],
+                    "department_paths": ["平台中心 / 研发部"],
+                },
+            ),
+        ])
+
+    # 1. Unbound Feishu directory members appear in read_experience and can receive single grants directly.
+    with SessionLocal() as session:
+        data = read_experience(request(), issuer, session)["data"]
+        emp_nos = {p["employeeNo"] for p in data["learners"] if p.get("employeeNo")}
+        assert {"MCE00008001", "MCE00008002"} <= emp_nos
+
+    single_cmd = Grant(
+        action="grant",
+        mode="single",
+        batch="飞书直选批次",
+        reason="通讯录选人发放",
+        rows=[{"openId": "ou_new_colleague_1", "points": 3}],
+    )
+    assert change(issuer, single_cmd) == {"added": 1, "skipped": 0}
+
+    # Verify auto-provisioned user received the 30 XP and updates name when Feishu directory updates.
+    subj1 = directory_subject("ou_new_colleague_1")
+    with SessionLocal.begin() as session:
+        from sqlalchemy import select
+        ident = session.scalar(select(ExternalIdentity).where(
+            ExternalIdentity.organization_id == owner.organization_id,
+            ExternalIdentity.subject == subj1,
+        ))
+        assert ident is not None
+        provisioned = Actor(ident.user_id, owner.organization_id, frozenset({Role.LEARNER}), "张三")
+        assert wallet(session, provisioned)["availableXp"] == 30
+        # Update directory member name -> next grant syncs User.display_name
+        dm = session.get(DirectoryMember, (owner.organization_id, "cli_test_xp_app", "ou_new_colleague_1"))
+        dm.profile = {**dm.profile, "name": "张三（更名）"}
+
+    change(issuer, single_cmd.model_copy(update={"batch": "更名同步批次"}))
+    with SessionLocal() as session:
+        assert session.get(User, provisioned.id).display_name == "张三（更名）"
+
+    # 2. Batch validation by employeeNo distinguishes same-named people and flags non-existent employeeNo.
+    with SessionLocal() as session:
+        snap = match_directory(
+            MatchNames(employeeNos=["MCE00008001", "MCE00008002", "MCE99999999"]),
+            request(),
+            issuer,
+            session,
+        )["data"]
+    by_emp = {m["employeeNo"]: m["candidates"] for m in snap["employeeMatches"]}
+    assert len(by_emp["MCE00008001"]) == 1 and len(by_emp["MCE00008002"]) == 1
+    assert by_emp["MCE99999999"] == []
+
+    # Attempting to credit a non-existent employeeNo fails closed (does not enter ledger).
+    with pytest.raises(ApiError) as bad_emp:
+        change(issuer, Grant(
+            action="grant",
+            mode="list",
+            batch="工号批量批次",
+            reason="按工号核对",
+            snapshotId=snap["snapshotId"],
+            rows=[{"employeeNo": "MCE99999999", "points": 2}],
+        ))
+    assert bad_emp.value.status_code == 409
+
+    # Crediting the valid employeeNos succeeds cleanly even for two same-named colleagues.
+    batch_res = change(issuer, Grant(
+        action="grant",
+        mode="list",
+        batch="工号批量批次",
+        reason="按工号核对",
+        snapshotId=snap["snapshotId"],
+        rows=[
+            {"employeeNo": "MCE00008001", "openId": "ou_new_colleague_1", "points": 2},
+            {"employeeNo": "MCE00008002", "openId": "ou_new_colleague_2", "points": 4},
+        ],
+    ))
+    assert batch_res == {"added": 2, "skipped": 0}
+
+    # 3. Feishu Cloud Document parser supports Sheets, Base, Docx Table, and Wiki, and blocks non-Feishu hosts.
+    with pytest.raises(ApiError) as ssrf:
+        parse_feishu_cloud_url("https://evil.example.com/sheets/shtcn1234567890")
+    assert ssrf.value.status_code == 422
+
+    class FakeFeishuCloudClient:
+        def app_data(self, path, params=None):
+            if path == "/wiki/v2/spaces/get_node":
+                return {"node": {"obj_type": "sheet", "obj_token": "shtcnWikiTarget01"}}
+            if path == "/sheets/v3/spreadsheets/shtcnWikiTarget01":
+                return {"spreadsheet": {"title": "线下培训名单"}}
+            if path == "/sheets/v3/spreadsheets/shtcnWikiTarget01/sheets/query":
+                return {"sheets": [{"sheet_id": "s1", "title": "第一批", "index": 0, "hidden": False}]}
+            if path == "/sheets/v2/spreadsheets/shtcnWikiTarget01/values/s1":
+                return {"valueRange": {"values": [
+                    ["工号", "姓名", "线下积分"],
+                    ["MCE00008001", "张三", 5],
+                ]}}
+            raise AssertionError(f"Unexpected path: {path}")
+
+    cloud = read_feishu_cloud_roster("https://muchen.feishu.cn/wiki/wikcnTestNode1234", client=FakeFeishuCloudClient())
+    assert cloud["kind"] == "sheets"
+    assert cloud["rows"] == [["工号", "姓名", "线下积分"], ["MCE00008001", "张三", "5"]]
+
+
+def test_two_protected_super_admins_issue_by_default_plus_two_configured_issuers(accounts):
+    owner_one, issuer_one, issuer_two, learner = accounts
+    owner_two = person(owner_one.organization_id, "第二最高权限超管", "super_admin")
+    unconfigured_admin = person(owner_one.organization_id, "未配置普通管理员", "admin")
+
+    # Even before any CourseManagementSettings slots are configured, both highest-authority super admins can issue.
+    for idx, actor in enumerate((owner_one, owner_two), 1):
+        res = change(actor, Grant(
+            action="grant",
+            mode="single",
+            batch=f"超超管默认发放-{idx}",
+            reason="默认具备发放权限",
+            rows=[{"learnerId": learner.id, "points": 1}],
+        ))
+        assert res == {"added": 1, "skipped": 0}
+
+    # Configure two additional distinct administrators into the two configurable slots -> all 4 can issue!
+    configure(owner_two, issuer_one, issuer_two)
+    with SessionLocal() as session:
+        info = read_issuer_settings(request(), owner_one, session)["data"]
+        assert {item["id"] for item in info["defaultIssuers"]} == {str(owner_one.id), str(owner_two.id)}
+        assert info["issuers"] == [str(issuer_one.id), str(issuer_two.id)]
+
+    for idx, actor in enumerate((owner_one, owner_two, issuer_one, issuer_two), 1):
+        res = change(actor, Grant(
+            action="grant",
+            mode="single",
+            batch=f"四人并行发放-{idx}",
+            reason="超超管+配置发放管理员",
+            rows=[{"learnerId": learner.id, "points": 2}],
+        ))
+        assert res == {"added": 1, "skipped": 0}
+
+    with SessionLocal() as session:
+        assert wallet(session, learner)["availableXp"] == 100
+        with pytest.raises(ApiError) as denied:
+            read_experience(request(), unconfigured_admin, session)
+        assert denied.value.status_code == 403
+
+
