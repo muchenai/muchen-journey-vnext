@@ -172,7 +172,7 @@ def sync_once(directory, *, force=False):
 
 def start_worker(settings):
     stop = Event()
-    if settings.app_env == 'test' or not settings.feishu_directory_sync_enabled:
+    if settings.app_env == 'test' or not getattr(settings, 'feishu_directory_sync_enabled', True):
         return lambda: None
     if not all((settings.feishu_app_id, settings.feishu_app_secret, settings.feishu_learner_organization_id)):
         return lambda: None

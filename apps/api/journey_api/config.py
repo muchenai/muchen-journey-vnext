@@ -122,6 +122,7 @@ class Settings(BaseSettings):
     volcengine_sms_template_code_param: str = "code"
     identity_subject_secret: str = "journey-next-local-identity-subject-secret"
     feishu_oauth_enabled: bool = False
+    feishu_directory_sync_enabled: bool = True
     feishu_learner_registration_enabled: bool = False
     feishu_learner_organization_id: UUID | None = None
     feishu_learner_reviewer_id: UUID | None = None
