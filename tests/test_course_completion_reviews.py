@@ -61,12 +61,13 @@ def test_only_super_admin_finalizes_after_all_personal_assignments_and_materials
         learnerId=str(uid), courseRevision=command["revision"], chapterId="ch", assessmentId="q",
         submissionId=sub["id"], revision=sub["revision"])))
     assert data(student.get(ME))["courses"][0]["completionStatus"] == "assignments"
-    for work in works[:2]:
+    for index, work in enumerate(works[:2]):
         data(student.post(LEARNER, json=dict(action="submit", id=work["id"], revision=0, text="回答")))
         grade = dict(id=work["id"], learnerId=str(uid))
         data(owner.post(STAFF, json=dict(grade, action="grade", revision=1, decision="pass")))
-        assert not data(owner.get(FINAL))["entries"]
-        data(owner.post(STAFF, json=dict(grade, action="award", revision=2, approvedXp=3)))
+        if index == 0:
+            assert not data(owner.get(FINAL))["entries"]
+        assert owner.post(STAFF, json=dict(grade, action="award", revision=2, approvedXp=3)).status_code == 409
 
     learner_view = data(student.get(ME))["courses"][0]
     assert not learner_view["completed"] and learner_view["completionStatus"] == "pending"

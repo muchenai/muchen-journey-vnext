@@ -1,4 +1,4 @@
-import { chapterAssignments, currentChapter, currentSection } from './academy-chapters.js?v=20261202-chapter-settings-entry';
+import { chapterAssignments, currentChapter, currentSection } from './academy-chapters.js?v=20261210-feishu-results';
 
 const inRange = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
 const length = value => Array.from(value || '').length;

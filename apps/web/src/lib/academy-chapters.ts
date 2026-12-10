@@ -1,5 +1,5 @@
 export type AcademySection = { id: string; title: string; chapterLevel?: boolean; materialIds: string[] };
-export type AcademyAssessment = { id: string; type?: "assignment" | "reflection"; prompt: string; xp: number; materialId?: string; links?: string[]; files?: { id: string; name: string; size: number; url: string }[] };
+export type AcademyAssessment = { id: string; type?: "assignment" | "reflection"; prompt: string; xp: number; feishuQuizSet?: string; materialId?: string; links?: string[]; files?: { id: string; name: string; size: number; url: string }[] };
 export type AcademyChapter = {
   id: string;
   title: string;
@@ -14,7 +14,7 @@ export type ChapterSubmission = {
   revision?: number; status?: ReviewStatus; feedback?: string; xpFeedback?: string;
   files?: { id: string; name: string; size: number; url: string }[];
 };
-export const reviewLabels = { submitted: "待作业审核", returned: "已退回", awaiting_xp: "待经验审核", passed: "已完成" } as const;
+export const reviewLabels = { sync_pending: "等待飞书结果", submitted: "待作业审核", returned: "待修改", awaiting_xp: "作业已通过", passed: "已完成" } as const;
 export type ReviewStatus = keyof typeof reviewLabels;
 export function completionStageLabel(status?: "pending" | "approved" | "assignments" | null) {
   if (status === "pending") return "待课程完成审核";
@@ -43,7 +43,7 @@ export function submittedWork(row: ChapterWork | undefined, id: string) {
 }
 
 export function assessmentPassed(submission?: ChapterSubmission) {
-  return !!submission && (!submission.status || submission.status === "passed");
+  return !!submission && (!submission.status || submission.status === "passed" || submission.status === "awaiting_xp");
 }
 
 export function chapterCompleted(chapter: AcademyChapter, row: ChapterStatus | undefined, learned: Set<string>, village = false) {

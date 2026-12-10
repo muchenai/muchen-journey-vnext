@@ -218,6 +218,9 @@ def validate_assessments(chapter, material_ids, publish, coursework_asset, prior
         row = dict(id=uid, prompt=text(item.get("prompt"), 4000, publish and not (files or links)),
                    xp=integer(settings.get("xp", 0)))
         if coursework_asset is not None:
+            from journey_api.academy_results import binding
+            row["feishuQuizSet"] = binding(item)
+            row["xp"] = 0
             row["type"] = assignment_type(item.get("type", "assignment"))
             if settings.get("reviewerId"):
                 row["reviewerId"] = settings["reviewerId"]
@@ -245,7 +248,7 @@ def duplicate_edition(actor, source, new_id):
         chapter["homeworkXp"] = 0
         for task in chapter["assessments"]:
             task["xp"] = 0
-            for field in ("materialId", "reviewerId", "reviewerName"):
+            for field in ("materialId", "reviewerId", "reviewerName", "feishuQuizSet"):
                 task.pop(field, None)
     suffix = "（副本）"
     time = now().isoformat()
@@ -348,6 +351,9 @@ def study_signature(course):
                      for item in tasks if item.get("links") or item.get("files")]
         if resources:
             chapters[chapter["id"]] += (resources,)
+        bindings = [(item["id"], item["feishuQuizSet"]) for item in tasks if item.get("feishuQuizSet")]
+        if bindings:
+            chapters[chapter["id"]] += (bindings,)
     return materials, chapters
 
 
@@ -362,7 +368,7 @@ def retired_learning(course, *, legacy=False):
     return {"signature": hashlib.sha256(encoded).hexdigest(), "revision": course["learningRevision"]}
 
 
-def publish_edition(row, draft):
+def publish_edition(row, draft, *, session=None):
     prior = row.live or row.draft or {}
     retired = draft.pop("_retiredLearning", None)
     draft["learningRevision"] = draft["revision"]
@@ -375,6 +381,9 @@ def publish_edition(row, draft):
     draft.pop("contentText", None)
     if draft.get("required"):
         draft["requiredSince"] = prior.get("requiredSince") or now().isoformat()
+    if session is not None and row.live and prior.get("learningRevision"):
+        from journey_api.course_binding_progress import preserve_binding_material_progress
+        preserve_binding_material_progress(session, row, prior, draft)
     row.live = deepcopy(draft)
 
 

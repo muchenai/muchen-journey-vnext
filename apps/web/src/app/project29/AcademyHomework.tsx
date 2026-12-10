@@ -11,7 +11,7 @@ type Content = { text: string; links: string[]; files: Attachment[] };
 type Submission = Content & { revision: number; status: ReviewStatus; feedback: string; xpFeedback?: string; awardedXp?: number };
 type Work = Content & {
   id: string; title: string; courseId: string; courseTitle: string; chapterId?: string | null; chapterTitle?: string;
-  type?: "assignment" | "reflection"; xp: number; submission: Submission | null;
+  type?: "assignment" | "reflection"; xp: number; feishuQuizSet?: string; submission: Submission | null;
 };
 const statuses = { todo: "待提交", ...reviewLabels };
 type Status = keyof typeof statuses;
@@ -54,11 +54,11 @@ function HomeworkQuestion({ work, showTitle, onSaved }: {
     {prompt && <p className="homework-prompt">{prompt}</p>}
     <MaterialLinks value={work}/>
     {submission && <div className="homework-review" role="status">
-      {reviewLabels[submission.status]}{submission.status==="passed" && work.xp>0 && ` · 已获得 ${submission.awardedXp ?? work.xp} 经验`}
+      {reviewLabels[submission.status]}{(submission.awardedXp ?? 0)>0 && ` · 已获得 ${submission.awardedXp} 经验`}
       {submission.feedback && <p>老师评语 · {submission.feedback}</p>}
       {submission.xpFeedback && <p>经验审核意见 · {submission.xpFeedback}</p>}
     </div>}
-    {!submission || submission.status==="returned" ?
+    {work.feishuQuizSet ? <p className="homework-review">关联套题：{work.feishuQuizSet}。完成飞书表单后自动同步，请在课程「作业反馈」查看结果。</p> : !submission || submission.status==="returned" ?
       <HomeworkComposer key={submission?.revision ?? 0} initialText={submission?.text} initialLinks={submission?.links}
         initialFiles={submission?.files} onSubmit={submit}/> :
       <details><summary>查看我的提交</summary>

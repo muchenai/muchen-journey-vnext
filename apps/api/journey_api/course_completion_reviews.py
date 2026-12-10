@@ -33,7 +33,7 @@ def independent_counts(session, organization_id, course_ids, owners):
         return {}
     passed = set(session.execute(select(AcademyHomeworkSubmission.work_id, AcademyHomeworkSubmission.user_id)
         .where(AcademyHomeworkSubmission.work_id.in_({work for _, work, _ in delivered}),
-               AcademyHomeworkSubmission.user_id.in_(set(owners.values())), AcademyHomeworkSubmission.status == "passed")).all())
+               AcademyHomeworkSubmission.user_id.in_(set(owners.values())), AcademyHomeworkSubmission.status.in_(("passed", "awaiting_xp")))).all())
     counts = defaultdict(lambda: [0, 0])
     for course, work, person in delivered:
         count = counts[course, person]

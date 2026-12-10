@@ -23,7 +23,7 @@ def assessment_answer(chapter_state, assessment_id):
 
 def assessment_passed(submission):
     # Answers saved before manual review were final, including zero-XP answers.
-    return bool(submission) and submission.get("status", "passed") == "passed"
+    return bool(submission) and submission.get("status", "passed") in ("passed", "awaiting_xp")
 
 
 def put_answer(chapter_state, task_id, answer):

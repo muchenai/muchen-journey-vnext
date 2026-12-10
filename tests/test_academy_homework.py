@@ -106,22 +106,22 @@ def test_standalone_homework_publishes_to_real_accounts_and_preserves_course_ver
     data(owner.post(STAFF,json=grade))
     data(owner.post(STAFF,json=grade))
     sub = data(student.get(LEARNER))["works"][0]["submission"]
-    assert sub["status"] == "awaiting_xp" and sub["awardedXp"] == 0
+    assert sub["status"] == "passed" and sub["awardedXp"] == 0
     assert student.post(LEARNER,json=answer | {"revision":sub["revision"]}).status_code == 409
     with SessionLocal() as db:
         assert not db.scalars(select(CourseStudyAward.xp).where(CourseStudyAward.user_id == uid)).all()
     credit = dict(action="award",id=work["id"],learnerId=str(uid),revision=sub["revision"],approvedXp=20,feedback="核准 20 经验")
     assert ordinary.post(STAFF,json=credit).status_code == 404
     for bad in (-1,26,False,1.5,None):
-        assert owner.post(STAFF,json=credit | {"approvedXp":bad}).status_code == 422
+        assert owner.post(STAFF,json=credit | {"approvedXp":bad}).status_code == 409
     for _ in range(2):
-        data(owner.post(STAFF,json=credit))
+        assert owner.post(STAFF,json=credit).status_code == 409
     assert owner.post(STAFF,json=credit | {"approvedXp":19}).status_code == 409
     sub = data(student.get(LEARNER))["works"][0]["submission"]
-    assert sub["status"] == "passed" and sub["awardedXp"] == 20 and sub["xpFeedback"] == "核准 20 经验"
+    assert sub["status"] == "passed" and sub["awardedXp"] == 0
     with SessionLocal() as db:
         assert db.get(WorkspaceCourse, UUID(course["id"])).live == original
-        assert db.scalars(select(CourseStudyAward.xp).where(CourseStudyAward.user_id == uid)).all() == [20]
+        assert db.scalars(select(CourseStudyAward.xp).where(CourseStudyAward.user_id == uid)).all() == []
 
 
 def test_old_auto_work_and_link_only_require_grading(people):
@@ -153,7 +153,7 @@ def test_old_auto_work_and_link_only_require_grading(people):
     premature = dict(action="award",id=work["id"],learnerId=str(uid),revision=1,approvedXp=25)
     assert owner.post(STAFF,json=premature).status_code == 409
     data(owner.post(STAFF,json=dict(action="grade",id=work["id"],learnerId=str(uid),revision=1,decision="pass")))
-    data(owner.post(STAFF,json=premature | {"revision":2,"approvedXp":0}))
+    assert owner.post(STAFF,json=premature | {"revision":2,"approvedXp":0}).status_code == 409
     assert data(student.get(LEARNER))["works"][0]["submission"]["status"] == "passed"
 
 
@@ -204,9 +204,9 @@ def test_inbox_delivery_survives_learning_reset_and_respects_course_removal(peop
     data(student.post(LEARNER,json=answer | {"text":"重新完成"}))
     common = dict(id=work["id"],learnerId=str(uid))
     data(owner.post(STAFF,json=dict(common,action="grade",revision=1,decision="pass")))
-    data(owner.post(STAFF,json=dict(common,action="award",revision=2,approvedXp=25)))
+    assert owner.post(STAFF,json=dict(common,action="award",revision=2,approvedXp=25)).status_code == 409
     with SessionLocal() as db:
-        assert db.scalars(select(CourseStudyAward.xp).where(CourseStudyAward.user_id == next_owner)).all() == [25]
+        assert db.scalars(select(CourseStudyAward.xp).where(CourseStudyAward.user_id == next_owner)).all() == []
     data(owner.post(OPS,json=dict(action="unpublish",id=course["id"],revision=course["revision"])))
     assert not data(student.get(LEARNER))["works"]
     assert student.post(LEARNER,json=answer).status_code == 404
@@ -269,11 +269,12 @@ def test_one_teacher_per_homework_controls_the_queue_both_decisions_and_evidence
     credit = dict(action="award", id=work["id"], learnerId=str(uid), revision=2, approvedXp=7)
     for client in (unrelated, publisher):
         assert client.post(STAFF, json=grade).status_code == 404
-    assert data(reviewer.post(STAFF, json=grade))["works"][0]["recipients"][0]["submission"]["status"] == "awaiting_xp"
+    assert data(reviewer.post(STAFF, json=grade))["works"][0]["recipients"][0]["submission"]["status"] == "passed"
     for client in (unrelated, publisher):
         assert client.post(STAFF, json=credit).status_code == 404
-    final = data(reviewer.post(STAFF, json=credit))["works"][0]["recipients"][0]["submission"]
-    assert final["status"] == "passed" and final["awardedXp"] == 7
+    assert reviewer.post(STAFF, json=credit).status_code == 409
+    final = data(reviewer.get(STAFF))["works"][0]["recipients"][0]["submission"]
+    assert final["status"] == "passed" and final["awardedXp"] == 0
     with SessionLocal.begin() as db:
         # A legacy assignment without a reviewer stays with its course owner.
         legacy = db.get(AcademyHomework, UUID(work["id"]))

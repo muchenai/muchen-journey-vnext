@@ -5,6 +5,7 @@ import { academyMaterialProgressPercent, academyMediaSource, academyVideoProgres
 import { chapterAssessments, submittedWork, assessmentPassed, chapterCompleted, academyOverallPercent, defaultChapter, type AcademyChapter } from "@/lib/academy-chapters";
 import { taskNumber, taskMaterialType } from "../../../public/review-native/academy-task-label.js";
 import { AcademyHomework } from "./AcademyHomework";
+import { AcademyAssignmentFeedback } from "./AcademyAssignmentFeedback";
 import { CourseworkSubmission } from "./CourseworkSubmission";
 import { AcademyStudyLayout, goToSection } from "./AcademyStudyLayout";
 import { AcademyTrackedVideo } from "./AcademyTrackedVideo";
@@ -19,6 +20,7 @@ const materialId = "academy-course-materials";
 const legacyReflectionId = "academy-course-reflection";
 const assignmentsId = "academy-course-assignments";
 const chapterWorkTab = "academy-chapter-assignments";
+const feedbackId = "academy-assignment-feedback";
 const assignedHomeworkAnchor = "academy-chapter-published-homework";
 const assessmentAnchor = (id: string) => "academy-chapter-assessment-" + id;
 const taskName = (item: AcademyMedia) => item.taskTitle?.trim() || ({document:"阅读文档",image:"查看图片",video:"观看视频",link:"学习链接"}[item.kind]);
@@ -117,7 +119,7 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
         selected === chapterWorkTab && assessmentId ? {assessmentId, chapterId:params.get("studyChapter") ?? "", revision:params.get("studyRevision") ?? ""} :
         selected === workId && work ? {workId:work} : null);
       const available = [materialId, workId];
-      if (workId === assignmentsId) available.push(chapterWorkTab);
+      if (workId === assignmentsId) available.push(chapterWorkTab, feedbackId);
       setTab(available.includes(selected) ? selected : selected === legacyReflectionId ? workId : overviewId);
       setReading(false);
       const ch = url.searchParams.get("studyChapter");
@@ -311,7 +313,10 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
     onClose={onClose} favoriteBusy={favoriteBusy || favoriting} favoriteError={favoriteError}
     onFavorite={() => void favoriteCourse()} actionLabel={actionLabel} onStart={startLearning}
     onPreviewVideo={featuredVideo ? () => openMaterial(featuredVideo, true) : undefined}
-    tab={chapterWorkOnly ? workId : tab} onTab={id=>showTab(id)} sectionLinks={[materialSection, workSection]}>
+    tab={chapterWorkOnly ? workId : tab} onTab={id=>showTab(id)} sectionLinks={[materialSection, workSection, ...(!villageCourse ? [{id:feedbackId,label:"作业反馈"}] : [])]}>
+      {!villageCourse && tab === feedbackId && <section role="tabpanel" aria-labelledby={"go-"+feedbackId} id={feedbackId} className="academy-study-section" tabIndex={-1}>
+        <AcademyAssignmentFeedback key={course.id} courseId={course.id} />
+      </section>}
       <section role="tabpanel" aria-labelledby={"go-"+materialId} hidden={tab !== materialId} id={materialSection.id} className="academy-study-section" tabIndex={-1}>
         {!reading && <><div className="academy-study-bar">
           <span>已完成 {chapters.filter(isChapterDone).length} / {chapters.length} 章</span>

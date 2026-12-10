@@ -25,7 +25,7 @@ def sha(path):
 def package(build, output, *, course_workspace=False):
     source = ROOT / "deploy/dynamic-exploration-release"
     release_profile = "course-workspace" if course_workspace else os.environ.get("RELEASE_PROFILE", "dynamic-exploration")
-    if release_profile not in {"dynamic-exploration", "course-workspace", "feishu-points"}:
+    if release_profile not in {"dynamic-exploration", "course-workspace", "feishu-points", "academy-results"}:
         raise ValueError("UNKNOWN_RELEASE_PROFILE")
     profile = ROOT / "deploy" / (release_profile + "-release")
     shared = ROOT / "deploy/academy-release"
@@ -42,7 +42,7 @@ def package(build, output, *, course_workspace=False):
         path = (build / name).resolve()
         assert path.parent == build.resolve() and sha(path) == expected, "HANDOFF_SHA"
     build_manifest = build / "release-manifest.json"
-    if release_profile in {"course-workspace", "feishu-points"}:
+    if release_profile in {"course-workspace", "feishu-points", "academy-results"}:
         assert json.loads(build_manifest.read_text())["migration"]["head"] == manifest["migrations"]["to"], "CANDIDATE_SCHEMA"
     binding = build_binding(build_manifest, manifest["package_run_id"])
     assert binding == json.loads((build / "candidate-binding.json").read_text()), "BINDING_CHANGED"
@@ -85,8 +85,11 @@ def package(build, output, *, course_workspace=False):
         "catalog_actor.py": source / "catalog_actor.py",
         "disk_space.py": shared / "disk_space.py", "image_transport.py": shared / "image_transport.py",
     }
-    if release_profile in {"course-workspace", "feishu-points"}:
+    if release_profile in {"course-workspace", "feishu-points", "academy-results"}:
         files["dynamic_release.py"] = source / "activate.py"
+    if release_profile == "academy-results":
+        files["facts_guard.py"] = ROOT / "deploy/course-workspace-release/facts_guard.py"
+        files["grant_runtime.py"] = ROOT / "deploy/feishu-points-release/grant_runtime.py"
     if release_profile == "feishu-points":
         files["facts_guard.py"] = ROOT / "deploy/course-workspace-release/facts_guard.py"
         files["mall_preflight.py"] = profile / "preflight.py"

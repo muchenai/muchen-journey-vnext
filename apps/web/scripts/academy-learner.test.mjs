@@ -66,7 +66,7 @@ test('chapter assessment totals support old exam and homework submissions and mu
   assert.ok(model.chapterCompleted(chapter, passed, learned));
   assert.equal(model.chapterCompleted(chapter, passed, new Set()), false);
   assert.equal(model.chapterCompleted(chapter, passed, learned, true), false);
-  for(const status of ['submitted','returned','awaiting_xp'])
+  for(const status of ['submitted','returned','sync_pending'])
     assert.equal(model.chapterCompleted(chapter, {...passed, assessments:{second:{...submitted,status}}}, learned), false);
 });
 
@@ -167,7 +167,7 @@ test('academy homework reports both review stages and village keeps its reflecti
   assert.doesNotMatch(html, /<input type="file"[^>]*accept=/);
   assert.doesNotMatch(html, /文档或作品链接|提交文字、链接或附件|首次提交奖励|作业审核和经验审核均通过后发放经验/);
   assert.equal((html.match(/<textarea\b/g)||[]).length, 1);
-  for (const [status,label] of [['submitted','待作业审核'],['awaiting_xp','待经验审核'],['returned','已退回']]) {
+  for (const [status,label] of [['submitted','待作业审核'],['awaiting_xp','作业已通过'],['returned','待修改']]) {
     const revision = { ...course, chapterProgress:{ ch:{assessments:{second:{text:'我的提交',status,revision:2,feedback:'请再举一例。'}}}} };
     const actual = renderToStaticMarkup(React.createElement(page.AcademyStudyPage,{course:revision}));
     assert.ok(actual.includes(label));

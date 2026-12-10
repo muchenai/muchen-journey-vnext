@@ -1,6 +1,5 @@
 """Staff assignment publishing and the learner's personal AI Academy inbox."""
 from collections import defaultdict
-from dataclasses import replace
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import and_, or_, select
@@ -10,7 +9,6 @@ from journey_api.academy_homework_models import AcademyHomework, AcademyHomework
 from journey_api.academy_routes import audit, fail, now, require_staff_entry
 from journey_api.account_learning_owner import lock_learning_round
 from journey_api.auth import Actor, TEMPORARY_IDENTITY_PROVIDERS, get_actor, inherited_learner_ids, require_company_learner, require_role
-from journey_api.course_learning import award
 from journey_api.course_workspace_content import assignment_type, identifier, integer, items, obj, safe_url, text
 from journey_api.course_workspace_models import WorkspaceCourse
 from journey_api.course_workspace_routes import learner_directory, lookup
@@ -82,7 +80,7 @@ def work_view(work):
 
 def submission_view(submission):
     if submission:
-        return dict(submission.content, revision=submission.revision, status=submission.status)
+        return dict(submission.content, revision=submission.revision, status="passed" if submission.status == "awaiting_xp" else submission.status)
     return None
 
 
@@ -197,7 +195,11 @@ def save_work(session, actor, body, rights, wid):
     selected_reviewer = raw.get("reviewerId", work.content.get("reviewerId") if work else None)
     reviewer = reviewer_fields(reviewer_options(session, actor), selected_reviewer, required=publishing)
     title, prompt = text(raw.get("title"), 150, True), text(raw.get("text"), 8000)
-    links, xp = clean_links(raw.get("links", [])), integer(raw.get("xp", 0))
+    from journey_api.academy_results import binding, ensure_unique_bindings
+    links, xp = clean_links(raw.get("links", [])), 0
+    quiz = binding(raw)
+    if publishing:
+        ensure_unique_bindings(session, actor.organization_id, course.id, course.live, wid, quiz)
     kind = assignment_type(raw.get("type", work.content.get("type", "assignment") if work else "assignment"))
     scope = raw.get("scope")
     if scope not in ("all", "selected"):
@@ -224,7 +226,7 @@ def save_work(session, actor, body, rights, wid):
     work.course_id = course.id
     work.content = dict(title=title, text=prompt, links=links, files=files, xp=xp, reviewMode="manual", type=kind, scope=scope,
                         learnerIds=sorted(map(str, selected)), courseTitle=course.live["title"],
-                        chapterId=chapter_id or None, chapterTitle=chapter["title"] if chapter else "", **reviewer)
+                        chapterId=chapter_id or None, chapterTitle=chapter["title"] if chapter else "", feishuQuizSet=quiz, **reviewer)
     work.revision += 1
     work.updated_at = now()
     if publishing:
@@ -239,27 +241,18 @@ def review_submission(session, actor, body, work, principal, owner):
         fail("这位学员不在作业接收名单内。", 404)
     sub = session.get(AcademyHomeworkSubmission, (work.id, owner))
     xp_review = body["action"] == "award"
-    if not sub or sub.status != ("awaiting_xp" if xp_review else "submitted"):
-        fail("没有等待经验审核的提交。" if xp_review else "没有等待作业审核的提交。", 409)
-    check_revision(body.get("revision"), sub.revision)
     if xp_review:
-        amount = integer(body.get("approvedXp"), high=work.content["xp"])
-        feedback = text(body.get("feedback"), 4000)
-        granted = 0
-        if amount:
-            course = session.get(WorkspaceCourse, work.course_id)
-            granted = award(session, replace(actor, id=owner), course, "homework:" + str(work.id), work.content["title"], amount)
-        sub.status = "passed"
-        sub.content = dict(sub.content, xpFeedback=feedback, xpReviewedAt=now().isoformat(),
-                           xpReviewedBy=str(actor.id), approvedXp=amount, awardedXp=granted)
-    else:
-        decision = body.get("decision")
-        if decision not in ("pass", "return"):
-            fail("请选择通过或退回修改。")
-        feedback = text(body.get("feedback"), 4000, decision == "return")
-        sub.status = "returned" if decision == "return" else ("awaiting_xp" if work.content["xp"] else "passed")
-        sub.content = dict(sub.content, feedback=feedback, reviewedAt=now().isoformat(),
-                           reviewedBy=str(actor.id), awardedXp=0)
+        fail("作业经验已统一由课程完成审核发放，请刷新页面。", 409)
+    if not sub or sub.status != "submitted":
+        fail("没有等待作业审核的提交。", 409)
+    check_revision(body.get("revision"), sub.revision)
+    decision = body.get("decision")
+    if decision not in ("pass", "return"):
+        fail("请选择通过或退回修改。")
+    feedback = text(body.get("feedback"), 4000, decision == "return")
+    sub.status = "returned" if decision == "return" else "passed"
+    sub.content = dict(sub.content, feedback=feedback, reviewedAt=now().isoformat(),
+                       reviewedBy=str(actor.id), awardedXp=0)
     sub.revision += 1
     event_type = "XP_APPROVED" if xp_review else "RETURNED" if sub.status == "returned" else "APPROVED"
     notify_independent(session, work, owner, sub, event_type)
@@ -283,8 +276,8 @@ def staff_mutate(request: Request, body: dict, actor: Actor = Depends(get_actor)
         key = f"{wid}/{revision}"
     elif action in ("grade", "award"):
         wid, principal = identifier(body.get("id")), identifier(body.get("learnerId"))
-        work = staff_work(session, actor, wid, lock=True, review=True)
         lock_learning_round(session, principal)
+        work = staff_work(session, actor, wid, lock=True, review=True)
         owner = inherited_learner_ids(session, actor.organization_id, [principal]).get(principal, principal)
         key = f"{wid}/{owner}/{integer(body.get('revision'))}"
     else:
@@ -308,6 +301,8 @@ def submit(request: Request, body: dict, actor: Actor = Depends(get_actor), sess
     if body.get("action") != "submit":
         fail("作业提交操作无效。")
     work = learner_work(session, actor, body.get("id"), lock=True)
+    if work.content.get("feishuQuizSet"):
+        fail("这份作业由飞书表单同步，请完成表单后查看作业反馈。", 409)
     owner = actor.learner_record_id
     revision = integer(body.get("revision"))
     replay = replay_args(owner, f"{work.id}/{revision}", "submit", body)
