@@ -1,8 +1,8 @@
 import { escapeHtml as e } from './core.js?v=20261030-member-action-spacing';
-import { bindEditor, createEditor, renderCourseActions, renderEditor } from './academy-workspace-editor.js?v=20261202-chapter-settings-entry';
+import { bindEditor, createEditor, renderCourseActions, renderEditor } from './academy-workspace-editor.js?v=20261210-feishu-results';
 import { renderCoursePreview } from './village-course-preview.js?v=20261126-task-delivery';
-import { chapterReflections, courseDetail, learnerRoster, permissions, renderWorkspace } from './academy-workspace-views.js?v=20261202-chapter-settings-entry';
-import { createHomeworkAdmin } from './academy-homework.js?v=20261202-homework-publisher-filter';
+import { chapterReflections, courseDetail, learnerRoster, permissions, renderWorkspace } from './academy-workspace-views.js?v=20261210-feishu-results';
+import { createHomeworkAdmin } from './academy-homework.js?v=20261210-feishu-results';
 import { bindFieldFeedback, showFieldError } from './field-feedback.js';
 import { createCourseCompletions } from './academy-course-completions.js';
 

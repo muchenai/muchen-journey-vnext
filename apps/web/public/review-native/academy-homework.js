@@ -1,8 +1,8 @@
 import {escapeHtml as e} from './core.js?v=20261030-member-action-spacing';
-import {chapterOptions,homeworkDetail,homeworkEditor,homeworkIssue,homeworkList,homeworkManager,homeworkResources} from './academy-homework-view.js?v=20261202-homework-publisher-filter';
+import {chapterOptions,homeworkDetail,homeworkEditor,homeworkIssue,homeworkList,homeworkManager,homeworkResources} from './academy-homework-view.js?v=20261210-feishu-results';
 import {bindAssignmentMaterials} from './assignment-materials.js';
 
-import {reviewCommand, reviewCourses, reviewPublishers, reviewRows, standaloneReview, stages, typeLabel} from './academy-homework-reviews.js?v=20261202-homework-publisher-filter';
+import {reviewCommand, reviewCourses, reviewPublishers, reviewRows, standaloneReview, stages, typeLabel} from './academy-homework-reviews.js?v=20261210-feishu-results';
 const endpoint='/api/review-native/academy-homework';
 
 function initialFilter() {
@@ -24,14 +24,15 @@ export function createHomeworkAdmin({request,dialog,ui,isActive}) {
   let data=null, error='', filter=initialFilter(), courseId='', publisherId='', epoch=0, pending=null, modal=null;
   function render() { return homeworkList(data,filter,error,courseId,publisherId); }
   function applySnapshot(result) {
-    data=result;error='';
+    data={...result,resultsSync:result.resultsSync || data?.resultsSync};error='';
     if(courseId && !reviewCourses(result).has(courseId))courseId='';
     if(publisherId && !reviewPublishers(result).has(publisherId))publisherId='';
   }
   function load() {
     if (pending) return pending;
     const token=epoch;
-    pending=request(endpoint).then(result=>{
+    pending=Promise.all([request(endpoint),request('/api/review-native/academy-results').catch(()=>({enabled:false,error:'无法读取成绩同步状态，请重试。'}))]).then(([result,resultsSync])=>{
+      result.resultsSync=resultsSync;
       if (token===epoch)applySnapshot(result);
     }).catch(err=>{
       if (token===epoch) {data=null;error=err.message;}
@@ -119,7 +120,7 @@ export function createHomeworkAdmin({request,dialog,ui,isActive}) {
         const intent=event.submitter?.value==='draft'?'draft':'publish';
         const payload={id:work.id,revision:work.revision,courseId:f.courseId.value,chapterId:f.chapterId.value||null,
           title:f.title.value.trim(),text:f.text.value.trim(),links,reviewerId:f.reviewerId.value||null,
-          files,scope:f.scope.value,learnerIds:f.scope.value==='selected'?selectedPeople():[],xp:f.xp.valueAsNumber,type:work.type||'assignment',reviewMode:'manual'};
+          files,scope:f.scope.value,learnerIds:f.scope.value==='selected'?selectedPeople():[],xp:0,feishuQuizSet:f.feishuQuizSet.value.trim(),type:work.type||'assignment',reviewMode:'manual'};
         const issue=homeworkIssue(payload,intent,data.reviewers);
         if (issue) {setError(element,issue);return;}
         if(intent==='draft') save(element,payload,intent); else confirm(payload);
@@ -157,37 +158,41 @@ export function createHomeworkAdmin({request,dialog,ui,isActive}) {
     });
   }
   function grade(entry, backToWork) {
-    const s=entry.submission, marking=!entry.readOnly && s.status==='submitted', awarding=!entry.readOnly && s.status==='awaiting_xp';
-    const heading=marking?'作业审核':awarding?'核准作业经验':'审核记录';
+    const s=entry.submission, marking=!entry.readOnly && s.status==='submitted';
+    const heading=marking?'作业审核':'审核记录';
     const note=(label,value)=>value?`<p class="aw-preserve"><strong>${label}</strong> · ${e(value)}</p>`:'';
     const time=value=>value && Number.isFinite(Date.parse(value))?new Date(value).toLocaleString('zh-CN',{hour12:false}):'';
-    const feedback=(marking || awarding)?`<label class="ac-field">${marking?'作业审核意见':'经验核准说明'}<textarea name="feedback" maxlength="4000" rows="2" placeholder="${marking?'退回时请说明需要修改的地方':'选填'}"></textarea></label>`:'';
+    const feedback=marking?'<label class="ac-field">作业审核意见<textarea name="feedback" maxlength="4000" rows="2" placeholder="退回时请说明需要修改的地方"></textarea></label>':'';
     launch(`<h2>${heading}</h2><div class="ac-modal-body"><h3>${e(entry.title)}</h3><p class="ac-muted">${e(entry.courseTitle)} · ${typeLabel(entry.type)} · 学员 ${e(entry.learnerName)} · 指定审核人 ${e(entry.reviewerName || '课程负责人')}</p>
       ${entry.id && entry.prompt?note('作业要求',entry.prompt):''}<h3>学员提交</h3>${homeworkResources(s.text,s.links||[],s.files||[],entry.id?'homework-files':'course-answers')}
-      <p>${stages[s.status]||''} · ${s.status==='passed'?'已发放 '+Number(s.awardedXp||0):'奖励上限 '+Number(entry.xp)} 经验</p>
+      ${s.feishuResult?note('套题',s.feishuResult.quizSet)+note('飞书结果',s.feishuResult.result)+note('分数',String(s.feishuResult.score ?? '—'))+note('表单提交时间',time(s.submittedAt || s.time)):''}
+      <p>${stages[s.status]||''} · 课程经验由整课完成审核统一发放</p>
       ${note('作业审核时间',time(s.reviewedAt))}${note('作业审核意见',s.feedback)}${note('经验核准时间',time(s.xpReviewedAt))}${note('经验核准说明',s.xpFeedback)}
-      ${awarding?`<label class="ac-field">本次发放经验<input type="number" name="approvedXp" required min="0" max="${Number(entry.xp)}" step="1" value="${Number(entry.xp)}"></label>`:''}${feedback}
+      ${feedback}
       </div><p data-hw-error class="ac-inline-error" role="alert"></p><footer class="ac-modal-footer">
       <button type="button" class="ac-btn ac-btn-secondary" data-hw-back>返回</button>
       ${marking?'<button type="button" class="ac-btn ac-btn-secondary" data-hw-decision="return">退回修改</button><button type="button" class="ac-btn ac-btn-primary" data-hw-decision="pass">通过作业</button>':''}
-      ${awarding?'<button type="button" class="ac-btn ac-btn-primary" data-hw-decision="award">核准并发放经验</button>':''}</footer>`,element=>{
+      </footer>`,element=>{
       element.querySelector('[data-hw-back]').onclick=()=>{
         const work=backToWork && data.works.find(w=>w.id===backToWork);
         if(work)detail(work);else ui.closeModal();
       };
       element.querySelectorAll('[data-hw-decision]').forEach(b=>b.onclick=()=>{
         const decision=b.dataset.hwDecision, feedback=element.querySelector('[name="feedback"]').value.trim();
-        const amount=element.querySelector('[name="approvedXp"]')?.valueAsNumber;
         if(decision==='return'&&!feedback){setError(element,'请填写需要修改的地方。');return;}
-        if(awarding && (!Number.isInteger(amount) || amount<0 || amount>entry.xp)){setError(element,'请填写 0 至 '+entry.xp+' 之间的整数经验。');return;}
-        void submit(element,()=>reviewCommand(entry,decision,feedback,amount),()=>{
+        void submit(element,()=>reviewCommand(entry,decision,feedback),()=>{
           ui.closeModal();ui.refresh();
-          ui.toast(awarding?'已发放 '+amount+' 经验':decision==='return'?'作业已退回':entry.xp?'作业已通过，请在本列表中核准经验':'作业已完成');
+          ui.toast(decision==='return'?'作业已退回':'作业已通过');
         });
       });
     });
   }
   function bind(root) {
+    root.querySelectorAll('[data-hw-sync]').forEach(b=>b.onclick=async()=>{
+      b.disabled=true;
+      try {const status=await request('/api/review-native/academy-results',{});await load();if(isActive()){ui.refresh();ui.toast(status.error || '飞书成绩已同步');}}
+      catch(err){ui.toast(err.message);}finally{b.disabled=false;}
+    });
     root.querySelectorAll('[data-hw-reload]').forEach(b=>b.onclick=async()=>{await load();if(isActive())ui.refresh();});
     root.querySelectorAll('[data-hw-filter]').forEach(b=>b.onclick=()=>{filter=b.dataset.hwFilter;ui.refresh();});
     root.querySelectorAll('[data-hw-course]').forEach(select=>select.onchange=()=>{courseId=select.value;ui.refresh();});

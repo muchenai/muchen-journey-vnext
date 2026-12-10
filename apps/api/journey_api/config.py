@@ -131,6 +131,9 @@ class Settings(BaseSettings):
     feishu_app_id: str = ""
     feishu_app_secret: str = Field(default="", repr=False)
     feishu_oauth_redirect_uri: str = "http://localhost:3000/auth/feishu/callback"
+    academy_results_enabled: bool = False
+    academy_results_base_token: str = "PzBTbrdvGarzSHskX1wcCkapnHb"
+    academy_results_table_id: str = "tblvmXuBnR6TKb0V"
     feishu_mall_exchange_enabled: bool = False
     feishu_mall_app_id: str = ""
     feishu_mall_app_secret: str = Field(default="", repr=False)

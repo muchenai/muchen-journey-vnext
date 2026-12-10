@@ -82,32 +82,31 @@ test('an unavailable draft course requires a fresh explicit selection before sav
   assert.ok(available.includes('<option value="c" selected>'));
 });
 
-test('each review queue opens the correct submission and awards only the confirmed amount',()=>{
+test('each review queue opens the correct submission without individual XP awards',()=>{
   const chapter={courseId:'c',courseRevision:2,chapterTitle:'应用',chapterId:'ch',assessmentId:'q',
     prompt:'写反思',type:'reflection',xp:9,learnerId:'l',learnerName:'学员甲',
-    submission:{id:'attempt',revision:3,status:'awaiting_xp'}};
+    submission:{id:'attempt',revision:3,status:'submitted'}};
   const catalog={...data,chapterReviews:[chapter]};
   const [ordinary,embedded]=reviewEntries(catalog);
   assert.notEqual(ordinary.key,embedded.key);
   assert.match(homeworkList(catalog,'awaiting_xp',''),/写反思/);
-  assert.match(homeworkList(catalog,'submitted',''),/作业审核（2）[\s\S]+写反思[\s\S]+审核经验/);
+  assert.match(homeworkList(catalog,'submitted',''),/作业审核（2）[\s\S]+写反思[\s\S]+审核作业/);
   assert.equal(reviewCommand(ordinary,'pass','合格').action,'grade');
-  assert.deepEqual(reviewCommand(embedded,'award','核准',6),{action:'awardChapter',courseId:'c',courseRevision:2,
-    submissionId:'attempt',chapterId:'ch',assessmentId:'q',learnerId:'l',revision:3,approvedXp:6,feedback:'核准'});
+  assert.deepEqual(reviewCommand(embedded,'pass','核准'),{action:'gradeChapter',courseId:'c',courseRevision:2,
+    submissionId:'attempt',chapterId:'ch',assessmentId:'q',learnerId:'l',revision:3,decision:'pass',feedback:'核准'});
 });
 
 test('returned attempts and the completed grade stay viewable without repeating a review action',()=>{
   const prior={text:'初稿',feedback:'补充依据',reviewedAt:'2026-12-01T08:00:00Z'};
   const answer={status:'awaiting_xp',text:'修改稿',reviewedAt:'2026-12-02T08:00:00Z',history:[prior]};
   const snapshot={...data,works:[{...work,recipients:[{...work.recipients[0],submission:answer}]}]};
-  const [pending]=reviewRows(snapshot);
-  assert.equal(pending.submission.status,'awaiting_xp');
+  assert.deepEqual(reviewRows(snapshot),[]);
   const history=reviewRows(snapshot,true);
   assert.deepEqual(history.map(r=>[r.submission.text,r.submission.status,r.readOnly]),[
     ['修改稿','awaiting_xp',true],['初稿','returned',true]]);
   assert.notEqual(history[0].key,history[1].key);
   const html=homeworkList(snapshot,'history','');
-  assert.match(html,/已退回/);
+  assert.match(html,/待修改/);
   assert.doesNotMatch(html,/>审核经验<|>审核作业</);
 });
 
@@ -115,7 +114,7 @@ test('the course filter covers authorized independent and chapter work, includin
   const first='a-12345678',second='b-12345678', name='同名<课>';
   const passed={status:'passed',awardedXp:4,history:[{text:'初稿',reviewedAt:'2026-12-01'}]};
   const chapter={courseId:first,courseTitle:name,courseRevision:2,chapterId:'ch',assessmentId:'q',prompt:'章节题目',
-    learnerId:'l',learnerName:'学生',submission:{status:'awaiting_xp'},xp:6};
+    learnerId:'l',learnerName:'学生',submission:{status:'submitted'},xp:6};
   const snapshot={...data,courses:[{id:first,title:name},{id:'empty',title:'无提交课程'}],
     chapterReviews:[chapter],works:[
       {...work,courseId:first,courseTitle:'改名前',title:'独立题目'},
@@ -127,7 +126,7 @@ test('the course filter covers authorized independent and chapter work, includin
   assert.ok(pending.includes('value="'+first+'" selected>同名&lt;课&gt;（'+first+'）'));
   assert.ok(pending.includes('value="'+second+'">同名&lt;课&gt;（'+second+'）'));
   assert.doesNotMatch(pending,/权限外课程|另一门课的题目/);
-  assert.match(pending,/独立题目[\s\S]+审核作业[\s\S]+章节题目[\s\S]+审核经验/);
+  assert.match(pending,/独立题目[\s\S]+审核作业[\s\S]+章节题目[\s\S]+审核作业/);
   assert.match(homeworkList(snapshot,'submitted','',second),/作业审核（0）[\s\S]+这门课程暂无待审核的作业/);
   const history=homeworkList(snapshot,'history','',second);
   assert.match(history,/另一门课的题目/);
@@ -182,8 +181,8 @@ test('publisher filtering uses the author of each assignment and combines with t
   assert.match(intersection,/作业审核（1）[\s\S]*本课独立作业/);
   assert.doesNotMatch(intersection,/第二门课程的作业|同事独立作业|本课章节题目/);
   const forColleague=homeworkList(catalog,'submitted','','c',colleague);
-  assert.match(forColleague,/作业审核（2）/);
-  assert.ok(forColleague.includes('同事独立作业') && forColleague.includes('本课章节题目'));
+  assert.match(forColleague,/作业审核（1）/);
+  assert.ok(forColleague.includes('同事独立作业') && !forColleague.includes('本课章节题目'));
   const history=homeworkList(catalog,'history','','c',colleague);
   assert.equal((history.match(/>查看记录</g)||[]).length,2);
   assert.match(history,/本课章节题目/);
@@ -230,6 +229,16 @@ test('old compose, draft and XP links open the combined review list, and history
     assert.deepEqual([...html.matchAll(/data-hw-filter="([^"]+)"/g)].map(x=>x[1]),['submitted','history']);
     assert.doesNotMatch(html,/data-hw-new|data-hw-open|data-hw-editor|value="draft"/);
     if(query==='queue=history')assert.match(html,/aria-pressed="true" data-hw-filter="history"[\s\S]+查看记录/);
-    else assert.match(html,/aria-pressed="true" data-hw-filter="submitted"[\s\S]+审核经验/);
+    else assert.match(html,/aria-pressed="true" data-hw-filter="submitted"[\s\S]+暂无待审核/);
   }
+});
+
+test('form results group by course, escape source text, and preserve prior review states',()=>{
+  const submission={status:'submitted',feishuResult:{result:'<及格>'},history:[{status:'passed',text:'上次通过'}]};
+  const snapshot={...data,works:[{...work,recipients:[{id:'l',name:'学员',submission}]}]};
+  assert.match(homeworkList(snapshot,'submitted',''),/<details class="hw-course-group" open>/);
+  assert.match(homeworkList(snapshot,'submitted',''),/&lt;及格&gt;/);
+  assert.equal(reviewRows(snapshot,true)[0].submission.status,'passed');
+  assert.match(homeworkEditor(work,data),/name="feishuQuizSet"/);
+  assert.doesNotMatch(homeworkEditor(work,data),/name="xp"/);
 });

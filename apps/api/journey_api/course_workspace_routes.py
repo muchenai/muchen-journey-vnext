@@ -324,7 +324,10 @@ def admin_command(
             fail("请选择保存草稿或发布课程。")
         draft = edition(session, actor, row, data, rights, body["intent"] == "publish")
         if draft["status"] == "published":
-            publish_edition(row, draft)
+            if camp == "academy":
+                from journey_api.academy_results import ensure_unique_bindings
+                ensure_unique_bindings(session, actor.organization_id, row.id, draft)
+            publish_edition(row, draft, session=session)
         row.draft = draft
         session.add(row)
         resource = row.id
@@ -388,8 +391,11 @@ def admin_command(
             if body.get("decision") == "return":
                 c.update(status="returned", returnReason=text(body.get("reason"), 1200, True))
             elif body.get("decision") == "approve":
+                if camp == "academy":
+                    from journey_api.academy_results import ensure_unique_bindings
+                    ensure_unique_bindings(session, actor.organization_id, row.id, c)
                 c.update(status="published", returnReason="")
-                publish_edition(row, c)
+                publish_edition(row, c, session=session)
             else:
                 fail("审核操作无效。")
         c["updatedAt"] = now().isoformat()

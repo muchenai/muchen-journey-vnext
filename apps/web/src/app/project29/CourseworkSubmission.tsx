@@ -52,7 +52,7 @@ function AcademyCoursework({number, assessment, submission, unlocked, onSubmit, 
       {submission.xpFeedback && <p className="academy-study-content">{submission.xpFeedback}</p>}
       {!returned && <SubmittedAnswer submission={submission} />}
     </div>}
-    {(!submission || returned) && <>
+    {assessment.feishuQuizSet ? <p className="homework-review">关联套题：{assessment.feishuQuizSet}。完成飞书表单后，结果会自动同步至「作业反馈」，无需在此重复提交。</p> : (!submission || returned) && <>
       {!unlocked && <p className="homework-review">学完本章材料后可提交作业。</p>}
       <HomeworkComposer initialText={submission?.text} initialLinks={submission?.links}
         initialFiles={submission?.files} disabled={!unlocked} onSubmit={onSubmit} />

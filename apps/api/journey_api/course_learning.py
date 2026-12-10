@@ -318,6 +318,8 @@ def edit_command(session, actor, row, b):
             task = next((item for item in tasks if item["id"] == task_id), None)
             if not task:
                 fail("本章未配置这项作业。")
+            if row.scope == "academy" and task.get("feishuQuizSet"):
+                fail("这份作业由飞书表单同步，请完成表单后查看作业反馈。", 409)
             previous = assessment_answer(cs, task_id)
             if not previous or previous.get("status") == "returned":
                 if row.scope == "academy" and b.get("submissionRevision", 0) != (previous or {}).get("revision", 0):
@@ -328,7 +330,7 @@ def edit_command(session, actor, row, b):
                     if previous:
                         cs.setdefault("assessmentReviewHistory", {}).setdefault(task_id, []).append(previous)
                     submitted.update(id=str(uuid.uuid4()), status="submitted", revision=(previous or {}).get("revision", 0) + 1,
-                                     expectedXp=task["xp"], feedback="")
+                                     expectedXp=0, feedback="")
                     notify_chapter(session, row, actor.id, chapter, task, submitted, "SUBMITTED")
                 else:
                     submitted["awardedXp"] = award_assessment(session, actor, row, chapter, task, task["xp"])

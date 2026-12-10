@@ -8,7 +8,7 @@ from journey_api.academy_routes import audit, fail, now
 from journey_api.account_learning_owner import archived_owner, lock_learning_round
 from journey_api.auth import inherited_learner_ids
 from journey_api.course_answers import assessment_answer, put_answer
-from journey_api.course_learning import award_assessment, settle
+from journey_api.course_learning import settle
 from journey_api.course_workspace_content import chapter_assessments, identifier, integer, key, text
 from journey_api.course_workspace_models import CourseStudyRecord
 from journey_api.course_workspace_routes import learner_directory, lookup
@@ -18,7 +18,7 @@ from journey_api.homework_reviewers import can_review
 
 
 def review_submission_view(answer):
-    return dict(answer, status=answer.get("status", "passed"), revision=answer.get("revision", 0),
+    return dict(answer, status="passed" if answer.get("status") == "awaiting_xp" else answer.get("status", "passed"), revision=answer.get("revision", 0),
                 submittedAt=answer.get("time"), files=[dict(f, url="/api/review-native/course-answers/" + f["id"])
                                                       for f in answer.get("files", [])])
 
@@ -92,7 +92,6 @@ def review_chapter(session, request, actor, rights, body):
     if not sub or sub.get("id") != sub_id or sub.get("revision") != expected:
         fail("提交记录已有更新，请刷新后重试。", 409)
     learner = replace(actor, id=owner)
-    xp = sub["expectedXp"]
     timestamp = now().isoformat()
     if action == "gradeChapter":
         decision = body.get("decision")
@@ -101,16 +100,12 @@ def review_chapter(session, request, actor, rights, body):
         if decision not in ("pass", "return"):
             fail("请选择通过或退回修改。")
         feedback = text(body.get("feedback"), 4000, decision == "return")
-        status = "returned" if decision == "return" else ("awaiting_xp" if xp else "passed")
+        status = "returned" if decision == "return" else "passed"
         sub.update(status=status, feedback=feedback, reviewedAt=timestamp, reviewedBy=str(actor.id))
     elif action == "awardChapter":
         if sub.get("status") != "awaiting_xp":
             fail("作业尚未通过审核，或经验已经核准。", 409)
-        approved = integer(body.get("approvedXp"), 0, xp)
-        feedback = text(body.get("feedback"), 4000)
-        granted = award_assessment(session, learner, row, chapter, task, approved)
-        sub.update(status="passed", xpFeedback=feedback, xpReviewedAt=timestamp, xpReviewedBy=str(actor.id),
-                   approvedXp=approved, awardedXp=granted)
+        fail("作业经验已统一由课程完成审核发放，请刷新页面。", 409)
     else:
         fail("审核操作无效。")
     sub["revision"] += 1

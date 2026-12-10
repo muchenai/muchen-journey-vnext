@@ -12,7 +12,7 @@ from test_course_workspace import OPS, ME, data, draft, identity, people, assign
 REVIEW = "/api/v1/ops/academy-homework"
 
 
-def test_old_chapter_questions_keep_designated_reviewers_and_pending_experience_after_edit(people):
+def test_old_chapter_questions_keep_designated_reviewers_without_individual_xp_after_edit(people):
     supervisor, publisher, learner, learner_id = people
     with SessionLocal() as session:
         org = session.get(User, learner_id).organization_id
@@ -56,7 +56,7 @@ def test_old_chapter_questions_keep_designated_reviewers_and_pending_experience_
                  revision=first["submission"]["revision"], submissionId=first["submission"]["id"])
     assert other.post(REVIEW, json=grade).status_code == publisher.post(REVIEW, json=grade).status_code == 403
     approved, = data(reviewer.post(REVIEW, json=grade))["chapterReviews"]
-    # A stale client cannot reassign a historical attempt or divert its pending XP.
+    # A stale client cannot reassign a historical attempt or grant individual XP.
     live["chapters"][0]["assessments"][0]["reviewerId"] = str(oid)
     updated = data(approve(data(publish(live))["courses"][0]))["courses"][0]
     assert updated["learningRevision"] == live["learningRevision"]
@@ -64,8 +64,9 @@ def test_old_chapter_questions_keep_designated_reviewers_and_pending_experience_
     assert reviewer.get(download).content == b"abc" and other.get(download).status_code == 404
     award = dict(grade, action="awardChapter", revision=approved["submission"]["revision"], approvedXp=3)
     assert other.post(REVIEW, json=award).status_code == 403
-    entries = data(reviewer.post(REVIEW, json=award))["chapterReviews"]
-    assert next(row for row in entries if row["assessmentId"]=="one")["submission"]["awardedXp"] == 3
+    assert reviewer.post(REVIEW, json=award).status_code == 409
+    assert approved["submission"]["status"] == "passed"
+    assert approved["submission"]["awardedXp"] == 0
 
 
 def test_new_chapter_task_uses_course_author_and_only_course_completion_grants_xp(people):
@@ -99,7 +100,7 @@ def test_new_chapter_task_uses_course_author_and_only_course_completion_grants_x
     assert data(learner.get(ME))["academyXp"] == live["rewardXp"]
 
 
-def test_chapter_grading_requires_separate_xp_approval_and_reuses_returned_files(people):
+def test_chapter_grading_defers_xp_to_course_completion_and_reuses_returned_files(people):
     owner, unrelated_teacher, student, uid = people
     course = draft(reviewer=owner)
     course["rewardXp"] = 20
@@ -141,19 +142,16 @@ def test_chapter_grading_requires_separate_xp_approval_and_reuses_returned_files
     assert unrelated_teacher.get(original_file).status_code == 404
     assert owner.post(REVIEW, json=review(updated, "gradeChapter", decision="pass", submissionId=first["id"])).status_code == 409
     approved = current(owner.post(REVIEW, json=review(updated, "gradeChapter", decision="pass", feedback="内容完整")))
-    assert approved["status"] == "awaiting_xp" and not awards()
+    assert approved["status"] == "passed" and not awards()
     assert current(owner.get(REVIEW))["files"][0]["url"].startswith("/api/review-native/course-answers/")
     assert not data(student.get(ME))["courses"][0]["completed"]
-    assert owner.post(REVIEW, json=review(approved, "awardChapter", approvedXp=6)).status_code == 422
-    approve_xp = review(approved, "awardChapter", approvedXp=3, feedback="核准 3 经验")
-    final = current(owner.post(REVIEW, json=approve_xp))
-    assert final["status"] == "passed" and final["awardedXp"] == 3 and final["xpFeedback"] == "核准 3 经验"
-    assert current(owner.post(REVIEW, json=approve_xp)) == final
-    assert awards() == {"ch/homework":3}
+    for amount in (3, 6):
+        assert owner.post(REVIEW, json=review(approved, "awardChapter", approvedXp=amount)).status_code == 409
+    assert not awards()
     assert not data(student.get(ME))["courses"][0]["completed"]
     approve_completion(owner, live["id"], uid)
     assert data(student.get(ME))["courses"][0]["completed"]
-    assert awards() == {"ch/homework":3,"series-completion":20}
+    assert awards() == {"series-completion":20}
 
 
 @pytest.mark.parametrize("camp", ["academy", "village"])

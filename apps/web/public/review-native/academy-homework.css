@@ -15,6 +15,9 @@
 .hw-resources p { margin-bottom:10px; }
 .hw-resources a { color:var(--primary); text-decoration:underline; }
 .hw-names { max-height:140px; overflow:auto; }
+.hw-course-group { margin:16px 0; border:1px solid var(--border); border-radius:12px; overflow:hidden; }
+.hw-course-group > summary { padding:18px; cursor:pointer; background:var(--surface); }
+.hw-course-group .ac-table-wrap { border:0; border-radius:0; }
 .assignment-materials { display:grid; gap:8px; min-width:0; }
 .assignment-materials [hidden], .brief-items:empty, .assignment-materials [data-brief-error]:empty { display:none!important; }
 .brief-buttons { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }

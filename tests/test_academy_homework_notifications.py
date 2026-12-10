@@ -46,14 +46,12 @@ def test_chapter_notifications_survive_retakes_and_only_settle_earned_experience
     if historical_xp:
         award = dict(approve, action="awardChapter", revision=second["revision"]+1, approvedXp=3, feedback="核准 3 经验")
         for _ in range(2):
-            data(owner.post(STAFF,json=award))
-        expected.insert(0, "XP_APPROVED")
+            assert owner.post(STAFF,json=award).status_code == 409
     inbox = data(learner.get(BELL))
     assert inbox["unreadCount"] == len(expected) and [n["eventType"] for n in inbox["items"]] == expected
     assert len({n["id"] for n in inbox["items"]}) == len(expected)
     assert next(n for n in inbox["items"] if n["eventType"]=="APPROVED")["feedback"] == "证据完整"
-    if historical_xp:
-        assert inbox["items"][0]["awardedXp"] == 3 and inbox["items"][0]["feedback"] == "核准 3 经验"
+    assert not any(n.get("awardedXp", 0) for n in inbox["items"])
     page = data(learner.get(BELL, params={"limit":2}))
     tail = data(learner.get(BELL, params={"limit":10, "cursor":page["nextCursor"]}))
     assert page["items"] + tail["items"] == inbox["items"]
@@ -102,10 +100,10 @@ def test_independent_homework_notifications_are_atomic_private_and_learning_roun
     data(learner.post(LEARNER,json=dict(submit,revision=2,text="已补交")))
     for _ in range(2):
         data(owner.post(STAFF,json=dict(common, action="grade", revision=3, decision="pass", feedback="附件完整")))
-        data(owner.post(STAFF,json=dict(common, action="award", revision=4, approvedXp=8, feedback="核准通过")))
+        assert owner.post(STAFF,json=dict(common, action="award", revision=4, approvedXp=8, feedback="核准通过")).status_code == 409
     notices = data(learner.get(BELL))["items"]
-    assert [n["eventType"] for n in notices] == ["XP_APPROVED","APPROVED","SUBMITTED","RETURNED","SUBMITTED"]
-    assert notices[0]["awardedXp"] == 8 and notices[0]["feedback"] == "核准通过" and notices[-2]["feedback"] == "请补上附件"
+    assert [n["eventType"] for n in notices] == ["APPROVED","SUBMITTED","RETURNED","SUBMITTED"]
+    assert notices[0].get("awardedXp", 0) == 0 and notices[0]["feedback"] == "附件完整" and notices[-2]["feedback"] == "请补上附件"
     with SessionLocal.begin() as db:
         apply_progress_reset(db,org,uid,progress_plan(db,org,uid,lock=True))
     assert data(learner.get(BELL))["items"] == []

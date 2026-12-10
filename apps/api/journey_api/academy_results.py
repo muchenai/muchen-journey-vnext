@@ -1,0 +1,321 @@
+"""Read-only Feishu grade ingestion; provider results never approve homework or XP."""
+import json
+import logging
+import math
+import re
+from collections import defaultdict
+from copy import deepcopy
+from datetime import UTC, datetime
+from hashlib import sha256
+from threading import Event, Lock, Thread
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, Request
+from sqlalchemy import select, text as sql_text
+from sqlalchemy.orm import Session
+
+from journey_api.academy_routes import fail, now, require_staff_entry
+from journey_api.account_learning_owner import current_round, lock_learning_round
+from journey_api.auth import Actor, get_actor, inherited_learner_ids, require_company_learner, require_role
+from journey_api.config import get_settings
+from journey_api.course_answers import assessment_answer, put_answer
+from journey_api.course_workspace_content import chapter_assessments, text
+from journey_api.course_workspace_models import CourseStudyRecord, WorkspaceCourse
+from journey_api.db import SessionLocal, get_db
+from journey_api.errors import ApiError
+from journey_api.feishu_directory import FeishuDirectory
+from journey_api.models import ExternalIdentity, Role, User, UserStatus
+from journey_api.review_admin_routes import directory_subject, envelope
+
+logger = logging.getLogger(__name__)
+router = APIRouter()
+_guard = Lock()
+_status = {"lastSuccessAt": None, "error": "", "quizSets": []}
+FIELD_TYPES = {"套题": 3, "提交人": 11, "结果": 3, "提交时间": 5}
+
+
+def binding(raw):
+    """Empty means the existing in-platform submission workflow."""
+    return text(raw.get("feishuQuizSet"), 240)
+
+
+def ensure_unique_bindings(session, organization_id, course_id, course, work_id=None, quiz=None):
+    from journey_api.academy_homework_models import AcademyHomework
+    if session.get_bind().dialect.name == "postgresql":
+        session.execute(sql_text("SELECT pg_advisory_xact_lock(74107101)"))
+    occupied = set()
+    for row in session.scalars(select(WorkspaceCourse).where(WorkspaceCourse.organization_id == organization_id,
+            WorkspaceCourse.scope == "academy", WorkspaceCourse.live.is_not(None))):
+        if row.id == course_id and work_id is None:
+            continue
+        occupied.update(t.get("feishuQuizSet") for ch in row.live["chapters"] for t in chapter_assessments(ch) if t.get("feishuQuizSet"))
+    for work in session.scalars(select(AcademyHomework).where(AcademyHomework.organization_id == organization_id,
+            AcademyHomework.status == "published")):
+        if work.id != work_id and work.content.get("feishuQuizSet"):
+            occupied.add(work.content["feishuQuizSet"])
+    requested = [quiz] if work_id else [t.get("feishuQuizSet") for ch in course["chapters"] for t in chapter_assessments(ch)]
+    for name in filter(None, requested):
+        if name in occupied:
+            fail("套题「" + name + "」已关联其他作业，请为每份作业选择不同的套题。", 409)
+        occupied.add(name)
+
+
+def pages(client, path, params, body=None):
+    seen = set()
+    for _ in range(200):
+        result = client.app_data(path, params, body=body)
+        if not isinstance(result.get("items"), list) or type(result.get("has_more")) is not bool:
+            fail("飞书成绩数据不完整，本次未同步。", 503)
+        yield from result["items"]
+        if not result["has_more"]:
+            return
+        token = result.get("page_token")
+        if not token or token in seen:
+            break
+        seen.add(token)
+        params = {**params, "page_token": token}
+    fail("飞书成绩分页未完整读取，本次未同步。", 503)
+
+
+def read_results(settings, client):
+    path = f"/bitable/v1/apps/{settings.academy_results_base_token}/tables/{settings.academy_results_table_id}"
+    fields = {f["field_name"]: f for f in pages(client, path + "/fields", {"page_size": 100})}
+    if any(fields.get(name, {}).get("type") != kind for name, kind in FIELD_TYPES.items()):
+        fail("成绩记录表缺少套题、提交人、结果、提交时间，或字段类型已变化。", 503)
+    if fields["提交人"].get("property", {}).get("multiple") is True:
+        fail("成绩记录的提交人必须为单个飞书人员。", 503)
+    names = [*FIELD_TYPES, *[name for name in ("答对题数", "总分") if name in fields]]
+    records = list(pages(client, path + "/records/search", {"user_id_type": "open_id", "page_size": 500},
+                         {"field_names": names, "automatic_fields": True}))
+    return records
+
+
+def results_gateway(settings):
+    """Read grades as the login application so provider Open IDs match account bindings."""
+    if not settings.feishu_app_id or not settings.feishu_app_secret:
+        raise ApiError(503, "ACADEMY_RESULTS_LOGIN_NOT_CONFIGURED", "本地尚未配置 Journey 飞书登录应用。")
+    return FeishuDirectory(settings)
+
+
+def normalize_result(record):
+    if not isinstance(record, dict) or not isinstance(record.get("fields"), dict):
+        return None
+    f = record.get("fields", {})
+    people = f.get("提交人")
+    quiz, result, timestamp = f.get("套题"), f.get("结果", ""), f.get("提交时间")
+    if (not isinstance(quiz, str) or not quiz.strip() or len(quiz) > 240
+            or not isinstance(result, str) or len(result) > 8000
+            or not isinstance(people, list) or len(people) != 1 or not isinstance(people[0], dict)
+            or not re.fullmatch(r"ou_[A-Za-z0-9]+", str(people[0].get("id", "")))
+            or type(timestamp) not in (int, float) or not 0 < timestamp < 32_503_680_000_000
+            or not re.fullmatch(r"rec[A-Za-z0-9]+", str(record.get("record_id", "")))):
+        return None
+    source = dict(recordId=record["record_id"], quizSet=quiz.strip(), result=result.strip(), submittedMs=int(timestamp))
+    for name, key in (("总分", "score"), ("答对题数", "correctCount")):
+        if type(f.get(name)) in (int, float) and math.isfinite(f[name]):
+            source[key] = f[name]
+    source["fingerprint"] = sha256(json.dumps(source, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    return people[0]["id"], source
+
+
+def replacement(previous, source):
+    old = (previous or {}).get("feishuResult") or {}
+    if old.get("fingerprint") == source["fingerprint"]:
+        return None
+    # Read order and page order must not decide which attempt is current.
+    if (old.get("submittedMs", 0), old.get("recordId", "")) > (source["submittedMs"], source["recordId"]):
+        return None
+    timestamp = datetime.fromtimestamp(source["submittedMs"] / 1000, UTC).isoformat()
+    return dict(id=str(uuid4()), text=source["result"], links=[], files=[], time=timestamp, submittedAt=timestamp,
+                status="submitted" if source["result"] else "sync_pending", revision=(previous or {}).get("revision", 0) + 1,
+                expectedXp=0, awardedXp=0, feedback="", feishuResult=source, syncedAt=now().isoformat())
+
+
+def ingest(session, settings, records):
+    from journey_api.academy_homework_models import AcademyHomework, AcademyHomeworkRecipient, AcademyHomeworkSubmission
+    from journey_api.course_learning import new_state
+    org = settings.feishu_learner_organization_id
+    if not org:
+        fail("尚未配置公司组织，无法匹配飞书学员。", 503)
+    latest = {}
+    invalid = 0
+    for raw in records:
+        parsed = normalize_result(raw)
+        if not parsed:
+            invalid += 1
+            continue
+        open_id, source = parsed
+        k = open_id, source["quizSet"]
+        old = latest.get(k)
+        if old is None or (source["submittedMs"], source["recordId"]) > (old["submittedMs"], old["recordId"]):
+            latest[k] = source
+    targets = defaultdict(list)
+    courses = session.scalars(select(WorkspaceCourse).where(WorkspaceCourse.organization_id == org,
+        WorkspaceCourse.scope == "academy", WorkspaceCourse.live.is_not(None))).all()
+    for c in courses:
+        for ch in c.live["chapters"]:
+            for task in chapter_assessments(ch):
+                if task.get("feishuQuizSet"):
+                    targets[task["feishuQuizSet"]].append((c.id, ch["id"], task["id"], None))
+    for w in session.scalars(select(AcademyHomework).where(AcademyHomework.organization_id == org, AcademyHomework.status == "published")):
+        if w.content.get("feishuQuizSet") and w.course_id in {c.id for c in courses}:
+            targets[w.content["feishuQuizSet"]].append((w.course_id, None, None, w.id))
+    changed = unmatched = ambiguous = 0
+    for (open_id, quiz), source in sorted(latest.items()):
+        matches = targets.get(quiz, [])
+        if len(matches) != 1:
+            ambiguous += int(len(matches) > 1)
+            unmatched += int(not matches)
+            continue
+        identity = session.scalar(select(ExternalIdentity).join(User, User.id == ExternalIdentity.user_id).where(
+            ExternalIdentity.organization_id == org, ExternalIdentity.provider == "FEISHU", ExternalIdentity.revoked_at.is_(None),
+            ExternalIdentity.subject == directory_subject(open_id), User.status == UserStatus.ACTIVE))
+        if identity is None:
+            unmatched += 1
+            continue
+        principal = identity.user_id
+        lock_learning_round(session, principal)
+        owner = inherited_learner_ids(session, org, [principal]).get(principal, principal)
+        round_ = current_round(session, org, principal)
+        if round_ and source["submittedMs"] < round_.started_at.timestamp() * 1000:
+            continue  # Never resurrect a reset learner's pre-reset answers.
+        cid, chid, tid, wid = matches[0]
+        c = session.scalar(select(WorkspaceCourse).where(WorkspaceCourse.id == cid).with_for_update())
+        session.refresh(c)
+        if not c.live:
+            continue
+        if wid:
+            w = session.get(AcademyHomework, wid, with_for_update=True)
+            if w.status != "published" or w.content.get("feishuQuizSet") != quiz or not session.get(AcademyHomeworkRecipient, (wid, principal)):
+                continue
+        else:
+            ch = next((ch for ch in c.live["chapters"] if ch["id"] == chid), None)
+            if not ch or not any(t["id"] == tid and t.get("feishuQuizSet") == quiz for t in chapter_assessments(ch)):
+                continue
+        record = session.get(CourseStudyRecord, (cid, owner, c.live["learningRevision"]), with_for_update=True)
+        if record and record.state.get("completionReview"):
+            continue  # A finalized course and its award remain immutable on repeated sync.
+        if wid:
+            sub = session.get(AcademyHomeworkSubmission, (wid, owner), with_for_update=True)
+            prev = dict(sub.content, status=sub.status, revision=sub.revision) if sub else None
+            answer = replacement(prev, source)
+            if not answer:
+                continue
+            history = [*(prev or {}).get("history", []), *([{k:v for k,v in prev.items() if k != "history"}] if prev else [])]
+            sub = sub or AcademyHomeworkSubmission(work_id=wid, user_id=owner)
+            sub.status, sub.revision = answer["status"], answer["revision"]
+            sub.content = {**answer, "history": history}
+            session.add(sub)
+        else:
+            record = record or CourseStudyRecord(course_id=cid, user_id=owner, revision=c.live["learningRevision"], state=new_state())
+            state = deepcopy(record.state)
+            cs = state["chapters"].setdefault(chid, {"reflection": None})
+            prev = assessment_answer(cs, tid)
+            answer = replacement(prev, source)
+            if not answer:
+                continue
+            if prev:
+                cs.setdefault("assessmentReviewHistory", {}).setdefault(tid, []).append(prev)
+            put_answer(cs, tid, answer)
+            state["updatedAt"] = now().isoformat()
+            record.state = state
+            session.add(record)
+        changed += 1
+    session.commit()
+    return dict(updated=changed, unmatched=unmatched, ambiguous=ambiguous, invalid=invalid,
+                quizSets=sorted({quiz for _, quiz in latest}))
+
+
+def sync_results(settings=None):
+    settings = settings or get_settings()
+    if not settings.academy_results_enabled:
+        return sync_status(settings)
+    if not _guard.acquire(blocking=False):
+        return sync_status(settings)
+    try:
+        records = read_results(settings, results_gateway(settings))
+        with SessionLocal() as session:
+            if session.get_bind().dialect.name == "postgresql":
+                if not session.scalar(sql_text("SELECT pg_try_advisory_xact_lock(74107102)")):
+                    return sync_status(settings)
+            result = ingest(session, settings, records)
+        _status.update(result, lastSuccessAt=now().isoformat(), error="")
+    except ApiError as exc:
+        code = (exc.details or {}).get("provider_code")
+        if exc.code == "ACADEMY_RESULTS_LOGIN_NOT_CONFIGURED":
+            message = "本地尚未配置 Journey 飞书登录应用，请检查登录应用凭据。"
+        elif code in (99991672, 99991676, 91403, 1254302):
+            message = "Journey 登录应用的成绩读取权限不足，请确认多维表格只读权限已生效，并授予该应用成绩表的阅读权限。"
+        else:
+            message = "飞书成绩同步失败，请检查 Journey 登录应用配置、成绩表权限和字段设置后重试。"
+        _status.update(error=message)
+        logger.warning("academy.results.failed code=%s", exc.code)
+    except Exception as exc:
+        _status.update(error="成绩同步暂时失败，请稍后重试。")
+        logger.warning("academy.results.failed type=%s", type(exc).__name__)
+    finally:
+        _guard.release()
+    return sync_status(settings)
+
+
+def sync_status(settings=None):
+    settings = settings or get_settings()
+    return dict(_status, enabled=settings.academy_results_enabled)
+
+
+def start_results_worker(settings):
+    if not settings.academy_results_enabled or settings.app_env == "test":
+        return lambda: None
+    stop = Event()
+    def run():
+        while not stop.is_set():
+            sync_results(settings)
+            stop.wait(60)
+    thread = Thread(target=run, name="academy-results", daemon=True)
+    thread.start()
+    def close():
+        stop.set()
+        thread.join(timeout=5)
+    return close
+
+
+@router.get("/api/v1/ops/academy-results", dependencies=[Depends(require_staff_entry)])
+def staff_status(request: Request, actor: Actor = Depends(get_actor)):
+    if actor.organization_id != get_settings().feishu_learner_organization_id:
+        fail("当前组织未配置成绩同步。", 403)
+    return envelope(request, sync_status())
+
+
+@router.post("/api/v1/ops/academy-results", dependencies=[Depends(require_staff_entry)])
+def staff_sync(request: Request, actor: Actor = Depends(get_actor)):
+    # Only company staff can cause a source read. The same org boundary as the source worker applies.
+    if actor.organization_id != get_settings().feishu_learner_organization_id:
+        fail("当前组织未配置成绩同步。", 403)
+    return envelope(request, sync_results())
+
+
+@router.get("/api/v1/me/academy-results/{course_id}")
+def feedback(course_id: str, request: Request, actor: Actor = Depends(get_actor), session: Session = Depends(get_db)):
+    from journey_api.academy_homework_routes import inbox
+    from journey_api.course_workspace_routes import lookup
+    require_role(actor, Role.LEARNER)
+    require_company_learner(actor)
+    if actor.entry_role != Role.LEARNER:
+        fail("请从学员端查看作业反馈。", 403)
+    c = lookup(session, actor, "academy", course_id, live=True)
+    record = session.get(CourseStudyRecord, (c.id, actor.learner_record_id, c.live["learningRevision"]))
+    rows = []
+    for ch in c.live["chapters"]:
+        state = (record.state if record else {}).get("chapters", {}).get(ch["id"], {})
+        for task in chapter_assessments(ch):
+            answer = assessment_answer(state, task["id"])
+            rows.append(dict(id=ch["id"] + "/" + task["id"], title=task["prompt"] or "课后作业", chapterTitle=ch["title"],
+                quizSet=task.get("feishuQuizSet", ""), submission=answer,
+                history=state.get("assessmentReviewHistory", {}).get(task["id"], [])))
+    for work in inbox(session, actor)["works"]:
+        if work["courseId"] == str(c.id):
+            sub = work.get("submission")
+            rows.append(dict(id=work["id"], title=work["title"], chapterTitle=work.get("chapterTitle", ""),
+                quizSet=work.get("feishuQuizSet", ""), submission=sub, history=(sub or {}).get("history", [])))
+    status = sync_status()
+    return envelope(request, dict(rows=rows, sync={k:status[k] for k in ("enabled", "lastSuccessAt", "error")}))

@@ -87,6 +87,7 @@ function assessmentFields(chapter, materials, editor) {
     <summary>课后作业与考试（${tasks.length} 项）</summary>
     ${tasks.map((task,i)=>`<fieldset data-assessment="${e(task.id)}"><legend>作业 ${i+1}</legend>
       <label class="ac-field"><span>题目与提交要求</span><textarea data-assessment-prompt rows="2" maxlength="4000">${e(task.prompt)}</textarea></label>
+      ${scope === 'academy' ? `<label class="ac-field"><span>关联飞书套题</span><input data-assessment-quiz maxlength="240" value="${e(task.feishuQuizSet || '')}" placeholder="填写成绩记录表中完整的套题名称"><small>填写后自动同步飞书结果，无需学员在平台重复提交；留空使用原有提交方式。</small></label>` : ''}
       ${scope === 'academy' ? assignmentMaterials() : ''}
       ${videos.length ? `<label class="ac-field"><span>关联视频</span><select data-assessment-video>
         <option value="">整章</option>${videos.map(video=>`<option value="${e(video.id)}" ${task.materialId === video.id ? 'selected' : ''}>${e(video.title)}</option>`).join('')}</select></label>` : ''}
@@ -156,6 +157,7 @@ export function captureStructure(editor, form) {
     const task = chapter.assessments.find(item => item.id === field.dataset.assessment);
     if (!task) continue;
     task.prompt = field.querySelector('[data-assessment-prompt]').value;
+    if (editor.scope === 'academy') task.feishuQuizSet = field.querySelector('[data-assessment-quiz]')?.value.trim() || '';
     if (editor.scope === 'village') {
       const xp = field.querySelector('[data-assessment-xp]').value;
       task.xp = xp === '' ? null : Number(xp);

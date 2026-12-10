@@ -42,10 +42,12 @@ REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,100}$")
 async def lifespan(app):
     from journey_api.directory_cache import start_worker
     from journey_api.mall_exchange_worker import start_exchange_worker
+    from journey_api.academy_results import start_results_worker
 
     with ExitStack() as shutdown:
         shutdown.callback(start_worker(settings))
         shutdown.callback(start_exchange_worker(settings))
+        shutdown.callback(start_results_worker(settings))
         yield
 
 
@@ -183,6 +185,8 @@ app.include_router(course_workspace_router)
 from journey_api.course_completion_reviews import router as course_completions_router
 app.include_router(course_completions_router)
 app.include_router(academy_homework_router)
+from journey_api.academy_results import router as academy_results_router
+app.include_router(academy_results_router)
 app.include_router(academy_homework_files_router)
 from journey_api.course_link_time import router as course_link_time_router
 app.include_router(course_link_time_router)

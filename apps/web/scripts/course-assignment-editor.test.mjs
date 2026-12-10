@@ -41,11 +41,12 @@ test('academy chapter tasks keep the requirements and file/link tools with no vi
     elements:{chapterTitle:{value:'第一章'}},
     querySelectorAll:()=>chapter.assessments.map((task,i)=>({
       dataset:{assessment:task.id},
-      querySelector:selector=>{assert.equal(selector,'[data-assessment-prompt]');return {value:'练习 '+(i+1)};},
+      querySelector:selector=>{assert.ok(['[data-assessment-prompt]','[data-assessment-quiz]'].includes(selector));return {value:selector==='[data-assessment-quiz]'?' 套题 '+(i+1)+' ':'练习 '+(i+1)};},
     })),
   });
-  assert.deepEqual(historical,{id:'prior',prompt:'练习 1',...retained});
+  assert.deepEqual(historical,{id:'prior',prompt:'练习 1',feishuQuizSet:'套题 1',...retained});
   assert.equal(added.prompt,'练习 2');
+  assert.equal(added.feishuQuizSet,'套题 2');
   assert.deepEqual(courseIssues(editor,true),[]);
   added.prompt='';
   assert.match(courseIssues(editor,true)[0].selector,/data-assessment-prompt/);

@@ -5,7 +5,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 from sqlalchemy import select
 
-from journey_api.course_workspace_models import CourseStudyAward
+from copy import deepcopy
+from journey_api.course_workspace_models import CourseStudyAward, CourseStudyRecord
 from journey_api.db import SessionLocal
 from journey_api.models import Organization, Role, User, UserStatus
 from test_academy_homework import LEARNER, STAFF, work_for
@@ -50,8 +51,14 @@ def test_duplicate_visible_course_splits_ownership_learning_and_assignments_and_
                    learnerId=str(learner_id), assessmentId="homework", submissionId=submitted["submission"]["id"])
     reviewed, = data(owner.post(STAFF, json=dict(approve, action="gradeChapter", decision="pass",
                                                 revision=submitted["submission"]["revision"])))["chapterReviews"]
-    data(owner.post(STAFF, json=dict(approve, action="awardChapter", approvedXp=3,
-                                     revision=reviewed["submission"]["revision"])))
+    # Preserve a real legacy award shape; the removed per-task award action cannot create one now.
+    with SessionLocal.begin() as db:
+        record = db.get(CourseStudyRecord, (uuid.UUID(original["id"]), learner_id, original["learningRevision"]))
+        state = deepcopy(record.state)
+        state["chapters"]["ch"]["assessments"]["homework"]["awardedXp"] = 3
+        record.state = state
+        db.add(CourseStudyAward(organization_id=db.get(User,learner_id).organization_id, user_id=learner_id,
+            course_id=uuid.UUID(original["id"]), scope="academy", title="历史作业", award_key="ch/homework", xp=3))
 
     changed = dict(original, title="仅作者可见的修改")
     edited, = data(owner.post(OPS, json=dict(action="saveCourse", course=changed, intent="draft")))["courses"]
@@ -71,7 +78,7 @@ def test_duplicate_visible_course_splits_ownership_learning_and_assignments_and_
         assert copy[field] == original[field]
     original_task, = original["chapters"][0]["assessments"]
     copied_task, = copy["chapters"][0]["assessments"]
-    assert copied_task == {**{k:v for k,v in original_task.items() if k not in ("reviewerId","reviewerName")}, "xp":0}
+    assert copied_task == {**{k:v for k,v in original_task.items() if k not in ("reviewerId","reviewerName","feishuQuizSet")}, "xp":0}
     assert "learningRevision" not in copy and {r["id"] for r in data(learner.get(ME))["courses"]} == {original["id"]}
     assert len(data(learner.get(LEARNER))["works"]) == 1
 
@@ -141,7 +148,7 @@ def test_copy_unpublished_multichapter_video_course_keeps_question_relationships
     preserved, = data(owner.post(OPS, json=dict(action="saveCourse", course=live, intent="publish")))["courses"]
     assert preserved["learningRevision"] == live["learningRevision"]
     assert preserved["chapters"][0]["assessments"][1]["reviewerId"] == teacher_id
-    assert preserved["chapters"][0]["assessments"][1]["xp"] == 12
+    assert preserved["chapters"][0]["assessments"][1]["xp"] == 0
     live = preserved
     original, = data(owner.post(OPS, json=dict(action="unpublish", id=live["id"], revision=live["revision"])))["courses"]
     response = data(owner.post(OPS, json=duplicate_command(original)))
