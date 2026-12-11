@@ -2,6 +2,10 @@ import type { VillageTask } from "./useVillageTasks";
 
 export type VillageTaskStatusFilter = "all" | "active" | "pending" | "returned" | "completed";
 
+export function villageTasksForView(tasks: readonly VillageTask[], mine: boolean): VillageTask[] {
+  return tasks.filter(task => mine ? (task.claimed ?? task.status !== "available") : !task.archived);
+}
+
 export const villageTaskStatusOptions: readonly { value: VillageTaskStatusFilter; label: string }[] = [
   { value: "all", label: "全部状态" },
   { value: "active", label: "进行中" },

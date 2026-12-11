@@ -201,6 +201,12 @@ def _move_courses(session, organization_id: UUID, source_owner: UUID, target_own
         CourseStudyRecord.course_id.in_(org_courses),
     )).all()
     if study_rows:
+        # Answer files allow SELECT/INSERT only in production. Retain their IDs
+        # and bytes across the parent's cascading delete instead of UPDATE.
+        answer_files = [dict(row._mapping) for row in session.execute(select(
+            CourseAnswerFile.id, CourseAnswerFile.course_id, CourseAnswerFile.revision,
+            CourseAnswerFile.name, CourseAnswerFile.content,
+        ).where(CourseAnswerFile.user_id == source_owner, CourseAnswerFile.course_id.in_(org_courses)))]
         for row in study_rows:
             session.add(CourseStudyRecord(
                 course_id=row.course_id,
@@ -209,14 +215,12 @@ def _move_courses(session, organization_id: UUID, source_owner: UUID, target_own
                 state=row.state,
             ))
         session.flush()
-        session.execute(update(CourseAnswerFile).where(
-            CourseAnswerFile.user_id == source_owner,
-            CourseAnswerFile.course_id.in_(org_courses),
-        ).values(user_id=target_owner))
         session.execute(delete(CourseStudyRecord).where(
             CourseStudyRecord.user_id == source_owner,
             CourseStudyRecord.course_id.in_(org_courses),
         ))
+        if answer_files:
+            session.execute(insert(CourseAnswerFile), [dict(row, user_id=target_owner) for row in answer_files])
     session.execute(update(CourseStudyPreference).where(
         CourseStudyPreference.user_id == source_owner,
         CourseStudyPreference.course_id.in_(org_courses),
@@ -229,14 +233,22 @@ def _move_courses(session, organization_id: UUID, source_owner: UUID, target_own
         AcademyHomeworkSubmission.user_id == source_owner,
         AcademyHomeworkSubmission.work_id.in_(org_homeworks),
     ).values(user_id=target_owner))
-    session.execute(update(AcademyHomeworkFile).where(
+    file_scope = (
         AcademyHomeworkFile.user_id == source_owner,
         AcademyHomeworkFile.kind == "answer",
         AcademyHomeworkFile.work_id.in_(org_homeworks),
-    ).values(user_id=target_owner))
+    )
+    homework_files = [dict(row._mapping) for row in session.execute(select(
+        AcademyHomeworkFile.id, AcademyHomeworkFile.work_id, AcademyHomeworkFile.kind,
+        AcademyHomeworkFile.name, AcademyHomeworkFile.size, AcademyHomeworkFile.content,
+    ).where(*file_scope))]
+    if homework_files:
+        # This table permits DELETE/INSERT, but not UPDATE.
+        session.execute(delete(AcademyHomeworkFile).where(*file_scope))
+        session.execute(insert(AcademyHomeworkFile), [dict(row, user_id=target_owner) for row in homework_files])
 
 
-def _clear_courses(session, organization_id: UUID, owner_id: UUID) -> None:
+def _clear_courses(session, organization_id: UUID, owner_id: UUID, retired_id: UUID) -> None:
     org_courses = select(WorkspaceCourse.id).where(WorkspaceCourse.organization_id == organization_id)
     org_homeworks = select(AcademyHomework.id).where(AcademyHomework.organization_id == organization_id)
     session.execute(delete(AcademyLearningRecord).where(
@@ -257,10 +269,12 @@ def _clear_courses(session, organization_id: UUID, owner_id: UUID) -> None:
         AcademyHomeworkFile.kind == "answer",
         AcademyHomeworkFile.work_id.in_(org_homeworks),
     ))
-    session.execute(delete(AcademyHomeworkSubmission).where(
+    # Production permits updating submissions, not deleting them. Retain the old
+    # evidence under an archived owner, outside the learner's active records.
+    session.execute(update(AcademyHomeworkSubmission).where(
         AcademyHomeworkSubmission.user_id == owner_id,
         AcademyHomeworkSubmission.work_id.in_(org_homeworks),
-    ))
+    ).values(user_id=retired_id))
 
 
 def _move_guild(session, organization_id: UUID, source_owner: UUID, target_owner: UUID) -> None:
@@ -539,7 +553,7 @@ def apply_progress_reset(session, organization_id, principal_id, plan, selected_
 
     # In-place selective reset: keep active record owner untouched and archive/clear only selected sections.
     retired_id: UUID | None = None
-    if selected & {"exploration", "novice", "journey"}:
+    if selected & {"exploration", "novice", "journey", "courses", "link_time"}:
         retired_id = _create_archived_owner(session, organization_id, principal.display_name)
 
     if "exploration" in selected and retired_id is not None:
@@ -573,14 +587,14 @@ def apply_progress_reset(session, organization_id, principal_id, plan, selected_
             session, organization_id, old_owner, formal, template, template_assignments, keep_progress=False,
         )
 
-    if "courses" in selected:
-        _clear_courses(session, organization_id, old_owner)
+    if "courses" in selected and retired_id is not None:
+        _clear_courses(session, organization_id, old_owner, retired_id)
 
-    if "link_time" in selected:
-        session.execute(delete(CourseLinkTimer).where(
+    if "link_time" in selected and retired_id is not None:
+        session.execute(update(CourseLinkTimer).where(
             CourseLinkTimer.organization_id == organization_id,
             CourseLinkTimer.user_id == old_owner,
-        ))
+        ).values(user_id=retired_id, active=False))
 
     if "guild" in selected:
         _clear_guild(session, organization_id, old_owner)

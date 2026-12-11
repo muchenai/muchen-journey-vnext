@@ -19,13 +19,24 @@ function load(name) {
   return compiledModule.exports;
 }
 
-const { filterVillageTaskStatus, sortVillageTasks, villageTaskStatusOptions } = load("villageTaskList");
+const { filterVillageTaskStatus, sortVillageTasks, villageTaskStatusOptions, villageTasksForView } = load("villageTaskList");
 const { filterDepartmentTasks } = load("taskDepartments");
 const ids = tasks => Array.from(tasks, task => task.id);
 const task = (id, status, minutes = 20, experience = 50, extra = {}) => ({
   id, status, minutes, experience, title: `验证任务 ${id}`, description: "真实任务说明", category: "数据交付",
   publishingDepartment: "多语种数据交付线", level: "入门", review: "导师评审",
   rewardAllocations: [{ id: "data", points: 10 }], ...extra,
+});
+
+test("archived claimed tasks remain in my tasks but leave the hall; restoring makes them visible again", () => {
+  const tasks = [task("new", "available", 20, 50, { claimed: false }),
+    ...["active", "pending", "returned", "completed"].map(status => task(status, status, 20, 50, { archived: true, claimed: true })),
+    task("cancelled", "unavailable", 20, 50, { archived: true, claimed: false })];
+  assert.deepEqual(ids(villageTasksForView(tasks, false)), ["new"]);
+  assert.deepEqual(ids(villageTasksForView(tasks, true)), ["active", "pending", "returned", "completed"]);
+  const restored = tasks.map(row => row.id === "active" ? { ...row, archived: false } : row);
+  assert.deepEqual(ids(villageTasksForView(restored, false)), ["new", "active"]);
+  assert.equal(tasks[1].status, "active");
 });
 
 test("task status choices have the requested labels and filter each status exactly", () => {

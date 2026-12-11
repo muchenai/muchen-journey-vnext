@@ -3,7 +3,7 @@ import { BadgeShop, type BadgeTab } from "./BadgeShop"
 import { DashboardSearchProvider } from "./dashboardSearch"
 import { TaskClassifications } from "./TaskClassifications"
 import { filterDepartmentTasks, taskDepartmentName, type TaskDepartmentFilter } from "./taskDepartments"
-import { filterVillageTaskStatus, sortVillageTasks, type VillageTaskStatusFilter } from "./villageTaskList"
+import { filterVillageTaskStatus, sortVillageTasks, villageTasksForView, type VillageTaskStatusFilter } from "./villageTaskList"
 import { useVillageTasks, isVillageTaskClaimed, type VillageTask, type VillageTaskCommand } from "./useVillageTasks"
 import { VillageTaskForm } from "./VillageTaskForm"
 import { VillageTaskMaterials } from "./VillageTaskMaterials"
@@ -298,7 +298,7 @@ export function ModuleHub({
   const electiveCourses = ordinaryCourses.filter(course => taskDepartment==="all" && taskLevel==="全部" && taskReview==="全部" && taskBadgeType==="全部"
     && (menu !== "mine" || taskStatusFilter==="all" || (course.completed ? taskStatusFilter==="completed" : taskStatusFilter==="active"))
     && (course.title+course.summary).toLowerCase().includes(query.trim().toLowerCase()))
-  const taskPool = practiceTasks.filter(t => menu !== "mine" || isVillageTaskClaimed(t))
+  const taskPool = villageTasksForView(practiceTasks, menu === "mine")
   const visibleTasks = sortVillageTasks(filterVillageTaskStatus(
     filterDepartmentTasks(taskPool, taskDepartment, taskLevel, taskReview, query, taskBadgeType),
     menu === "mine" ? taskStatusFilter : "all",
@@ -834,7 +834,7 @@ export function ModuleHub({
             </div>
             {openedTask && (
               <>
-                <div className="module-row"><div className="task-department-labels"><span className="module-tag">{openedTask.publishingDepartment || "部门或分类待补充"}</span></div><ModuleStatus status={openedTask.status}/></div>
+                <div className="module-row"><div className="task-department-labels"><span className="module-tag">{openedTask.publishingDepartment || "部门或分类待补充"}</span></div>{openedTask.archived ? <span className="module-tag">任务已归档</span> : <ModuleStatus status={openedTask.status}/>}</div>
                 <h2>{openedTask.title}</h2><p>{openedTask.description}</p>
                 <div className="module-meta"><span>{openedTask.level}</span><span>{estimatedTime(openedTask.minutes)}</span><span>{openedTask.review}</span></div>
                 <VillageTaskRewards task={openedTask} />

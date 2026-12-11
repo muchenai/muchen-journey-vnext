@@ -131,12 +131,18 @@ def test_draft_return_resubmit_approval_and_author_permissions(setup):
 def test_unpublished_archive_and_fixed_version(setup):
     staff, learner, task_id, published, data = setup
     task = claim(learner, task_id, published['versionId'])
+    assert task['archived'] is False
     other = create_submission('novice-unclaimed-'+uuid.uuid4().hex)
     other_pair = other['learner'],other['csrf']
     assert_ok(post(staff,f'review-admin/tasks/{task_id}/archive',{'expected_revision':published['revision'],'archived':True}))
     assert post(other_pair,f'me/novice/tasks/{task_id}/claim',{'version_id':published['versionId']}).status_code == 404
     assert other_pair[0].get(f'/api/v1/me/novice/tasks/{task_id}/materials/1').status_code == 404
     assert read(learner,task_id)['assignmentId'] == task['assignmentId']
+    archived = next(t for t in assert_ok(learner[0].get('/api/v1/me/novice/tasks'))['items'] if t['id'] == task_id)
+    assert archived['archived'] is True
+    assert archived['status'] == task['status']
+    assert archived['claimed'] is True
+    assert task_id not in {t['id'] for t in assert_ok(other_pair[0].get('/api/v1/me/novice/tasks'))['items']}
     changed = {**data,'title':'修改后的新版任务标题'}
     saved = assert_ok(staff[0].put(f'/api/v1/review-admin/tasks/{task_id}',
         headers={'X-CSRF-Token':staff[1]},json={'id':task_id,'expected_revision':published['revision']+1,'content':changed}))
@@ -146,6 +152,7 @@ def test_unpublished_archive_and_fixed_version(setup):
         'reviewed_by':published['authorId'],'verified_material_urls':['https://example.com/material']}))
     assert read(other_pair,task_id)['title'] == changed['title']
     assert read(learner,task_id)['versionId'] == published['versionId']
+    assert read(learner,task_id)['archived'] is False
     assert post(other_pair,f'me/novice/tasks/{task_id}/claim',{'version_id':published['versionId']}).status_code == 409
     assert claim(other_pair,task_id,fresh['versionId'])['title'] == changed['title']
 

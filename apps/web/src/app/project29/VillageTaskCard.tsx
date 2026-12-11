@@ -15,7 +15,7 @@ export const pointNames: Record<string, string> = {
 export function VillageTaskCard({ task, onOpen, locked=false }: { task: VillageTask; onOpen: () => void; locked?:boolean }) {
   const rewards = task.rewardAllocations ?? []
   return <ModulePanel className="module-task-card">
-    <div className="module-row"><div className="task-department-labels" aria-label="任务类型与适用部门"><span className="module-tag">普通任务</span><span className="module-tag">{task.publishingDepartment || "部门或分类待补充"}</span></div><ModuleStatus status={locked ? "locked" : task.status} /></div>
+    <div className="module-row"><div className="task-department-labels" aria-label="任务类型与适用部门"><span className="module-tag">普通任务</span><span className="module-tag">{task.publishingDepartment || "部门或分类待补充"}</span></div>{task.archived ? <span className="module-tag">任务已归档</span> : <ModuleStatus status={locked ? "locked" : task.status} />}</div>
     <button className="module-card-title" onClick={onOpen} disabled={locked}>{task.title}</button>
     <time className="module-small module-muted" dateTime={task.publishedAt}>{new Date(task.publishedAt).toLocaleString("zh-CN")}</time>
     <p className="module-card-description">{task.description}</p>

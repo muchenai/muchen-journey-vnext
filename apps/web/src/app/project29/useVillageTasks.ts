@@ -8,6 +8,7 @@ export type VillageChapterCourse = {id:string; title:string; summary:string; cha
 export type VillageTask = PracticeTask & {
   status:ModuleStatusName; versionId:string; assignmentId:string|null; revision:number|null;
   claimed?:boolean;
+  archived?:boolean;
   completionMode?: "learning" | "assessment" | "checkin";
   assessmentUrl?: string;
   openedMaterials?: number[];

@@ -15,7 +15,7 @@ from sqlalchemy import select, text as sql_text
 from sqlalchemy.orm import Session
 
 from journey_api.academy_routes import fail, now, require_staff_entry
-from journey_api.account_learning_owner import current_round, lock_learning_round
+from journey_api.account_learning_owner import course_reset_cutoff, lock_learning_round
 from journey_api.auth import Actor, get_actor, inherited_learner_ids, require_company_learner, require_role
 from journey_api.config import get_settings
 from journey_api.course_answers import assessment_answer, put_answer
@@ -176,8 +176,8 @@ def ingest(session, settings, records):
         principal = identity.user_id
         lock_learning_round(session, principal)
         owner = inherited_learner_ids(session, org, [principal]).get(principal, principal)
-        round_ = current_round(session, org, principal)
-        if round_ and source["submittedMs"] < round_.started_at.timestamp() * 1000:
+        cutoff = course_reset_cutoff(session, org, principal)
+        if cutoff and source["submittedMs"] <= cutoff.timestamp() * 1000:
             continue  # Never resurrect a reset learner's pre-reset answers.
         cid, chid, tid, wid = matches[0]
         c = session.scalar(select(WorkspaceCourse).where(WorkspaceCourse.id == cid).with_for_update())
