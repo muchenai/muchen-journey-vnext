@@ -1,9 +1,10 @@
 """Resolve account-bound learning rounds without changing authentication identities."""
 from hashlib import sha256
 from sqlalchemy import func, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
 
 from journey_api.errors import ApiError
-from journey_api.models import AccountLearningRound, CompletionCode
+from journey_api.models import AccountLearningRound, AuditEntry, CompletionCode
 
 
 def archived_owner(organization_id, owner_id):
@@ -27,6 +28,29 @@ def current_round(session, organization_id, principal_id):
     return session.scalar(select(AccountLearningRound).where(
         AccountLearningRound.organization_id == organization_id,
         AccountLearningRound.principal_id == principal_id, AccountLearningRound.ended_at.is_(None)))
+
+
+def course_reset_cutoff(session, organization_id, principal_id):
+    """Use committed reset receipts, including in-place selective course resets.
+
+    Resetting unrelated sections must not discard still-valid course results.
+    Older reset receipts omitted selected_keys because they reset all sections.
+    """
+    resets = select(AuditEntry.occurred_at).where(
+        AuditEntry.organization_id == organization_id,
+        AuditEntry.resource_id == principal_id,
+        AuditEntry.resource_type == "learner_account",
+        AuditEntry.action == "review_admin.account_reset", AuditEntry.result == "SUCCESS",
+    )
+    cutoff = session.scalar(resets.where(or_(
+        AuditEntry.details["selected_keys"].as_string().is_(None),
+        AuditEntry.details["selected_keys"].cast(JSONB).contains(["courses"]),
+    )).order_by(AuditEntry.occurred_at.desc()).limit(1))
+    if cutoff is not None or session.scalar(resets.limit(1)) is not None:
+        return cutoff
+    # Compatibility with pre-audit learning-round resets.
+    round_ = current_round(session, organization_id, principal_id)
+    return round_.started_at if round_ else None
 
 
 def lock_learning_round(session, principal_id, *, exclusive=False, wait=True):

@@ -88,6 +88,7 @@ def context(session, actor, task_id):
 
 def task_view(session, actor, task_id):
     version, snapshot, assignment = context(session, actor, task_id)
+    profile = session.get(ReviewAdminTask, task_id)
     content = snapshot.content
     reward = rewards(content)
     minutes, xp, points = reward["minutes"], reward["xp"], reward["taskPoints"]
@@ -109,7 +110,8 @@ def task_view(session, actor, task_id):
             for item in content.get("rubric", [])] if content.get("reviewMode") == "ai" else [],
         passScore=content.get("passScore", 60), review="AI 自测" if content.get("reviewMode") == "ai" else "人工审核", reviewMode=content.get("reviewMode", "manual"),
         publishedAt=version.published_at.isoformat(), versionId=str(version.id),
-        status="available", claimed=False, assignmentId=None, revision=None, answer="", feedback=None,
+        status="available", archived=bool(profile and profile.status == "archived"),
+        claimed=False, assignmentId=None, revision=None, answer="", feedback=None,
         unlockTaskPoints=unlock_cost(content), rewardAllocations=reward["allocations"])
     if assignment:
         draft = session.scalar(select(SubmissionDraft).where(SubmissionDraft.assignment_id == assignment.id,
