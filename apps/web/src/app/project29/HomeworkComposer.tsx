@@ -11,10 +11,11 @@ type Props = {
   initialLinks?: string[];
   initialFiles?: SavedFile[];
   disabled?: boolean;
+  submitDisabled?: boolean;
   onSubmit: (answer: HomeworkAnswer) => Promise<void>;
 };
 
-export function HomeworkComposer({ initialText = "", initialLinks = [], initialFiles = [], disabled = false, onSubmit }: Props) {
+export function HomeworkComposer({ initialText = "", initialLinks = [], initialFiles = [], disabled = false, submitDisabled = false, onSubmit }: Props) {
   const [value, setValue] = useState(() => initialAnswer(initialText, initialLinks));
   const [files, setFiles] = useState<(File | SavedFile)[]>(initialFiles);
   const [error, setError] = useState("");
@@ -35,7 +36,7 @@ export function HomeworkComposer({ initialText = "", initialLinks = [], initialF
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (pending.current || disabled || (!value.trim() && !files.length)) return;
+    if (pending.current || disabled || submitDisabled || (!value.trim() && !files.length)) return;
     pending.current = true;
     setBusy(true);
     setError("");
@@ -69,7 +70,7 @@ export function HomeworkComposer({ initialText = "", initialLinks = [], initialF
           attach(Array.from(event.target.files ?? [])); event.target.value = "";
         }} />
         <button className="homework-attach" type="button" onClick={() => picker.current?.click()}>添加附件</button>
-        <button className="homework-submit" type="submit" disabled={busy || (!value.trim() && !files.length)}>
+        <button className="homework-submit" type="submit" disabled={busy || submitDisabled || (!value.trim() && !files.length)}>
           {busy ? "正在提交…" : "提交作业"}
         </button>
       </div>

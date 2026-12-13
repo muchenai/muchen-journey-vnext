@@ -2,13 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { reviewLabels, type ReviewStatus } from "@/lib/academy-chapters";
-import { validLink, type HomeworkAnswer } from "@/lib/homework-answer";
-import { HomeworkComposer } from "./HomeworkComposer";
+import { handleHomeworkLinkClick, validLink } from "@/lib/homework-answer";
+import "./homeworkComposer.css";
 import "./academyHomework.css";
 
 type Attachment = { id: string; name: string; size: number };
-type Content = { text: string; links: string[]; files: Attachment[] };
-type Submission = Content & { revision: number; status: ReviewStatus; feedback: string; xpFeedback?: string; awardedXp?: number };
+type Content = { text: string; links: string[]; linkTitles?: Record<string, string>; linkKinds?: Record<string, string>; files: Attachment[] };
+type Submission = Content & { revision: number; status: ReviewStatus; feedback: string; xpFeedback?: string; awardedXp?: number; feishuResult?: { result: string } };
 type Work = Content & {
   id: string; title: string; courseId: string; courseTitle: string; chapterId?: string | null; chapterTitle?: string;
   type?: "assignment" | "reflection"; xp: number; feishuQuizSet?: string; submission: Submission | null;
@@ -24,51 +24,52 @@ async function requestWorks(init?: RequestInit): Promise<Work[]> {
   return body.works;
 }
 
-function MaterialLinks({ value }: { value: Content }) {
+function MaterialLinks({ value, divided }: { value: Content; divided?: boolean }) {
   const links = value.links.filter(validLink);
   if (!links.length && !value.files.length) return null;
-  return <ul className="homework-materials">
-    {links.map(url => <li key={url}><a href={url} target="_blank" rel="noopener noreferrer">{url}</a></li>)}
+  return <ul className="homework-materials" data-divided={divided || undefined}>
+    {links.map(url => <li key={url}><a className="homework-material-btn" href={url} target="_blank" rel="noopener noreferrer" onClick={event => handleHomeworkLinkClick(event, url)}><span className="homework-btn-label">{value.linkTitles?.[url]?.trim() || url}</span></a></li>)}
     {value.files.map(file => <li key={file.id}>
-      <a href={"/api/learner/homework-files/" + encodeURIComponent(file.id)} download={file.name}>{file.name}</a>
+      <a className="homework-material-btn" href={"/api/learner/homework-files/" + encodeURIComponent(file.id)} download={file.name}><span className="homework-btn-label">{file.name}</span></a>
     </li>)}
   </ul>;
 }
 
-function HomeworkQuestion({ work, showTitle, onSaved }: {
-  work: Work; showTitle: boolean; onSaved: (works: Work[]) => void;
+function statusToneOf(status?: string) {
+  if (status === "returned") return "warn";
+  if (status === "submitted" || status === "sync_pending") return "pending";
+  return "pass";
+}
+
+function HomeworkQuestion({ work, showTitle }: {
+  work: Work; showTitle: boolean;
 }) {
   const submission = work.submission;
   const requirement = work.text.trim();
   const prompt = showTitle ? (requirement || work.title) : (requirement === work.title.trim() ? "" : requirement);
-  async function submit(answer: HomeworkAnswer) {
-    const revision = submission?.revision ?? 0;
-    const next = await requestWorks({method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({action:"submit", id:work.id, revision, ...answer})});
-    const receipt = next.find(item => item.id === work.id)?.submission;
-    if (!receipt || receipt.revision <= revision) throw new Error("尚未收到这份作业的新提交记录。");
-    onSaved(next);
-  }
+  const hasPlatformAnswer = Boolean(submission && !submission.feishuResult && submission.status !== "returned" && (submission.text || submission.links.length || submission.files.length));
+  const statusText = submission?.feishuResult && submission.status === "returned" ? "未合格" : submission ? reviewLabels[submission.status] : "";
+  const xpText = (submission?.awardedXp ?? 0) > 0 ? ` · 已获得 ${submission!.awardedXp} 经验` : "";
+  const hasReviewNotes = Boolean(submission && (submission.feedback || submission.xpFeedback));
 
   return <div className="homework-question">
-    {prompt && <p className="homework-prompt">{prompt}</p>}
-    <MaterialLinks value={work}/>
-    {submission && <div className="homework-review" role="status">
-      {reviewLabels[submission.status]}{(submission.awardedXp ?? 0)>0 && ` · 已获得 ${submission.awardedXp} 经验`}
+    {(prompt || submission) && <div className="homework-card-top">
+      {prompt ? <p className="homework-prompt">{prompt}</p> : <span />}
+      {submission && <span role="status" className="homework-status-pill" data-tone={statusToneOf(submission.status)}>{statusText}{xpText}</span>}
+    </div>}
+    <MaterialLinks value={work} divided={Boolean(prompt || submission)}/>
+    {hasReviewNotes && submission && <div className="homework-review">
       {submission.feedback && <p>老师评语 · {submission.feedback}</p>}
       {submission.xpFeedback && <p>经验审核意见 · {submission.xpFeedback}</p>}
     </div>}
-    {work.feishuQuizSet ? <p className="homework-review">关联套题：{work.feishuQuizSet}。完成飞书表单后自动同步，请在课程「作业反馈」查看结果。</p> : !submission || submission.status==="returned" ?
-      <HomeworkComposer key={submission?.revision ?? 0} initialText={submission?.text} initialLinks={submission?.links}
-        initialFiles={submission?.files} onSubmit={submit}/> :
-      <details><summary>查看我的提交</summary>
-        {submission.text && <p className="homework-prompt">{submission.text}</p>}
-        <MaterialLinks value={submission}/>
-      </details>}
+    {hasPlatformAnswer && submission && <details><summary>查看我的提交</summary>
+      {submission.text && <p className="homework-prompt">{submission.text}</p>}
+      <MaterialLinks value={submission}/>
+    </details>}
   </div>;
 }
 
-export function AcademyHomework({ courseId, chapterId, targetWorkId, query="", onProgress }: {
+export function AcademyHomework({ courseId, chapterId, targetWorkId, query="" }: {
   courseId?: string; chapterId?: string; targetWorkId?: string; query?: string; onProgress?: () => void;
 }) {
   const [works,setWorks] = useState<Work[] | null>(null);
@@ -111,15 +112,12 @@ export function AcademyHomework({ courseId, chapterId, targetWorkId, query="", o
     const editable = (work: Work) => !work.submission || work.submission.status === "returned";
     list.sort((a,b) => Number(editable(b)) - Number(editable(a)));
   }
-  function saved(next: Work[]) {
-    request.current?.abort();setWorks(next);setError("");setFilter("all");onProgress?.();
-  }
   const failure=error && <p role="alert" className="academy-error">{error} <button type="button" className="module-secondary" onClick={()=>void refresh()}>重试</button></p>;
   if (courseId) {
     if (targetWorkId && !error && !list.length) return <p role="status">{works ? "这条通知对应的作业记录已不可查看。" : "正在读取作业…"}</p>;
     if (!list.length && !error) return null;
     return <section className="homework-inline" aria-label="本课程布置的作业" ref={target} tabIndex={targetWorkId ? -1 : undefined}>{failure}
-      {list.map(work => <HomeworkQuestion key={work.id} work={work} onSaved={saved} showTitle/>)}
+      {list.map(work => <HomeworkQuestion key={work.id} work={work} showTitle/>)}
     </section>;
   }
   const visible=list.filter(w=>filter==="all" || (w.submission?.status || "todo")===filter);
@@ -137,7 +135,7 @@ export function AcademyHomework({ courseId, chapterId, targetWorkId, query="", o
         <small>{work.courseTitle} · {work.chapterTitle || "整门课程"}</small><h3>{work.title}</h3></div>
         {!isOpen && <span className="module-tag">{statuses[status]}</span>}
         <button className="module-secondary" aria-expanded={isOpen} onClick={()=>setOpenId(isOpen?"":work.id)}>{isOpen?"收起":status==="todo"?"查看作业":status==="returned"?"修改作业":"查看提交"}</button></div>
-        {isOpen && <div className="homework-detail"><HomeworkQuestion work={work} showTitle={false} onSaved={saved}/></div>}
+        {isOpen && <div className="homework-detail"><HomeworkQuestion work={work} showTitle={false}/></div>}
       </article>;
     })}
   </section>;

@@ -9,12 +9,15 @@ from sqlalchemy.orm import Session
 
 from journey_api.auth import Actor, get_learner_actor
 from journey_api.academy_homework_models import AcademyHomeworkNotification
+from journey_api.course_workspace_models import CourseStudyAward
 from journey_api.db import get_db
 from journey_api.errors import ApiError
 from journey_api.exploration_models import ExplorationSelfCheck, ExplorationWork
+from journey_api.management_access_models import OfflineExperienceGrant
 from journey_api.models import (Assignment, AssignmentStatus, CoachingFeedback, Enrollment,
     EnrollmentStatus, Evaluation, LearnerNotificationRead, Review, ReviewStatus, Submission,
     SubmissionVersion, TaskVersion)
+from journey_api.novice_economy import learner_credits, learner_owns
 
 router = APIRouter(prefix="/api/v1/me/notifications")
 assignment_router = APIRouter(prefix="/api/v1/me/assignments")
@@ -87,8 +90,57 @@ def with_read_state(actor: Actor):
     notice = AcademyHomeworkNotification
     academy = select(notice.id, notice.organization_id, notice.learner_id, cast(null(), Uuid).label("assignment_id"),
                      notice.title, notice.event_type, notice.created_at, notice.read_at, literal("ACADEMY"), notice.details
-                    ).where(notice.organization_id == actor.organization_id, notice.learner_id == actor.id)
-    return union_all(historic, academy).subquery()
+                    ).where(notice.organization_id == actor.organization_id, notice.learner_id == actor.id,
+                            notice.event_type != "COURSE_XP")
+    course_xp = (
+        select(
+            notice.id,
+            notice.organization_id,
+            CourseStudyAward.user_id,
+            cast(null(), Uuid).label("assignment_id"),
+            notice.title,
+            literal("XP_CREDITED"),
+            notice.created_at,
+            notice.read_at,
+            literal("EXPERIENCE"),
+            notice.details,
+        )
+        .join(
+            CourseStudyAward,
+            and_(
+                CourseStudyAward.id == notice.id,
+                CourseStudyAward.organization_id == notice.organization_id,
+            ),
+        )
+        .where(
+            notice.organization_id == actor.organization_id,
+            notice.event_type == "COURSE_XP",
+            learner_owns(CourseStudyAward.user_id, actor),
+        )
+    )
+    grant = OfflineExperienceGrant
+    experience = select(
+        grant.id,
+        grant.organization_id,
+        grant.user_id,
+        cast(null(), Uuid).label("assignment_id"),
+        grant.reason,
+        literal("XP_CREDITED"),
+        grant.created_at,
+        cast(grant.content["notificationReadAt"].as_string(), DateTime(timezone=True)),
+        literal("EXPERIENCE"),
+        func.json_build_object(
+            "batch", grant.batch,
+            "awardedXp", grant.xp,
+            "points", grant.points,
+            "issuerName", grant.content["by"].as_string(),
+        ),
+    ).where(
+        grant.organization_id == actor.organization_id,
+        learner_owns(grant.user_id, actor),
+        grant.content["notified"].as_boolean().is_(True),
+    )
+    return union_all(historic, academy, course_xp, experience).subquery()
 
 
 def envelope(request: Request, data):
@@ -143,6 +195,9 @@ def list_notifications(request: Request, cursor: UUID | None = None,
                     readAt=row.read_at.isoformat() if row.read_at else None)
         if row.source == "ACADEMY":
             item.update(row.details, source="ACADEMY", eventType=row.decision)
+        elif row.source == "EXPERIENCE":
+            details = {k: v for k, v in (row.details or {}).items() if v is not None}
+            item.update(details, source="EXPERIENCE", eventType=row.decision)
         else:
             item.update(assignmentId=str(row.assignment_id), decision=row.decision)
             if row.source == "AI":
@@ -191,6 +246,27 @@ def mark_read(request: Request, actor: Actor, session: Session, review_id: UUID 
             AcademyHomeworkNotification.organization_id == actor.organization_id,
             AcademyHomeworkNotification.learner_id == actor.id,
             AcademyHomeworkNotification.id.in_(academy_ids), AcademyHomeworkNotification.read_at.is_(None)
+        ).values(read_at=func.now()))
+    experience_ids = [row.id for row in targets if row.source == "EXPERIENCE"]
+    if experience_ids:
+        for row in session.scalars(learner_credits(OfflineExperienceGrant, actor).where(
+                OfflineExperienceGrant.id.in_(experience_ids),
+                OfflineExperienceGrant.content["notified"].as_boolean().is_(True))
+                .order_by(OfflineExperienceGrant.id)
+                .with_for_update().execution_options(populate_existing=True)):
+            content = row.content or {}
+            if not content.get("notificationReadAt"):
+                row.content = {**content, "notificationReadAt": datetime.now(UTC).isoformat()}
+        owned_course_award_ids = select(CourseStudyAward.id).where(
+            CourseStudyAward.organization_id == actor.organization_id,
+            CourseStudyAward.id.in_(experience_ids),
+            learner_owns(CourseStudyAward.user_id, actor),
+        )
+        session.execute(update(AcademyHomeworkNotification).where(
+            AcademyHomeworkNotification.organization_id == actor.organization_id,
+            AcademyHomeworkNotification.event_type == "COURSE_XP",
+            AcademyHomeworkNotification.id.in_(owned_course_award_ids),
+            AcademyHomeworkNotification.read_at.is_(None),
         ).values(read_at=func.now()))
     session.commit()
     return envelope(request, {"ok": True})

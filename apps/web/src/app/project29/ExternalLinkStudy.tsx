@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { handleExternalAnchorClick } from "@/lib/academy-learning-media";
 
 type Target = {scope: "academy" | "village" | "legacy"; courseId: string; revision: number; materialId: string};
 type Reading = {id: string; started: Promise<void>; stopping: boolean; sending: boolean; left: boolean};
@@ -19,19 +20,19 @@ export function ExternalLinkStudy({target, href, label, savedSeconds, onOpen, st
   const [seconds, setSeconds] = useState(savedSeconds);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
-  const button = useRef<HTMLButtonElement>(null);
+  const link = useRef<HTMLAnchorElement>(null);
   const reading = useRef<Reading | null>(null);
   const owner = useRef(target);
   const mounted = useRef(true);
   useEffect(() => {
     if (!startRef) return;
-    startRef.current = () => button.current?.click();
+    startRef.current = () => link.current?.click();
     return () => { startRef.current = null; };
   }, [startRef]);
 
   const send = useCallback(async (session: Reading, action: "start" | "heartbeat" | "stop") => {
     const response = await fetch("/api/learner/course-link-time", {
-      method: "POST", credentials: "same-origin", cache: "no-store", keepalive: action === "stop",
+      method: "POST", credentials: "same-origin", cache: "no-store", keepalive: true,
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({...owner.current, sessionId:session.id, action}),
     });
@@ -58,11 +59,8 @@ export function ExternalLinkStudy({target, href, label, savedSeconds, onOpen, st
   }, [send]);
 
   function start() {
+    onOpen?.();
     if (reading.current) return;
-    const external = window.open("about:blank", "_blank");
-    if (!external) { setError("请允许打开新标签页，再开始外链学习。"); return; }
-    external.opener = null;
-    external.location.replace(href);
     const session = {id:crypto.randomUUID(), started:Promise.resolve(), stopping:false,
       sending:false, left:document.hidden || !document.hasFocus()};
     reading.current = session;
@@ -74,7 +72,6 @@ export function ExternalLinkStudy({target, href, label, savedSeconds, onOpen, st
         setRunning(false);
       }
     });
-    onOpen?.();
   }
 
   useEffect(() => {
@@ -108,9 +105,13 @@ export function ExternalLinkStudy({target, href, label, savedSeconds, onOpen, st
   }, [send, stop]);
 
   return <div className="academy-link-actions">
-    <button ref={button} type="button" className="module-secondary" onClick={running ? stop : start}>
-      {running ? "结束本次计时" : label + "并计时 ↗"}
-    </button>
+    <a ref={link} href={href} target="_blank" rel="noopener noreferrer" className="module-secondary"
+      onClick={event => handleExternalAnchorClick(event, href, start)}>
+      {label} ↗
+    </a>
+    {running && <button type="button" className="module-secondary" onClick={() => void stop()}>
+      结束本次计时
+    </button>}
     <p>此外链已累计 {studyDuration(Math.max(seconds, savedSeconds))}{running ? " · 计时中" : ""}</p>
     <small>按外链打开时长统计。请保留课程页，返回课程页或长时间断线都会暂停计时。</small>
     {error && <p role="alert" className="academy-error">{error}</p>}

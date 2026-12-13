@@ -47,7 +47,10 @@ def test_quiz_binding_preserves_video_but_requires_current_homework_review(peopl
         assert state["watches"]["m1"]["session"] is None
         assert state["chapters"] == {} and "completionReview" not in state
     assert data(owner.get(FINAL))["entries"] == []
-    assert sync(settings,source(oid))["updated"] == 1
+    first = source(oid, result="不及格", rid="recFail1")
+    assert sync(settings, first)["updated"] == 1
+    assert data(owner.get(FINAL))["entries"] == []
+    assert sync(settings, source(oid, result="待人工复核", timestamp=first["fields"]["提交时间"] + 1000, rid="recPending1"))["updated"] == 1
     assert data(owner.get(FINAL))["entries"] == []
     data(grade(owner,updated,uid))
     [pending] = data(owner.get(FINAL))["entries"]

@@ -6,7 +6,7 @@ their original reward schedule; updated publications opt into reward rules v2.
 from decimal import Decimal, ROUND_FLOOR
 from sqlalchemy import BigInteger, select, func, literal, union_all, or_, true
 from journey_api.config import get_settings
-from journey_api.models import Assignment, AssignmentStatus, CompletionCode, Enrollment, Evaluation, Decision
+from journey_api.models import Assignment, AssignmentStatus, CompletionCode, Enrollment, Evaluation, Decision, Submission, SubmissionVersion
 from journey_api.management_access_models import MallExchangeDelivery, MallPointExchange, OfflineExperienceGrant
 from journey_api.course_workspace_models import CourseStudyAward
 from journey_api.review_admin_models import PublishedTaskContent, MedalRedemption, NoviceUnlockDebit
@@ -65,16 +65,23 @@ def completed_rewards_query(actor):
         func.min(Evaluation.created_at).label("occurred_at")).where(
         Evaluation.organization_id == actor.organization_id,
         Evaluation.decision == Decision.PASS).group_by(Evaluation.assignment_id).subquery()
+    auto_completions = select(Submission.assignment_id,
+        func.max(SubmissionVersion.created_at).label("occurred_at")).join(
+        SubmissionVersion, SubmissionVersion.submission_id == Submission.id).where(
+        Submission.organization_id == actor.organization_id).group_by(Submission.assignment_id).subquery()
     return select(Assignment.id.label("source_id"), literal("task_reward").label("kind"),
-        approvals.c.occurred_at, Assignment.task_definition_id.label("subject_id"),
+        func.coalesce(approvals.c.occurred_at, auto_completions.c.occurred_at, Assignment.assigned_at).label("occurred_at"),
+        Assignment.task_definition_id.label("subject_id"),
         PublishedTaskContent.content.label("content")).select_from(Assignment).join(PublishedTaskContent,
         Assignment.task_version_id == PublishedTaskContent.task_version_id).join(Enrollment,
-        Enrollment.id == Assignment.enrollment_id).join(approvals,
-        approvals.c.assignment_id == Assignment.id).where(
+        Enrollment.id == Assignment.enrollment_id).outerjoin(approvals,
+        approvals.c.assignment_id == Assignment.id).outerjoin(auto_completions,
+        auto_completions.c.assignment_id == Assignment.id).where(
         Assignment.organization_id == actor.organization_id, Enrollment.organization_id == actor.organization_id,
         PublishedTaskContent.organization_id == actor.organization_id, learner_owns(Enrollment.learner_id, actor),
         or_(PublishedTaskContent.content["camp"].as_string() == "novice", PublishedTaskContent.content["camp"].as_string().is_(None)),
-        Enrollment.novice_task_id.is_not(None), Assignment.status == AssignmentStatus.COMPLETED)
+        Enrollment.novice_task_id.is_not(None), Assignment.status == AssignmentStatus.COMPLETED,
+        or_(approvals.c.occurred_at.is_not(None), PublishedTaskContent.content["completionMode"].as_string().in_(("learning", "form"))))
 
 
 def medal_redemptions_query(actor):
@@ -195,8 +202,10 @@ def growth_history(session, actor, *, offset=0, limit=20, kind=None):
                     occurredAt=row.occurred_at.isoformat(), module="新手村")
         if row.kind == "task_reward":
             reward = rewards(row.content)
+            mode = row.content.get("completionMode")
+            method = "材料阅读完成" if mode == "learning" else "飞书表单通过" if mode == "form" else "任务审核通过"
             item.update(title=row.content.get("title") or "历史新手村任务", taskId=str(row.subject_id),
-                        xp=reward["xp"], badgePoints=reward["allocations"], method="任务审核通过")
+                        xp=reward["xp"], badgePoints=reward["allocations"], method=method)
         elif row.kind == "offline_grant":
             item.update(module="线下培训", title=row.credit_title, xp=row.credit_xp, badgePoints=[],
                         method=" · ".join(filter(None, [row.credit_detail, row.content.get("by")])))

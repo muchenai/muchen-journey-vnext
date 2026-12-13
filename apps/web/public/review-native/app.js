@@ -3,11 +3,11 @@ import {createKnowledgeStore} from './knowledge-store.js?v=20261103-module-publi
 import {createKnowledgeController} from './knowledge.js?v=20261103-module-publication';
 import {createGuildStore} from './guild-store.js?v=20261028-server';
 import {createGuildController} from './guild.js?v=20261028-server';
-import {createPublicationReviewController} from './publication-review.js?v=20261208-summary-label-v2';
+import {createPublicationReviewController} from './publication-review.js?v=20261213-novice-completion';
 import { createTaskWorkflow, isTaskUpdate } from './task-workflow.js?v=20261127-member-publication';
 import {createMedalsApi} from './medals-api.js?v=20261028-publication-local';
 import {createMedalsController} from './medals.js?v=20261103-badge-layout-fix';
-import { confirmPublicationFields, renderPublishMaterials } from './publish-materials.js?v=20261202-file-tasks-reviews';
+import { confirmPublicationFields, renderPublishMaterials } from './publish-materials.js?v=20261213-novice-completion';
 import {chooseVideoFrame} from './video-frame.js';
 import {isUploadVideo, uploadTaskVideo} from './course-asset-upload.js';
 import { uploadExplorationMaterial, localMaterialUrl, materialSizeLabel, materialImagePreviewUrl, materialVideoPreviewUrl } from './exploration-material-files.js';
@@ -16,21 +16,21 @@ import { normalizeRubricFile } from './rubric-materials.js?v=20261118-document-r
 import {rubricScoreTotal, rubricDimensionErrors} from './rubric-policy.js?v=20261118-document-rubric';
 import {createRubricLinkEditor, renderRubricAttachments} from './rubric-link-editor.js?v=20261118-answer-link';
 import { nextExplorationOrder, isPinnedExplorationTask, explorationDisplayOrder } from './exploration-order.js';
-import { EXPLORATION_COMPLETION_MODES, explorationCompletionMode, requiresTaskAssessment, taskCompletionLabel, supportsExplorationTaskFiles, explorationTaskFiles, explorationTaskResourceErrors, taskResourceLinks } from './exploration-completion.js?v=20261202-file-tasks-reviews';
-import { BADGES, DIFFICULTY_PRESETS, REVIEW_CAMPS, getReviewCamp, getSubmissionStatus, applyDifficultyPreset, normalizeBadgeWeights, escapeHtml as e, icon, rewardBreakdown, validateBadgeWeights, validateTask } from './core.js?v=20261208-summary-label-v2';
+import { EXPLORATION_COMPLETION_MODES, NOVICE_COMPLETION_MODES, explorationCompletionMode, noviceCompletionMode, noviceFormLink, requiresTaskAssessment, taskCompletionLabel, supportsExplorationTaskFiles, explorationTaskFiles, explorationTaskResourceErrors, taskResourceLinks } from './exploration-completion.js?v=20261213-novice-completion';
+import { BADGES, DIFFICULTY_PRESETS, REVIEW_CAMPS, getReviewCamp, getSubmissionStatus, applyDifficultyPreset, normalizeBadgeWeights, escapeHtml as e, icon, rewardBreakdown, validateBadgeWeights, validateTask } from './core.js?v=20261213-novice-completion';
 import {canEditTask} from './task-publication-access.js?v=20261127-task-management';
-import { ApiStore, newDraft, createJourneyService, request } from './native-api.js?v=20261208-summary-label-v2';
+import { ApiStore, newDraft, createJourneyService, request } from './native-api.js?v=20261213-novice-completion';
 import { createSandboxController } from './sandbox.js?v=20261118-document-rubric';
 import { renderReview, bindReview, openSubmission } from './review.js?v=20261208-summary-label-v2';
-import { renderLibrary, bindLibrary, openTask, getLibraryCamp } from './library.js?v=20261208-summary-label-v2';
+import { renderLibrary, bindLibrary, openTask, getLibraryCamp } from './library.js?v=20261213-novice-completion';
 import { learnerPortalHref } from './learner-links.js';
 import { openCertificationCenter } from './certification-center.js?v=20261208-owner-xp-grant';
 import { openAccountReset } from './account-reset.js?v=20261208-selective-reset';
-import { createAcademyWorkspace } from './academy-workspace.js?v=20261202-homework-publisher-filter';
+import { createAcademyWorkspace } from './academy-workspace.js?v=20261213-learner-roster';
 import { bindOfflineExperience } from './offline-experience.js?v=20261208-xp-upgrade';
 import { renderVillagePublishType } from './publish-content-type.js?v=20261126-task-delivery';
-import { isInviteLoggedIn, getCurrentInviteUser, clearInviteSession, renderInviteLogin, bindInviteLogin, onInviteSessionChange } from './native-api.js?v=20261208-summary-label-v2';
-import { createAcademyStore } from './native-api.js?v=20261208-summary-label-v2';
+import { isInviteLoggedIn, getCurrentInviteUser, clearInviteSession, renderInviteLogin, bindInviteLogin, onInviteSessionChange } from './native-api.js?v=20261213-novice-completion';
+import { createAcademyStore } from './native-api.js?v=20261213-novice-completion';
 import { createAcademyController } from './academy.js?v=20261105-sources';
 
 import {taskCategoryOptions, departmentLabel, isTaskCategory} from './publishing-departments.js';
@@ -38,7 +38,7 @@ import { createMaterialEditor } from './material-editor.js?v=20261202-file-tasks
 import { isMaterialLink } from './material-validation.js';
 import { TASK_FIELD_LIMITS, taskFieldLength, taskIssue, taskSummaryLabel, taskSummaryServerIssue, validateTaskFieldLimits } from './task-field-limits.js?v=20261208-summary-label-v2';
 import { bindFieldFeedback, clearFieldError, showFieldError } from './field-feedback.js';
-import { showTaskIssues } from './task-form-feedback.js';
+import { showTaskIssues } from './task-form-feedback.js?v=20261213-novice-completion';
 
 
 const store = await ApiStore.create().catch(error => { document.querySelector('#app').innerHTML = `<div class="card empty-state"><strong>${e(error.message)}</strong><a href="/review/login">重新登录</a></div>`; throw error; });
@@ -429,8 +429,8 @@ function draftPublication() {return store.getTask(store.data.draft.id)?.publicat
 function renderEditor() {
   const publication=draftPublication();
   const publicationNote=publication?.status==='pending'?'任务已提交，等待超级管理员审核。审核期间暂不能编辑；已发布版本保持不变。':publication?.status==='rejected'?`发布申请已退回：${e(publication.comment)}。修改后可重新提交。`:!ui.isSuperAdmin?'普通管理员提交后，由超级管理员审核通过再发布。':'';
-  return `${publicationNote?`<div class="notice publication-editor-note" role="status">${publicationNote}</div>`:""}<div class="editor-layout"><div class="editor-primary" id="editor-primary"><div class="notice" role="status">${isTaskUpdate(store.data.draft) ? (store.data.draft.status==='archived' ? '正在编辑已下架任务。发布更新后将重新开放领取。' : '正在编辑已发布任务。发布更新会更新现有任务，不会新增任务卡；保存草稿不影响当前已发布版本。') : publication?.status==='rejected' ? '正在修改退回的任务。重新提交仍使用原任务，不会创建重复任务。' : '正在创建新任务。发布后将在学员端新增一张任务卡。'}</div>${renderBasics()}${renderMaterials()}${renderTaskFiles()}${renderScoring()}</div><aside class="editor-aside" id="editor-aside">${renderAside()}</aside></div>
-    <div class="editor-actionbar"><div id="saved-status">${icon('checkCircle',14)} 草稿已保存 <span class="muted">· 仅当前浏览器</span></div><div class="action-buttons"><button class="btn btn-plain" id="save-draft">保存草稿</button>${store.data.draft.camp!=='exploration'&&store.data.draft.reviewMode==='ai'?`<button class="btn btn-secondary" id="sandbox-test">${icon('sparkles',16)} 沙盒试测</button>`:''}<button class="btn btn-primary" id="publish-task">${icon('send',16)} ${ui.isSuperAdmin?(isTaskUpdate(store.data.draft)?'发布更新':'发布新建任务'):'提交审核'}</button></div></div>`;
+  return `${publicationNote?`<div class="notice publication-editor-note" role="status">${publicationNote}</div>`:""}<div class="editor-layout"><div class="editor-primary" id="editor-primary"><div class="notice" role="status">${isTaskUpdate(store.data.draft) ? (store.data.draft.status==='archived' ? '正在编辑已下架任务。发布更新后将重新开放领取。' : '正在编辑已发布任务。发布更新会更新现有任务，不会新增任务卡；保存草稿不影响当前已发布版本。') : publication?.status==='rejected' ? '正在修改退回的任务。重新提交仍使用原任务，不会创建重复任务。' : '正在创建新任务。发布后将在学员端新增一张任务卡。'}</div>${renderBasics()}${renderMaterials()}${renderTaskFiles()}${renderNoviceCompletion()}${renderScoring()}</div><aside class="editor-aside" id="editor-aside">${renderAside()}</aside></div>
+    <div class="editor-actionbar"><div id="saved-status">${icon('checkCircle',14)} 草稿已保存 <span class="muted">· 仅当前浏览器</span></div><div class="action-buttons"><button class="btn btn-plain" id="save-draft">保存草稿</button>${store.data.draft.camp!=='exploration'&&requiresTaskAssessment(store.data.draft)&&store.data.draft.reviewMode==='ai'?`<button class="btn btn-secondary" id="sandbox-test">${icon('sparkles',16)} 沙盒试测</button>`:''}<button class="btn btn-primary" id="publish-task">${icon('send',16)} ${ui.isSuperAdmin?(isTaskUpdate(store.data.draft)?'发布更新':'发布新建任务'):'提交审核'}</button></div></div>`;
 }
 function cardHeader(title,right='') {
   return `<div class="card-header"><div class="section-title"><h2>${title}</h2></div>${right}</div>`;
@@ -481,7 +481,8 @@ function renderMaterialRows(materials, collection='materials') {
 function renderMaterials() {
   const d=store.data.draft;
   const rows=renderMaterialRows(d.materials);
-  return `<section class="card" id="task-materials" tabindex="-1" aria-label="学习材料">${cardHeader(d.camp==='novice'?'学习材料（选填）':'学习材料',`<span class="subtle-label">已添加 ${d.materials.length} 份</span>`)}<div class="card-body"><div class="material-actions"><button class="btn btn-secondary" id="add-link">${icon('link',16)} 添加链接</button><label class="btn btn-secondary upload-label">${icon('upload',16)} 上传文件<input id="material-upload" type="file" multiple hidden></label><label class="btn btn-secondary upload-label">${icon('upload',16)} 上传视频<input id="material-video-upload" accept=".mp4,.m4v,.mov,.webm,.ogv,.ogg" type="file" multiple hidden></label></div><div class="material-dropzone" id="material-dropzone" role="group" tabindex="0" aria-label="学习材料上传区：拖入文件，按 Ctrl+V 粘贴图片和文件，或按 Enter 选择文件" aria-describedby="material-dropzone-hint"><span class="material-dropzone-icon">${icon('upload',25)}</span><strong>把文档、图片或视频拖到这里，也可以点击后粘贴</strong><span id="material-dropzone-hint">点击此区域后按 <kbd>Ctrl</kbd> + <kbd>V</kbd>，直接粘贴截图或复制的文件</span><small>按 Enter 可选择文件；支持多文件，暂不支持文件夹</small></div><div class="material-list">${rows||'<div class="upload-empty">添加多份文档链接、文件或图片，帮助学员理解任务背景。</div>'}</div><p class="field-hint">支持添加多份学习材料，可连续添加链接或一次选择多个文件。${getReviewCamp({},d)==='exploration'?'每个任务最多 20 份材料；':''}视频单个最多 2 GB，其他文件单个最多 ${getReviewCamp({},d)==='exploration'?'100':'2'} MB，文件随任务保存并发布。</p><p id="material-upload-status" role="status" aria-live="polite" class="field-hint"></p></div></section>`;
+  const requiredInNovice=d.camp==='novice'&&d.completionMode==='learning';
+  return `<section class="card" id="task-materials" tabindex="-1" aria-label="学习材料">${cardHeader(d.camp==='novice'&&!requiredInNovice?'学习材料（选填）':'学习材料',`<span class="subtle-label">已添加 ${d.materials.length} 份</span>`)}<div class="card-body"><div class="material-actions"><button class="btn btn-secondary" id="add-link">${icon('link',16)} 添加链接</button><label class="btn btn-secondary upload-label">${icon('upload',16)} 上传文件<input id="material-upload" type="file" multiple hidden></label><label class="btn btn-secondary upload-label">${icon('upload',16)} 上传视频<input id="material-video-upload" accept=".mp4,.m4v,.mov,.webm,.ogv,.ogg" type="file" multiple hidden></label></div><div class="material-dropzone" id="material-dropzone" role="group" tabindex="0" aria-label="学习材料上传区：拖入文件，按 Ctrl+V 粘贴图片和文件，或按 Enter 选择文件" aria-describedby="material-dropzone-hint"><span class="material-dropzone-icon">${icon('upload',25)}</span><strong>把文档、图片或视频拖到这里，也可以点击后粘贴</strong><span id="material-dropzone-hint">点击此区域后按 <kbd>Ctrl</kbd> + <kbd>V</kbd>，直接粘贴截图或复制的文件</span><small>按 Enter 可选择文件；支持多文件，暂不支持文件夹</small></div><div class="material-list">${rows||'<div class="upload-empty">添加多份文档链接、文件或图片，帮助学员理解任务背景。</div>'}</div><p class="field-hint">支持添加多份学习材料，可连续添加链接或一次选择多个文件。${getReviewCamp({},d)==='exploration'?'每个任务最多 20 份材料；':''}视频单个最多 2 GB，其他文件单个最多 ${getReviewCamp({},d)==='exploration'?'100':'2'} MB，文件随任务保存并发布。</p><p id="material-upload-status" role="status" aria-live="polite" class="field-hint"></p></div></section>`;
 }
 function renderTaskFiles() {
   const d=store.data.draft;
@@ -490,9 +491,20 @@ function renderTaskFiles() {
   const assessment=requiresTaskAssessment(d);
   return `<section class="card" id="task-files" tabindex="-1" aria-label="任务文件">${cardHeader('任务文件',`<span class="subtle-label">已添加 ${files.length} 份</span>`)}<div class="card-body"><p class="exploration-task-file-intro">${assessment ? '如上传任务文件或添加任务链接，学员可直接查看并完成，无需提交成果。' : '学员可通过链接查看任务文件，点击完成即可，无需填写文字、粘贴链接或上传附件。'}</p><div class="material-actions"><label class="btn btn-primary upload-label">${icon('upload',16)} 上传任务文件<input id="task-file-upload" type="file" multiple hidden></label><button class="btn btn-secondary" id="add-task-link">${icon('link',16)} 添加任务链接</button></div><div class="material-dropzone" id="task-file-dropzone" role="group" tabindex="0" aria-label="任务文件上传区：拖入任务文档或按 Enter 选择文件"><span class="material-dropzone-icon">${icon('file',25)}</span><strong>将任务文档拖到这里，或点击后粘贴文件</strong><small>支持多文件；每个任务最多 20 份任务文件，视频单个最多 2 GB，其他文件单个最多 100 MB</small></div><div class="material-list">${renderMaterialRows(files,'taskFiles')||'<div class="upload-empty">尚未添加任务文件。</div>'}</div><p id="task-file-upload-status" role="status" aria-live="polite" class="field-hint"></p>${assessment || (files.length && d.assessmentUrl) ? `<label class="form-field exploration-assessment-link"><span class="field-label">已有培训测试链接（选填）</span><input data-field="assessmentUrl" type="url" maxlength="2048" value="${e(d.assessmentUrl||'')}" placeholder="https://"><span class="field-hint">${assessment ? '填写测试链接以收取学员答案。' : '原测试链接供学员选读。'}</span></label>` : ''} </div></section>`;
 }
+function renderNoviceCompletion() {
+  const d=store.data.draft;
+  if(getReviewCamp({},d)==='exploration')return '';
+  const mode=noviceCompletionMode(d);
+  const formUrl=noviceFormLink(d);
+  const options=[
+    ['form','file','写表单','配置飞书表单链接，学员填写表单及格后自动完成并发放奖励。'],
+    ['learning','book','只完成材料阅读','学员逐份打开或观看全部学习材料后，直接完成任务并发放奖励。'],
+  ];
+  return `<section class="card" id="task-completion-mode" tabindex="-1" aria-label="完成方式">${cardHeader('完成方式',mode?`<span class="subtle-label">${e(NOVICE_COMPLETION_MODES.find(item=>item.id===mode)?.label||'')}</span>`:'<span class="subtle-label">历史审核模式</span>')}<div class="card-body"><div class="review-options">${options.map(([value,ic,title,desc])=>`<label class="review-option ${mode===value?'selected':''}"><input type="radio" name="novice-completion-mode" value="${value}" ${mode===value?'checked':''}><div class="review-option-icon">${icon(ic,20)}</div><div><strong>${title}</strong><p>${desc}</p></div><span class="radio-circle"></span></label>`).join('')}</div>${mode==='form'?`<div class="novice-completion-panel"><div class="form-grid"><label class="form-field full"><span class="field-label">表单名称（选填）</span><input data-field="assessmentTitle" maxlength="160" value="${e(d.assessmentTitle||'')}" placeholder="例如：入职常识测试表单（留空默认显示“填写任务表单”）"></label><label class="form-field full"><span class="field-label">飞书表单链接 <i>*</i></span><input data-field="assessmentUrl" type="url" maxlength="2048" value="${e(d.assessmentUrl||'')}" placeholder="https://...feishu.cn/share/base/form/shrcn..."><div class="novice-form-preview-row"><span class="field-hint">粘贴飞书表单分享链接；学员提交表单后自动同步飞书多维表格成绩，及格即自动完成任务并发放经验与徽章点。</span>${formUrl?`<a class="text-btn" href="${e(formUrl)}" target="_blank" rel="noopener noreferrer">打开表单预览 ↗</a>`:''}</div></label></div></div>`:mode==='learning'?`<div class="novice-completion-panel"><div class="novice-reading-summary"><div><strong>${d.materials.length?`已添加 ${d.materials.length} 份学习材料`:'请先添加至少 1 份学习材料'}</strong><p>${d.materials.length?'学员领取任务并逐份打开或观看全部学习材料后，即可直接点击完成并领取经验值与徽章点，无需人工或 AI 审核。':'选择「只完成材料阅读」时，请在上方「学习材料」卡片中添加文档链接、图片、文件或视频。'}</p></div>${!d.materials.length?'<button type="button" class="btn btn-secondary btn-sm" data-jump-materials>去添加学习材料</button>':''}</div></div>`:''}</div></section>`;
+}
 function renderScoring() {
   const d=store.data.draft;
-  if(d.camp==='exploration')return '';
+  if(d.camp==='exploration'||!requiresTaskAssessment(d))return '';
   const total=rubricScoreTotal(d);
   const ai=d.reviewMode==='ai';
   return `<section class="card" id="task-review" tabindex="-1" aria-label="审核方式">${cardHeader('审核方式')}<div class="card-body"><div class="review-options">${[['ai','sparkles','AI 自测','有固定答案，按评分标准自动判定。'],['manual','user','人工审核','无固定答案，由 NPC 或导师直接审核。']].map(([value,ic,title,desc])=>`<label class="review-option ${d.reviewMode===value?'selected':''}"><input type="radio" name="review-mode" value="${value}" ${d.reviewMode===value?'checked':''}><div class="review-option-icon">${icon(ic,20)}</div><div><strong>${title}</strong><p>${desc}</p></div><span class="radio-circle"></span></label>`).join('')}</div>${ai?`<label class="form-field pass-score-field"><span class="field-label">通过分数</span><div class="input-suffix"><input data-field="passScore" type="number" min="0" max="100" value="${d.passScore}"><span>/ 100</span></div><span class="field-hint">通过后全额发放奖励，每位学员每个任务仅领取一次。</span></label>`:''}</div></section>
@@ -503,6 +515,12 @@ function getReadiness() {
   const assessment=requiresTaskAssessment(d);
   const filled=value=>typeof value==='string'&&!!value.trim();
   const badges=d.badges||[], materials=d.materials||[];
+  const noviceReading=d.camp!=='exploration'&&d.completionMode==='learning';
+  const noviceForm=d.camp!=='exploration'&&d.completionMode==='form';
+  const validHttps=value=>{
+    if(!filled(value)||String(value).trim().length>2048)return false;
+    try{const url=new URL(String(value).trim());return url.protocol==='https:'&&!url.username&&!url.password;}catch{return false;}
+  };
   const validMaterial=m=>{
     if(!filled(m.name)||m.name.trim().length>(d.camp==='exploration'&&m.type!=='link'?240:160)||!['link','file','image'].includes(m.type))return false;
     if(m.type!=='link')return true;
@@ -512,10 +530,11 @@ function getReadiness() {
     {id:'task-basics',title:'基础信息',ready:filled(d.title)&&d.title.trim().length>=3&&!validateTaskFieldLimits(d).length&&filled(d.summary)&&d.summary.trim().length>=10&&(getReviewCamp({},d)==='exploration'?(d.order==null||(Number.isInteger(d.order)&&d.order>=1&&d.order<=9999)):(isTaskCategory(d.publishingDepartment)&&(d.rewardRulesVersion!==4||(Number.isInteger(d.xp)&&d.xp>=0&&d.xp<=1000000))&&DIFFICULTY_PRESETS.some(p=>p.name===d.difficulty)))},
     ...(getReviewCamp({},d)==='exploration'?[]:[{id:'task-badges',title:'奖励点数',ready:validateBadgeWeights(badges).length===0}]),
     ...(getReviewCamp({},d)==='exploration'?[{id:'task-basics',title:'是否需要学员提交成果',ready:d.completionMode==null||EXPLORATION_COMPLETION_MODES.some(mode=>mode.id===d.completionMode)}]:[]),
-    {id:'task-materials',title:assessment&&d.camp==='exploration'?'学习材料':'学习材料（选填）',ready:(!assessment||d.camp==='novice'||materials.length>0)&&materials.every(validMaterial)},
+    {id:'task-materials',title:(assessment&&d.camp==='exploration')||noviceReading?'学习材料':'学习材料（选填）',ready:((!assessment||d.camp==='novice')&&!noviceReading||materials.length>0)&&materials.every(validMaterial)},
     ...(supportsExplorationTaskFiles(d)?[{id:'task-files',title:assessment?'任务文件':'任务文件（选填）',ready:explorationTaskResourceErrors(d).length===0}]:[]),
-    ...(d.camp!=='exploration'?[{id:'task-review',title:'审核方式',ready:['manual','ai'].includes(d.reviewMode)&&(d.reviewMode!=='ai'||(d.passScore!==null&&d.passScore!==undefined&&String(d.passScore).trim()!==''&&Number.isFinite(Number(d.passScore))&&Number(d.passScore)>=0&&Number(d.passScore)<=100))}]:[]),
-    ...(d.camp!=='exploration'&&d.reviewMode==='ai'?[{id:'task-rubric',title:'评分标准',ready:rubricDimensionErrors(d).length===0}]:[]),
+    ...(d.camp!=='exploration'&&!assessment?[{id:'task-completion-mode',title:'完成方式',ready:noviceReading?materials.length>0&&materials.every(validMaterial):noviceForm&&validHttps(d.assessmentUrl)&&String(d.assessmentTitle||'').trim().length<=160}]:[]),
+    ...(d.camp!=='exploration'&&assessment?[{id:'task-review',title:'审核方式',ready:['manual','ai'].includes(d.reviewMode)&&(d.reviewMode!=='ai'||(d.passScore!==null&&d.passScore!==undefined&&String(d.passScore).trim()!==''&&Number.isFinite(Number(d.passScore))&&Number(d.passScore)>=0&&Number(d.passScore)<=100))}]:[]),
+    ...(d.camp!=='exploration'&&assessment&&d.reviewMode==='ai'?[{id:'task-rubric',title:'评分标准',ready:rubricDimensionErrors(d).length===0}]:[]),
   ];
 }
 function focusSection(id) {
@@ -537,7 +556,9 @@ function renderAside() {
       <div class="overview-time">${exploration?`${icon('file',14)} ${d.materials.length} 份学习材料${supportsExplorationTaskFiles(d)?` · ${explorationTaskFiles(d).length} 份任务文件`:''}`:`${icon('clock',14)} 预计 ${estimatedTime(d.minutes||0)}`} <span>${e(taskCompletionLabel(d))}</span></div>
       ${exploration?'':`<div class="overview-rewards"><div><span class="metric-symbol">XP</span><strong>${format(reward.xp)}</strong><small>经验值</small></div><div>${icon('award',18)}<strong>${format(reward.totalPoints)}</strong><small>徽章点</small></div></div>`}
       <div class="preview-task-access"><span>领取方式</span><strong>直接领取</strong></div>
-      ${!exploration&&d.reviewMode==='ai'?`<div class="preview-task-access"><span>评分标准</span><strong>${rubricDimensionErrors(d).length?'待完善':`评分维度 · ${format(rubricScoreTotal(d))} 分`}</strong></div>`:''}
+      ${!exploration&&noviceCompletionMode(d)==='form'?`<div class="preview-task-access"><span>表单入口</span><strong>${noviceFormLink(d)?e(String(d.assessmentTitle||'').trim()||'已配置飞书表单'):'待填写表单链接'}</strong></div>`:''}
+      ${!exploration&&noviceCompletionMode(d)==='learning'?`<div class="preview-task-access"><span>学习材料</span><strong>${d.materials.length?`${d.materials.length} 份材料（读完即完成）`:'待添加学习材料'}</strong></div>`:''}
+      ${!exploration&&requiresTaskAssessment(d)&&d.reviewMode==='ai'?`<div class="preview-task-access"><span>评分标准</span><strong>${rubricDimensionErrors(d).length?'待完善':`评分维度 · ${format(rubricScoreTotal(d))} 分`}</strong></div>`:''}
       ${exploration?'':`<div class="aside-distribution"><h4>徽章点分配</h4>${reward.allocations.map(b=>`<div class="distribution-row"><svg class="color-dot" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="4" fill="${e(badgeList().find(type=>type.id===b.id)?.color || 'currentColor')}"/></svg><span>${e(badgeName(b.id))}</span><strong>${format(b.points)}<small> 点</small></strong></div>`).join('')}</div>`}
     </div></section><section class="card checklist-card"><div class="checklist-heading"><h3>发布准备</h3><span>${checks.filter(x=>x.ready).length}/${checks.length}</span></div>${checks.map(({id,title,ready})=>`<button type="button" class="checklist-row ${ready?'complete':'incomplete'}" data-jump-section="${id}" aria-label="定位到${title}，${ready?'已完成':'待完成'}">${icon(ready?'checkCircle':'alert',16)}<span>${title}</span><small>${ready?'已完成':'待完成'}</small>${icon('chevronRight',13)}</button>`).join('')}</section>`;
 }
@@ -586,9 +607,9 @@ function bindEditor() {
     if(key==='camp' && el.value==='novice' && getReviewCamp({},d)==='exploration'){void switchToVillage(el,d);return;}
     if(key==='xp')d.rewardRulesVersion=4;
     d[key]=el.type==='number'?(el.value===''?'':Number(el.value)):el.value;
-    if(key==='camp'&&el.value==='novice'){d.difficulty ||= '入门';if(!d.badges?.length)d.badges=[{id:'product',weight:100}];}
+    if(key==='camp'&&el.value==='novice'){d.difficulty ||= '入门';if(!d.badges?.length)d.badges=[{id:'product',weight:100}];if(!noviceCompletionMode(d)&&!isTaskUpdate(d))d.completionMode='form';}
     if(key==='camp'&&el.value==='exploration'&&d.order==null)d.order=nextExplorationOrder(store.data.tasks);
-    if(key==='camp'&&el.value==='exploration'&&d.completionMode==null)d.completionMode='learning';
+    if(key==='camp'&&el.value==='exploration'&&(!d.completionMode||d.completionMode==='form'))d.completionMode='learning';
     if((key==='title'||key==='summary')&&$(`#${key}-counter`))$(`#${key}-counter`).textContent=`${taskFieldLength(el.value)}/${TASK_FIELD_LIMITS[key]}`;
     saveDraft();
     if (key === 'camp'||key==='completionMode') render();
@@ -668,6 +689,8 @@ function bindEditor() {
   document.querySelectorAll('[data-reread-rubric-link]').forEach(b=>b.onclick=()=>editRubricLink(Number(b.dataset.rereadRubricLink),{reread:true}));
   document.querySelectorAll('[data-remove-rubric-file]').forEach(b=>b.onclick=()=>{d.rubricAttachments.splice(Number(b.dataset.removeRubricFile),1);saveDraft();render();});
   document.querySelectorAll('[name="review-mode"]').forEach(el=>el.onchange=()=>{d.reviewMode=el.value;saveDraft();render();});
+  document.querySelectorAll('[name="novice-completion-mode"]').forEach(el=>el.onchange=()=>{if(materialUploadsPending)return;d.completionMode=el.value;saveDraft();render();});
+  $('[data-jump-materials]')?.addEventListener('click',()=>focusSection('task-materials'));
 
 }
 async function addMaterialFiles(files,options={}) {

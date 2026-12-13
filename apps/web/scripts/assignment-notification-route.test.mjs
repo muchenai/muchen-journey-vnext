@@ -98,4 +98,6 @@ test("the home route passes the selected task and feedback intent into the new e
   const village = await home({ searchParams: Promise.resolve({ view: "village", task: "novice-task", feedback: "1" }) });
   assert.equal(village.props.explorationTaskId, undefined);
   assert.equal(village.props.explorationOpenFeedback, false);
+  const xpProfile = await home({ searchParams: Promise.resolve({ view: "village", section: "profile", growth: "1" }) });
+  assert.deepEqual(xpProfile.props.academyEntry, { courseId: undefined, section: "profile", query: undefined, growth: true });
 });

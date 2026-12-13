@@ -413,7 +413,7 @@ export function ExecutionView({ task, panelDecoration, backDecoration, record, s
                   </div>
                 </div>
                 <div className="absolute contents left-[56.4px] top-[377.05px]" data-node-id="2038:3552">
-                  <p className="[word-break:break-word] absolute font-['Source_Han_Sans_SC'] font-black leading-[21.45px] left-[56.4px] not-italic text-[#b42318] text-[13px] top-[377.05px] whitespace-nowrap" data-node-id="2038:3553">请输入有效飞书链接</p>
+                  <p className="[word-break:break-word] pointer-events-none absolute font-['Source_Han_Sans_SC'] font-black leading-[21.45px] left-[56.4px] not-italic text-[#b42318] text-[13px] top-[377.05px] whitespace-nowrap" data-node-id="2038:3553">请输入有效飞书链接</p>
                 </div>
               </div>
               {(canRevise || canCancelRevision) && <button type="button" className="execution-revision-action" disabled={revisionBusy || submitting} data-action={canRevise ? "revise-proof" : "cancel-revision"}>{revisionBusy ? "处理中…" : canRevise ? "重新修改" : "取消本次修改"}</button>}

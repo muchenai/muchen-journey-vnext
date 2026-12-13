@@ -1,15 +1,15 @@
 import { hoursFromMinutes, minutesFromHours } from "./learning-duration.js";
 import { publicationReward } from './publish-content-type.js?v=20261126-task-delivery';
 import { escapeHtml as e } from './core.js?v=20261030-member-action-spacing';
-import { bindAssignmentMaterials } from './assignment-materials.js';
+import { bindAssignmentMaterials } from './assignment-materials.js?v=20261211-named-brief-links';
 import { uploadAssessmentAsset } from './course-asset-upload.js?v=20261202-teacher-materials';
 import { uploadAcademyAsset } from './academy-upload.js';
 import { bindCourseCover, renderCourseCover } from './academy-workspace-cover.js';
-import { bindCoursePreview } from './village-course-preview.js?v=20261126-task-delivery';
+import { bindCoursePreview } from './village-course-preview.js?v=20261213-village-course-homework';
 import { bindFieldFeedback, showFieldError } from './field-feedback.js';
-import { courseIssues, materialControl, saveErrorControl, sectionControl } from './academy-course-validation.js?v=20261210-feishu-results';
+import { courseIssues, materialControl, saveErrorControl, sectionControl } from './academy-course-validation.js?v=20261213-village-course-homework';
 
-import { prepareChapters, currentChapter, currentSection, structureFields, captureStructure, bindStructure } from './academy-chapters.js?v=20261210-feishu-results';
+import { prepareChapters, currentChapter, currentSection, structureFields, captureStructure, bindStructure } from './academy-chapters.js?v=20261213-village-course-homework';
 
 export function createEditor(course,scope='academy') {
   const editor = {
@@ -183,23 +183,23 @@ export function bindEditor(root,editor,{refresh,save,cancel,manageTags,icon}) {
     if(counter) counter.textContent=editor.course.title.length+'/150';
   };
   if(editor.scope==='village') bindCoursePreview(root.querySelector('[data-village-course-preview]'),form,editor.course,icon);
-  if (editor.scope==='academy') {
-    for (const field of form.querySelectorAll('[data-assessment]')) {
-      const task=currentChapter(editor).assessments.find(item=>item.id===field.dataset.assessment);
-      if (!editor.assignmentLinkDrafts.has(task)) editor.assignmentLinkDrafts.set(task,{});
-      bindAssignmentMaterials(field.querySelector('[data-brief-tools]'),{
-        links:task.links ??= [], files:task.files ??= [], draft:editor.assignmentLinkDrafts.get(task),
-        addFiles:incoming=>work(async()=>{
-          for (const file of incoming) {
-            const asset=await uploadAssessmentAsset(file);
-            task.files.push({id:asset.id,name:asset.name,size:asset.size});
-          }
-        },{percent:0,text:'正在上传作业附件…'},{
-          selector:`[data-assessment="${task.id}"] [data-brief-pick="file"]`,
-          chapter:currentChapter(editor).id,
-        }),
-      });
-    }
+  for (const field of form.querySelectorAll('[data-assessment]')) {
+    const task=currentChapter(editor).assessments.find(item=>item.id===field.dataset.assessment);
+    if (!task) continue;
+    if (!editor.assignmentLinkDrafts.has(task)) editor.assignmentLinkDrafts.set(task,{});
+    bindAssignmentMaterials(field.querySelector('[data-brief-tools]'),{
+      links:task.links ??= [], linkTitles:task.linkTitles ??= {}, linkKinds:task.linkKinds ??= {},
+      files:task.files ??= [], draft:editor.assignmentLinkDrafts.get(task),
+      addFiles:incoming=>work(async()=>{
+        for (const file of incoming) {
+          const asset=await uploadAssessmentAsset(file);
+          task.files.push({id:asset.id,name:asset.name,size:asset.size});
+        }
+      },{percent:0,text:'正在上传作业附件…'},{
+        selector:`[data-assessment="${task.id}"] [data-brief-pick="file"]`,
+        chapter:currentChapter(editor).id,
+      }),
+    });
   }
   bindStructure(editor,form,refresh);
   bindCourseCover(form,editor,{work,redraw:()=>{capture(editor,form);refresh();}});

@@ -3,9 +3,15 @@ import { publicationReward } from './publish-content-type.js?v=20261126-task-del
 import {taskAction, taskNumber, taskMaterialType} from './academy-task-label.js?v=20261126-task-delivery';
 import { escapeHtml as e } from './core.js?v=20261030-member-action-spacing';
 
+function chapterAssessments(chapter) {
+  return chapter.assessments ?? ['exam','homework'].filter(id => chapter[id]).map(id => ({id, prompt:chapter[id]}));
+}
+
 function readiness(course) {
+  const assessmentReady = task => Boolean(task.prompt?.trim() || task.links?.length || task.files?.length);
   const chapterReady = chapter => chapter.title.trim() && chapter.sections.some(section => section.materialIds.length) &&
-    chapter.sections.every(section => section.title.trim() && (section.chapterLevel || section.materialIds.length));
+    chapter.sections.every(section => section.title.trim() && (section.chapterLevel || section.materialIds.length)) &&
+    chapterAssessments(chapter).every(assessmentReady);
   return [
     ['title', '名称', Boolean(course.title.trim())],
     ['hours', '学习时长', Number.isInteger(course.minutes) && course.minutes >= 1 && course.minutes <= 100000],
@@ -24,16 +30,38 @@ function overview(course, icon) {
     ${course.tags.length ? `<div class="village-preview-tags">${course.tags.map(tag => `<span class="tag tag-neutral">${e(tag)}</span>`).join('')}</div>` : ''}`;
 }
 
+function materialHref(item) {
+  if (!item?.url) return '';
+  try {
+    const base = typeof location === 'undefined' ? 'http://localhost' : location.origin;
+    const u = new URL(item.url, base);
+    if ((u.protocol === 'http:' || u.protocol === 'https:') && !u.username && !u.password) {
+      return /^https?:\/\//i.test(item.url) ? u.href : u.pathname + u.search + u.hash;
+    }
+  } catch {}
+  return '';
+}
+
 function outline(course) {
   const materials = new Map(course.materials.map(item => [item.id,item]));
   return course.chapters.map((chapter,i) => {
     let ordinal=0;
+    const tasks = chapterAssessments(chapter);
+    const taskList = tasks.length ? `<ul>${tasks.map((task, idx) => {
+      const firstLink = (task.links || [])[0];
+      const label = task.prompt?.trim() || (firstLink && task.linkTitles?.[firstLink]?.trim()) || firstLink || task.files?.[0]?.name || '待补充作业内容';
+      return `<li>课后作业 ${idx+1} · ${e(label)}</li>`;
+    }).join('')}</ul>` : '';
     return `<li><strong>第 ${i+1} 章 · ${e(chapter.title || '未命名章节')}</strong>
     ${chapter.sections.map(section => {
       const items = section.materialIds.map(id => materials.get(id)).filter(Boolean);
       return `${section.chapterLevel ? '' : `<div class="village-preview-section">${e(section.title || '未命名小节')}</div>`}
-        ${items.length ? `<ul>${items.map(item => `<li>${taskNumber(++ordinal)} · ${e(item.taskTitle?.trim() || taskAction(item.kind))} · ${e(taskMaterialType(item))} · ${e(item.title || item.name)}</li>`).join('')}</ul>` : ''}`;
-    }).join('')}</li>`;
+        ${items.length ? `<ul>${items.map(item => {
+          const href = item.kind === 'video' ? '' : materialHref(item);
+          const name = e(item.title || item.name);
+          return `<li>${taskNumber(++ordinal)} · ${e(item.taskTitle?.trim() || taskAction(item.kind))} · ${e(taskMaterialType(item))} · ${href ? `<a href="${e(href)}" target="_blank" rel="noopener noreferrer">${name}</a>` : name}</li>`;
+        }).join('')}</ul>` : ''}`;
+    }).join('')}${taskList}</li>`;
   }).join('');
 }
 
@@ -63,11 +91,13 @@ export function bindCoursePreview(aside,form,course,icon) {
     lastMarkup.set(node,markup);
     node.innerHTML = markup;
   }
-  form.addEventListener('input', event => {
+  const refreshPreview = () => {
     update(overviewNode,overview(course,icon));
     update(checklistNode,checklist(course,icon));
-    if (event.target.dataset?.taskName || ['rewardXp','chapterTitle','sectionTitle'].includes(event.target.name)) update(outlineNode,outline(course));
-  });
+    update(outlineNode,outline(course));
+  };
+  form.addEventListener('input', refreshPreview);
+  form.addEventListener('click', () => queueMicrotask(refreshPreview));
   const group = aside.closest('.editor-layout').querySelector('.village-publish-options');
   group?.addEventListener('change', () => update(overviewNode,overview(course,icon)));
   aside.onclick = event => {

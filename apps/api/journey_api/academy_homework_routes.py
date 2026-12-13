@@ -197,6 +197,14 @@ def save_work(session, actor, body, rights, wid):
     title, prompt = text(raw.get("title"), 150, True), text(raw.get("text"), 8000)
     from journey_api.academy_results import binding, ensure_unique_bindings
     links, xp = clean_links(raw.get("links", [])), 0
+    raw_titles = raw.get("linkTitles") or {}
+    if not isinstance(raw_titles, dict):
+        fail("链接名称格式无效。")
+    link_titles = {url: title_val for url in links if (title_val := text(raw_titles.get(url), 240))}
+    raw_kinds = raw.get("linkKinds") or {}
+    if not isinstance(raw_kinds, dict):
+        fail("链接类型格式无效。")
+    link_kinds = {url: raw_kinds[url] for url in links if raw_kinds.get(url) in ("link", "form", "document")}
     quiz = binding(raw)
     if publishing:
         ensure_unique_bindings(session, actor.organization_id, course.id, course.live, wid, quiz)
@@ -226,7 +234,9 @@ def save_work(session, actor, body, rights, wid):
     work.course_id = course.id
     work.content = dict(title=title, text=prompt, links=links, files=files, xp=xp, reviewMode="manual", type=kind, scope=scope,
                         learnerIds=sorted(map(str, selected)), courseTitle=course.live["title"],
-                        chapterId=chapter_id or None, chapterTitle=chapter["title"] if chapter else "", feishuQuizSet=quiz, **reviewer)
+                        chapterId=chapter_id or None, chapterTitle=chapter["title"] if chapter else "", feishuQuizSet=quiz,
+                        **({"linkTitles": link_titles} if link_titles else {}),
+                        **({"linkKinds": link_kinds} if link_kinds else {}), **reviewer)
     work.revision += 1
     work.updated_at = now()
     if publishing:
@@ -301,8 +311,6 @@ def submit(request: Request, body: dict, actor: Actor = Depends(get_actor), sess
     if body.get("action") != "submit":
         fail("作业提交操作无效。")
     work = learner_work(session, actor, body.get("id"), lock=True)
-    if work.content.get("feishuQuizSet"):
-        fail("这份作业由飞书表单同步，请完成表单后查看作业反馈。", 409)
     owner = actor.learner_record_id
     revision = integer(body.get("revision"))
     replay = replay_args(owner, f"{work.id}/{revision}", "submit", body)

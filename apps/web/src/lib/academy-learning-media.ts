@@ -54,12 +54,93 @@ export function academyMaterialProgressPercent(
 }
 
 export function academyMediaSource(value?: string) {
-  if (!value || /[\\\u0000-\u001f]/.test(value)) return undefined;
-  if (value.startsWith("/")) return /^\/api\/learner\/course-assets\/[a-f\d-]{36}$/i.test(value) ? value : undefined;
+  const trimmed = value?.trim();
+  if (!trimmed || /[\\\u0000-\u001f\s]/.test(trimmed)) return undefined;
+  if (trimmed.startsWith("/")) return /^\/api\/learner\/course-assets\/[a-f\d-]{36}$/i.test(trimmed) ? trimmed : undefined;
+  const candidate = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : /^(?:[a-z\d-]+\.)+[a-z]{2,}(?:[/?#]|$)/i.test(trimmed)
+      ? `https://${trimmed}`
+      : "";
+  if (!candidate) return undefined;
   try {
-    const url = new URL(value);
+    const url = new URL(candidate);
     return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password ? url.href : undefined;
   } catch {
     return undefined;
   }
+}
+
+export type ExternalAnchorClickEvent = {
+  defaultPrevented?: boolean;
+  button?: number;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  shiftKey?: boolean;
+  altKey?: boolean;
+  preventDefault?: () => void;
+};
+
+export function feishuClientOpenUrl(rawHref?: string): string | null {
+  if (!rawHref) return null;
+  try {
+    const parsed = new URL(rawHref);
+    if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.username || parsed.password) {
+      return null;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (host === "applink.feishu.cn" || host === "applink.larksuite.com") {
+      return parsed.href;
+    }
+    if (typeof window !== "undefined" && window.location?.origin && parsed.origin === window.location.origin) {
+      return null;
+    }
+    const appLinkHost = host === "larksuite.com" || host.endsWith(".larksuite.com")
+      ? "https://applink.larksuite.com"
+      : "https://applink.feishu.cn";
+    return `${appLinkHost}/client/web_url/open?mode=window&url=${encodeURIComponent(parsed.href)}`;
+  } catch {
+    return null;
+  }
+}
+
+export function handleExternalAnchorClick(
+  event?: ExternalAnchorClickEvent,
+  rawHref?: string,
+  beforeNavigate?: () => void,
+) {
+  beforeNavigate?.();
+  if (
+    !rawHref ||
+    event?.defaultPrevented ||
+    (event?.button ?? 0) !== 0 ||
+    event?.metaKey ||
+    event?.ctrlKey ||
+    event?.shiftKey ||
+    event?.altKey ||
+    typeof window === "undefined"
+  ) {
+    return;
+  }
+  if (!/\b(?:Lark|Feishu)\//i.test(window.navigator?.userAgent ?? "")) return;
+  const appLink = feishuClientOpenUrl(rawHref);
+  if (!appLink) return;
+  event?.preventDefault?.();
+  window.location.assign(appLink);
+}
+
+export function openExternalUrl(rawHref?: string): boolean {
+  if (!rawHref || typeof window === "undefined") return false;
+  if (/\b(?:Lark|Feishu)\//i.test(window.navigator?.userAgent ?? "")) {
+    const appLink = feishuClientOpenUrl(rawHref);
+    if (appLink) {
+      window.location.assign(appLink);
+      return true;
+    }
+  }
+  const opened = window.open(rawHref, "_blank", "noopener,noreferrer");
+  if (!opened) {
+    window.location.assign(rawHref);
+  }
+  return true;
 }

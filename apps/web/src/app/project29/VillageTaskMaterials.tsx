@@ -1,8 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import type { VillageTask } from "./useVillageTasks";
-import { requestVillageMaterial, startVillageMaterialDownload } from "./villageMaterialDownload";
+import * as materialDownload from "./villageMaterialDownload";
 
-function MaterialDownload({ taskId, index, name }: { taskId: string; index: number; name: string }) {
+const { requestVillageMaterial, startVillageMaterialDownload } = materialDownload;
+const normalizeExternalUrl = materialDownload.normalizeVillageExternalUrl ?? ((value?: string) => {
+  const trimmed = value?.trim() ?? "";
+  if (!trimmed || trimmed.startsWith("/")) return "";
+  try {
+    const parsed = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : "");
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : "";
+  } catch {
+    return "";
+  }
+});
+const splitExternalUrls = materialDownload.splitTextWithExternalUrls ?? ((text: string) => [{ type: "text" as const, value: text }]);
+const onExternalClick = materialDownload.handleVillageExternalLinkClick ?? (() => {});
+
+function MaterialDownload({ taskId, index, name, onOpened }: { taskId: string; index: number; name: string; onOpened?: () => void }) {
   const host = useRef<HTMLDivElement>(null);
   const request = useRef<AbortController | null>(null);
   const prepared = useRef<{ url: string; name: string } | null>(null);
@@ -30,6 +44,7 @@ function MaterialDownload({ taskId, index, name }: { taskId: string; index: numb
         ready = { url: URL.createObjectURL(result.blob), name: result.name };
         prepared.current = ready; setFile(ready);
       }
+      onOpened?.();
       if (host.current) {
         try {
           startVillageMaterialDownload(ready.url, ready.name, host.current);
@@ -59,16 +74,35 @@ function MaterialDownload({ taskId, index, name }: { taskId: string; index: numb
   </div>;
 }
 
-export function VillageTaskMaterials({ task }: { task: VillageTask }) {
-  return <ul className="village-task-materials">{task.materials.map((material, index) => <li key={`${task.id}:${task.versionId}:${index}`}>
-    {material.type === "file" || material.type === "image"
-      ? material.url.endsWith("&stream=1")
-        ? <div className="village-material-download">
-            <video poster={material.poster || undefined} controls playsInline preload="none" style={{maxWidth:"100%"}} src={material.url + "&inline=1"} aria-label={material.name} />
-            <a className="module-cyan" href={material.url} download={material.name}>{material.name} ↓</a>
-          </div>
-        : <MaterialDownload taskId={task.id} index={index} name={material.name} />
-      : material.url ? <a className="module-cyan" href={material.url} target="_blank" rel="noopener noreferrer">{material.name} ↗</a> : <strong>{material.name}</strong>}
-    {material.text && <p style={{ whiteSpace: "pre-wrap" }}>{material.text}</p>}
-  </li>)}</ul>;
+export function VillageTaskMaterials({ task, onOpenMaterial }: { task: VillageTask; onOpenMaterial?: (index: number) => void }) {
+  if (!task.materials.length) return <p className="module-small module-muted">本任务未配置额外学习材料。</p>;
+  const trackReading = task.completionMode === "learning" && task.status !== "available";
+  const opened = task.openedMaterials ?? [];
+  return <ul className="village-task-materials">{task.materials.map((material, index) => {
+    const externalUrl = material.type === "file" || material.type === "image"
+      ? ""
+      : normalizeExternalUrl(material.url) || normalizeExternalUrl(material.name);
+    const textParts = material.text ? splitExternalUrls(material.text) : [];
+    const isRead = opened.includes(index);
+    const markRead = () => onOpenMaterial?.(index);
+    return <li key={`${task.id}:${task.versionId}:${index}`}>
+      {material.type === "file" || material.type === "image"
+        ? material.url.endsWith("&stream=1")
+          ? <div className="village-material-download">
+              <video poster={material.poster || undefined} controls playsInline preload="none" style={{maxWidth:"100%"}} src={material.url + "&inline=1"} aria-label={material.name} onPlay={markRead} />
+              <a className="module-cyan" href={material.url} download={material.name} onClick={markRead}>{material.name} ↓</a>
+            </div>
+          : <MaterialDownload taskId={task.id} index={index} name={material.name} onOpened={markRead} />
+        : externalUrl
+          ? <a className="module-cyan" href={externalUrl} target="_blank" rel="noopener noreferrer"
+              onClick={event => { markRead(); onExternalClick(event, externalUrl); }}>{material.name} ↗</a>
+          : <strong onClick={markRead}>{material.name}</strong>}
+      {trackReading && <span className={`village-material-read-pill${isRead ? " is-read" : ""}`}>{isRead ? "已阅读" : "待阅读"}</span>}
+      {material.text && <p style={{ whiteSpace: "pre-wrap" }}>{textParts.map((part, partIndex) =>
+        part.type === "link" && part.href
+          ? <a key={partIndex} className="module-cyan" href={part.href} target="_blank" rel="noopener noreferrer"
+              onClick={event => { markRead(); onExternalClick(event, part.href); }}>{part.value}</a>
+          : part.value)}</p>}
+    </li>;
+  })}</ul>;
 }

@@ -30,7 +30,7 @@ def current_round(session, organization_id, principal_id):
         AccountLearningRound.principal_id == principal_id, AccountLearningRound.ended_at.is_(None)))
 
 
-def course_reset_cutoff(session, organization_id, principal_id):
+def course_reset_cutoff(session, organization_id, principal_id, section: str = "courses"):
     """Use committed reset receipts, including in-place selective course resets.
 
     Resetting unrelated sections must not discard still-valid course results.
@@ -44,7 +44,7 @@ def course_reset_cutoff(session, organization_id, principal_id):
     )
     cutoff = session.scalar(resets.where(or_(
         AuditEntry.details["selected_keys"].as_string().is_(None),
-        AuditEntry.details["selected_keys"].cast(JSONB).contains(["courses"]),
+        AuditEntry.details["selected_keys"].cast(JSONB).contains([section]),
     )).order_by(AuditEntry.occurred_at.desc()).limit(1))
     if cutoff is not None or session.scalar(resets.limit(1)) is not None:
         return cutoff

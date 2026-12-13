@@ -1,14 +1,17 @@
 """Learner catalog and claims; drafts, submissions and reviews stay canonical."""
+from datetime import UTC, datetime
+import json
 import uuid
 from fastapi import APIRouter, Depends, Header, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, func, or_
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, aliased
 from journey_api.auth import Actor, get_company_learner_actor, get_learner_actor, require_role
 from journey_api.db import get_db
 from journey_api.errors import ApiError
 from journey_api.models import (Assignment, AssignmentStatus, Enrollment, EnrollmentStatus,
-    TaskDefinition, TaskDefinitionStatus, TaskVersion, User, UserStatus, Role, RoleAssignment,
+    LearningMaterialCompletion, TaskDefinition, TaskDefinitionStatus, TaskVersion, User, UserStatus, Role, RoleAssignment,
     Submission, SubmissionVersion, SubmissionDraft, Evaluation, AuditEntry)
 from journey_api.idempotency import find_replay, store_result
 from journey_api.review_admin_models import ReviewAdminTask, PublishedTaskContent
@@ -100,15 +103,25 @@ def task_view(session, actor, task_id):
             "text": material.get("text", ""), "url": material.get("url", "") if material["type"] == "link"
             else f"/api/learner/village?task={task_id}&material={index}&stream=1" if material.get("url", "").startswith("exploration-material:")
             else f"/api/learner/village?task={task_id}&material={index}" if material["type"] in {"file", "image"} else ""})
+    completion_mode = content.get("completionMode")
+    if completion_mode not in ("form", "learning"):
+        completion_mode = None
+    review_label = ("写表单" if completion_mode == "form"
+        else "只完成材料阅读" if completion_mode == "learning"
+        else "AI 自测" if content.get("reviewMode") == "ai" else "人工审核")
     result = dict(id=str(task_id), title=version.title, description=version.purpose,
         category=content.get("domain", "产品开发"), level=content.get("difficulty", "入门"),
         publishingDepartment=content.get("publishingDepartment", ""),
+        completionMode=completion_mode,
+        assessmentUrl=content.get("assessmentUrl", "") if completion_mode == "form" else "",
+        assessmentTitle=content.get("assessmentTitle", "") if completion_mode == "form" else "",
+        openedMaterials=[], feishuResult=None,
         minutes=minutes, experience=xp, points=points, mentor=author.display_name if author else "任务发布者",
         badges=[[BADGES[b["id"]], b["weight"]] for b in content.get("badges", []) if b.get("id") in BADGES],
         requirements=version.instructions, criteria=version.completion_criteria, materials=materials,
         rubric=[{key: item.get(key) for key in ("id", "name", "points")} | {"description": ""}
-            for item in content.get("rubric", [])] if content.get("reviewMode") == "ai" else [],
-        passScore=content.get("passScore", 60), review="AI 自测" if content.get("reviewMode") == "ai" else "人工审核", reviewMode=content.get("reviewMode", "manual"),
+            for item in content.get("rubric", [])] if not completion_mode and content.get("reviewMode") == "ai" else [],
+        passScore=content.get("passScore", 60), review=review_label, reviewMode=content.get("reviewMode", "manual"),
         publishedAt=version.published_at.isoformat(), versionId=str(version.id),
         status="available", archived=bool(profile and profile.status == "archived"),
         claimed=False, assignmentId=None, revision=None, answer="", feedback=None,
@@ -120,12 +133,28 @@ def task_view(session, actor, task_id):
             .where(Submission.assignment_id == assignment.id).order_by(SubmissionVersion.version_no.desc()).limit(1))
         evaluation = session.scalar(select(Evaluation).where(Evaluation.assignment_id == assignment.id)
             .order_by(Evaluation.created_at.desc()).limit(1))
+        opened_keys = session.scalars(select(LearningMaterialCompletion.material_key).where(
+            LearningMaterialCompletion.organization_id == actor.organization_id,
+            LearningMaterialCompletion.assignment_id == assignment.id,
+            LearningMaterialCompletion.task_version_id == version.id)).all()
+        opened_indices = sorted({int(key.split("-", 1)[1]) for key in opened_keys
+            if key.startswith("material-") and key.split("-", 1)[1].isdigit() and 0 <= int(key.split("-", 1)[1]) < len(materials)})
+        feishu_result = None
+        if completion_mode == "form" and submission and submission.body:
+            try:
+                parsed_body = json.loads(submission.body)
+                if isinstance(parsed_body, dict) and isinstance(parsed_body.get("feishuResult"), dict):
+                    feishu_result = parsed_body["feishuResult"]
+            except ValueError:
+                feishu_result = None
         result.update(assignmentId=str(assignment.id), revision=assignment.revision,
             claimed=assignment.status != AssignmentStatus.CANCELLED,
+            openedMaterials=opened_indices,
+            feishuResult=feishu_result,
             status={"IN_PROGRESS":"active", "SUBMITTED":"pending", "IN_REVIEW":"pending",
                 "NEEDS_REVISION":"returned", "COMPLETED":"completed", "PASSED":"completed",
                 "CANCELLED":"unavailable"}.get(assignment.status.value, "active"),
-            answer=draft.body if draft else submission.body if submission else "",
+            answer="" if completion_mode in ("form", "learning") else (draft.body if draft else submission.body if submission else ""),
             feedback={"text":evaluation.feedback, "at":evaluation.created_at.isoformat(),
                 "decision":evaluation.decision.value} if evaluation else None)
         if learner_cancelled(session, actor, assignment):
@@ -177,6 +206,124 @@ class ClaimCommand(BaseModel):
 class CancelClaimCommand(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(strict=True, ge=1)
+
+
+class CompleteReadingCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+
+
+@router.post("/tasks/{task_id}/materials/{index}/read")
+def mark_material_read(task_id: uuid.UUID, index: int, request: Request,
+                       actor: Actor = Depends(get_company_learner_actor), session: Session = Depends(get_db)):
+    require_role(actor, Role.LEARNER)
+    enrollment = owned_claim(session, actor, task_id)
+    if enrollment is None or enrollment.status != EnrollmentStatus.ACTIVE:
+        raise ApiError(409, "INVALID_STATE_TRANSITION", "请先接取任务后再阅读材料。")
+    assignment = session.scalar(select(Assignment).where(Assignment.enrollment_id == enrollment.id,
+        Assignment.organization_id == actor.organization_id, Assignment.task_definition_id == task_id))
+    if assignment is None or assignment.status == AssignmentStatus.CANCELLED:
+        raise ApiError(409, "INVALID_STATE_TRANSITION", "请先接取任务后再阅读材料。")
+    snapshot = session.get(PublishedTaskContent, assignment.task_version_id)
+    materials = snapshot.content.get("materials", []) if snapshot else []
+    if index < 0 or index >= len(materials):
+        raise ApiError(422, "INVALID_MATERIAL", "没有找到该学习材料。")
+    if assignment.status != AssignmentStatus.COMPLETED:
+        session.execute(insert(LearningMaterialCompletion).values(
+            id=uuid.uuid4(),
+            organization_id=actor.organization_id,
+            enrollment_id=enrollment.id,
+            assignment_id=assignment.id,
+            task_version_id=assignment.task_version_id,
+            learner_id=actor.id,
+            material_key=f"material-{index}",
+        ).on_conflict_do_nothing(constraint="uq_material_completions_assignment_key"))
+        session.commit()
+    return envelope(request, task_view(session, actor, task_id))
+
+
+@router.post("/tasks/{task_id}/complete-reading")
+def complete_reading(task_id: uuid.UUID, command: CompleteReadingCommand, request: Request,
+                     idempotency_key: str = Header(alias="Idempotency-Key"),
+                     actor: Actor = Depends(get_company_learner_actor), session: Session = Depends(get_db)):
+    require_role(actor, Role.LEARNER)
+    session.scalar(select(User.id).where(User.id == actor.id).with_for_update(key_share=True))
+    payload = {**command.model_dump(mode="json"), "task_id": str(task_id)}
+    replay = find_replay(session, actor_id=actor.id, command="novice.complete_reading", key=idempotency_key, payload=payload)
+    if replay is not None:
+        return envelope(request, replay)
+    enrollment = session.scalar(select(Enrollment).where(Enrollment.organization_id == actor.organization_id,
+        Enrollment.learner_id == actor.id, Enrollment.novice_task_id == task_id).with_for_update())
+    if enrollment is None:
+        raise ApiError(404, "NOT_FOUND", "请先接取该任务。")
+    assignment = session.scalar(select(Assignment).where(Assignment.enrollment_id == enrollment.id,
+        Assignment.organization_id == actor.organization_id, Assignment.task_definition_id == task_id).with_for_update())
+    if assignment is None or assignment.status == AssignmentStatus.CANCELLED:
+        raise ApiError(409, "INVALID_STATE_TRANSITION", "请先接取该任务。")
+    snapshot = session.get(PublishedTaskContent, assignment.task_version_id)
+    if not snapshot or snapshot.content.get("completionMode") != "learning":
+        raise ApiError(409, "INVALID_STATE_TRANSITION", "该任务不支持直接阅读完成。")
+    if assignment.revision != command.expected_revision:
+        raise ApiError(409, "VERSION_CONFLICT", "任务状态已更新，请重新查看后操作。")
+    if assignment.status != AssignmentStatus.COMPLETED:
+        if assignment.status != AssignmentStatus.IN_PROGRESS:
+            raise ApiError(409, "INVALID_STATE_TRANSITION", "当前任务状态不能完成阅读。")
+        materials = snapshot.content.get("materials", [])
+        if not materials:
+            raise ApiError(409, "MATERIALS_REQUIRED", "该任务尚未配置学习材料。")
+        opened = set(session.scalars(select(LearningMaterialCompletion.material_key).where(
+            LearningMaterialCompletion.organization_id == actor.organization_id,
+            LearningMaterialCompletion.assignment_id == assignment.id,
+            LearningMaterialCompletion.task_version_id == assignment.task_version_id)).all())
+        required_keys = {f"material-{i}" for i in range(len(materials))}
+        if required_keys - opened:
+            raise ApiError(409, "MATERIALS_REQUIRED", "请先逐份打开并阅读或观看全部学习材料。")
+        now = datetime.now(UTC)
+        submission = session.scalar(select(Submission).where(Submission.assignment_id == assignment.id,
+            Submission.organization_id == actor.organization_id).with_for_update())
+        if submission is None:
+            submission = Submission(id=uuid.uuid4(), organization_id=actor.organization_id,
+                assignment_id=assignment.id, current_version_no=0)
+            session.add(submission)
+            session.flush()
+        version_no = submission.current_version_no + 1
+        session.add(SubmissionVersion(
+            id=uuid.uuid4(),
+            submission_id=submission.id,
+            version_no=version_no,
+            body="已完成全部学习材料阅读",
+            created_by=actor.id,
+            created_at=now,
+        ))
+        submission.current_version_no = version_no
+        assignment.status = AssignmentStatus.COMPLETED
+        assignment.revision += 1
+        enrollment.status = EnrollmentStatus.COMPLETED
+        enrollment.revision += 1
+        audit(session, request, actor, "novice.complete_reading", assignment.id,
+              {"task_id": str(task_id), "revision": assignment.revision})
+        session.flush()
+    result = task_view(session, actor, task_id)
+    store_result(session, actor_id=actor.id, command="novice.complete_reading", key=idempotency_key, payload=payload, response=result)
+    session.commit()
+    return envelope(request, result)
+
+
+@router.post("/tasks/{task_id}/sync-form")
+def sync_form_result(task_id: uuid.UUID, request: Request,
+                     actor: Actor = Depends(get_company_learner_actor), session: Session = Depends(get_db)):
+    require_role(actor, Role.LEARNER)
+    _, snapshot, assignment = context(session, actor, task_id)
+    if snapshot.content.get("completionMode") != "form":
+        raise ApiError(409, "INVALID_STATE_TRANSITION", "该任务不是飞书表单任务。")
+    if assignment is None or assignment.status == AssignmentStatus.CANCELLED:
+        raise ApiError(409, "INVALID_STATE_TRANSITION", "请先接取任务后再同步表单结果。")
+    session.commit()
+    from journey_api.academy_results import sync_results
+    status = sync_results()
+    session.expire_all()
+    return envelope(request, {**task_view(session, actor, task_id),
+                              "sync": {k: status.get(k) for k in ("enabled", "lastSuccessAt", "error")}})
 
 
 @router.post("/tasks/{task_id}/cancel")

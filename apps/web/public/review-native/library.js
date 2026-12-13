@@ -2,9 +2,9 @@ import { estimatedTime } from "./learning-duration.js";
 import {effectiveRubric, usesAnswerDocumentRubric} from './rubric-policy.js?v=20261118-document-rubric';
 import {renderRubricAttachments} from './rubric-link-editor.js?v=20261118-answer-link';
 import {canEditTask, taskAvailabilityError} from './task-publication-access.js?v=20261127-task-management';
-import { BADGES, CERTIFICATION_LEVELS, normalizeCertificationRole, getCertificationLevel, escapeHtml as e, icon, rewardBreakdown, getReviewCamp } from './core.js?v=20261208-summary-label-v2';
+import { BADGES, CERTIFICATION_LEVELS, normalizeCertificationRole, getCertificationLevel, escapeHtml as e, icon, rewardBreakdown, getReviewCamp } from './core.js?v=20261213-novice-completion';
 import { localMaterialUrl, materialVideoPreviewUrl } from './exploration-material-files.js';
-import { EXPLORATION_COMPLETION_MODES, explorationCompletionMode, requiresTaskAssessment, taskCompletionLabel, explorationTestLink, explorationTaskFiles } from './exploration-completion.js?v=20261202-file-tasks-reviews';
+import { EXPLORATION_COMPLETION_MODES, NOVICE_COMPLETION_MODES, explorationCompletionMode, noviceCompletionMode, requiresTaskAssessment, taskCompletionLabel, explorationTestLink, noviceFormLink, explorationTaskFiles } from './exploration-completion.js?v=20261213-novice-completion';
 import { isPinnedExplorationTask } from './exploration-order.js';
 
 import {TASK_CATEGORIES, departmentLabel} from './publishing-departments.js';
@@ -61,7 +61,7 @@ function tasksTable(store, ui) {
   const tasks = filteredTasks(store);
   const showOrder = state.camp !== 'novice';
   if (!tasks.length) return `<div class="empty-state"><strong>没有找到相关任务</strong><p>试试调整筛选条件，或创建一个新任务。</p><button class="btn btn-secondary" data-library-action="reset">重置筛选</button></div>`;
-  return `<div class="table-wrap"><table class="data-table library-table"><thead><tr>${showOrder?`<th>${state.camp==='exploration'?'排序':'探索营排序'}</th>`:''}<th>任务名称</th><th>发布者</th><th>${state.camp==='exploration'?'学习材料':state.camp==='novice'?'关联徽章':'材料 / 徽章'}</th><th>${state.camp==='novice'?'审核方式':'完成方式 / 审核'}</th><th>完成 / 参与</th><th>状态</th><th class="text-right">操作</th></tr></thead><tbody>${tasks.map(task => `<tr>
+  return `<div class="table-wrap"><table class="data-table library-table"><thead><tr>${showOrder?`<th>${state.camp==='exploration'?'排序':'探索营排序'}</th>`:''}<th>任务名称</th><th>发布者</th><th>${state.camp==='exploration'?'学习材料':state.camp==='novice'?'关联徽章':'材料 / 徽章'}</th><th>完成方式 / 审核</th><th>完成 / 参与</th><th>状态</th><th class="text-right">操作</th></tr></thead><tbody>${tasks.map(task => `<tr>
     ${showOrder?`<td>${getReviewCamp({},task)==='exploration'?isPinnedExplorationTask(task)?'<strong>固定在毕业码前</strong>':`<strong>${Number.isInteger(taskOrder(task))&&taskOrder(task)>0?taskOrder(task):'—'}</strong>${task.publishedOrder!=null&&task.order!==task.publishedOrder?`<div class="table-subtitle">草稿：${e(task.order)}</div>`:''}`:'<span class="muted">—</span>'}</td>`:''}
     <td><button class="table-title" data-task-view="${e(task.id)}">${e(task.title || '未命名任务')}</button><div class="table-subtitle">${getReviewCamp({},task)==='exploration'?'探索营':'新手村'} · ${e(task.id)}${getReviewCamp({},task)==='exploration'?'':` · ${e(departmentLabel(task.publishingDepartment))}`}</div></td>
     <td>${e(taskAuthor(task))}</td>
@@ -175,8 +175,9 @@ export function openTask(task, store, ui) {
   const assessment=requiresTaskAssessment(task);
   const scoringRubric=effectiveRubric(task);
   const documentScoring=usesAnswerDocumentRubric(task);
-  const completion=exploration?EXPLORATION_COMPLETION_MODES.find(mode=>mode.id===explorationCompletionMode(task)):null;
-  const assessmentUrl=explorationTestLink(task);
+  const completion=exploration?EXPLORATION_COMPLETION_MODES.find(mode=>mode.id===explorationCompletionMode(task)):NOVICE_COMPLETION_MODES.find(mode=>mode.id===noviceCompletionMode(task))||null;
+  const assessmentUrl=exploration?explorationTestLink(task):noviceFormLink(task);
+  const noviceFormTitle=String(task.assessmentTitle||'').trim()||'飞书表单链接';
   let rewards;
   try { rewards = rewardBreakdown(task); } catch { rewards = null; }
   const badgeRewards = rewards?.allocations || (task.badges || []).map(badge => ({ ...badge, points: Number(task.xp || 0) / 10 * Number(badge.weight || 0) / 100 }));
@@ -188,8 +189,8 @@ export function openTask(task, store, ui) {
   }).join('');
   const summaryTitle = taskSummaryLabel(task);
   const taskSubmissions = (store.data.submissions || []).filter(submission => submission.taskId === task.id);
-  ui.openModal(`<div class="modal-header"><div><div class="eyebrow">${e(task.id)} · ${e(publicationLabel(task))}</div><h2>${e(task.title || '未命名任务')}</h2></div></div><div class="modal-body task-detail-body">${task.publication?.status==='rejected'?`<div class="notice">发布退回原因：${e(task.publication.comment)}</div>`:""}<section class="detail-section"><h3>${e(summaryTitle)}</h3><p class="preserve-lines">${e(task.summary || `尚未填写${summaryTitle}`)}</p></section><div class="detail-meta"><span>发布者 <strong>${e(taskAuthor(task))}</strong></span>${exploration?`<span>任务排序 <strong>${isPinnedExplorationTask(task)?'固定在毕业码前':`第 ${Number.isInteger(taskOrder(task))&&taskOrder(task)>0?taskOrder(task):'—'} 个`}</strong></span><span>完成方式 <strong>${e(taskCompletionLabel(task))}</strong></span>`:`<span>发布部门 <strong>${e(departmentLabel(task.publishingDepartment))}</strong></span><span>难度 <strong>${e(task.difficulty || '未设置')}</strong></span><span>预计耗时 <strong>${estimatedTime(task.minutes)}</strong></span>`}${assessment?`<span>审核 <strong>${task.reviewMode === 'ai' ? 'AI 自测' : '人工审核'}</strong></span>`:''}${assessment&&task.reviewMode === 'ai' ? `<span>通过分数 <strong>${fmt(task.passScore)} 分</strong></span>` : ''}</div>
-    ${completion?`<section class="detail-section"><h3>完成方式</h3><p>${e(completion.description)}</p>${assessmentUrl?`<a class="text-btn" href="${e(assessmentUrl)}" target="_blank" rel="noopener noreferrer">${assessment ? '打开培训测试链接' : '查看原测试链接'} ↗</a>`:''}</section>`:''}
+  ui.openModal(`<div class="modal-header"><div><div class="eyebrow">${e(task.id)} · ${e(publicationLabel(task))}</div><h2>${e(task.title || '未命名任务')}</h2></div></div><div class="modal-body task-detail-body">${task.publication?.status==='rejected'?`<div class="notice">发布退回原因：${e(task.publication.comment)}</div>`:""}<section class="detail-section"><h3>${e(summaryTitle)}</h3><p class="preserve-lines">${e(task.summary || `尚未填写${summaryTitle}`)}</p></section><div class="detail-meta"><span>发布者 <strong>${e(taskAuthor(task))}</strong></span>${exploration?`<span>任务排序 <strong>${isPinnedExplorationTask(task)?'固定在毕业码前':`第 ${Number.isInteger(taskOrder(task))&&taskOrder(task)>0?taskOrder(task):'—'} 个`}</strong></span><span>完成方式 <strong>${e(taskCompletionLabel(task))}</strong></span>`:`<span>发布部门 <strong>${e(departmentLabel(task.publishingDepartment))}</strong></span><span>难度 <strong>${e(task.difficulty || '未设置')}</strong></span><span>预计耗时 <strong>${estimatedTime(task.minutes)}</strong></span>${!assessment?`<span>完成方式 <strong>${e(taskCompletionLabel(task))}</strong></span>`:''}`}${assessment?`<span>审核 <strong>${task.reviewMode === 'ai' ? 'AI 自测' : '人工审核'}</strong></span>`:''}${assessment&&task.reviewMode === 'ai' ? `<span>通过分数 <strong>${fmt(task.passScore)} 分</strong></span>` : ''}</div>
+    ${completion?`<section class="detail-section"><h3>完成方式</h3><p>${e(completion.description)}</p>${assessmentUrl?`<a class="text-btn" href="${e(assessmentUrl)}" target="_blank" rel="noopener noreferrer">${!exploration ? `打开${e(noviceFormTitle)}` : assessment ? '打开培训测试链接' : '查看原测试链接'} ↗</a>`:''}</section>`:''}
     ${exploration?'':`<section class="detail-section"><h3>奖励与徽章</h3><div class="reward-summary"><span><strong>${fmt(task.xp)}</strong> 经验值</span><span>直接领取</span><span><strong>${fmt(Number(task.xp || 0) / 10)}</strong> 总徽章点</span></div><div class="badge-cell">${badgeRewards.map(badge => `${chip(badge)}<span class="muted">+${fmt(badge.points)} 点</span>`).join('')}</div></section>`}
     <section class="detail-section"><h3>学习材料 <span class="count-pill">${(task.materials || []).length}</span></h3>${materialHtml(task.materials||[]) || '<p class="muted">尚未添加学习材料</p>'}</section>
     ${exploration&&(assessment||explorationTaskFiles(task).length)?`<section class="detail-section"><h3>任务文件 <span class="count-pill">${explorationTaskFiles(task).length}</span></h3>${materialHtml(explorationTaskFiles(task),'task-file')||'<p class="muted">使用已有培训测试链接完成任务</p>'}</section>`:''}

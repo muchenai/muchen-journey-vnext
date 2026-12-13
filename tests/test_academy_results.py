@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import select
 
-from journey_api.academy_results import ingest, normalize_result, read_results, results_gateway
+from journey_api.academy_results import ingest, normalize_result, read_quiz_form_catalog, read_results, results_gateway
 from journey_api.academy_routes import now
 from journey_api.account_reset_progress import apply_progress_reset, progress_plan
 from journey_api.course_workspace_models import CourseStudyAward, CourseStudyRecord
@@ -16,7 +16,7 @@ from journey_api.errors import ApiError
 from journey_api.models import ExternalIdentity, Role, User
 from journey_api.review_admin_routes import directory_subject
 from test_academy_homework import LEARNER, STAFF, work_for
-from test_course_workspace import ME, OPS, data, graduation_link, identity, people
+from test_course_workspace import ME, OPS, data, draft, graduation_link, identity, people
 from test_course_completion_reviews import FINAL, approval_payload, publish_course, series_awards
 
 
@@ -90,40 +90,47 @@ def test_sync_matches_feishu_identity_preserves_history_and_awards_only_at_final
     owner, ordinary, student, uid = people
     settings, open_id = configure(uid)
     peer, peer_id = identity(settings.feishu_learner_organization_id, Role.LEARNER,"同名学员")
-    course = publish_course(owner,tasks=[dict(id="q",prompt="完成表单",xp=10,feishuQuizSet="测试套题")])
-    raw = source(open_id)
-    assert sync(settings,raw)["updated"]==1
+    course = publish_course(owner,tasks=[
+        dict(id="q",prompt="完成表单一",xp=10,feishuQuizSet="测试套题"),
+        dict(id="q2",prompt="完成表单二",xp=10,feishuQuizSet="第二套题"),
+    ])
+    failed_first = source(open_id, quiz="测试套题", result="不及格", rid="recZero")
+    assert sync(settings, failed_first)["updated"]==1
+    assert sync(settings, failed_first)["updated"]==0
+    assert answer(owner,course)["status"]=="returned"
+    path=f"/api/v1/me/academy-results/{course['id']}"
+    assert data(student.get(path))["rows"][0]["submission"]["status"]=="returned"
+    assert data(peer.get(path))["rows"][0]["submission"] is None
+    raw = source(open_id, quiz="测试套题", result="及格", timestamp=failed_first["fields"]["提交时间"]+1000, rid="recOne")
+    assert sync(settings,raw,failed_first)["updated"]==1
     assert sync(settings,raw)["updated"]==0
     sub=answer(owner,course)
-    assert sub["status"]=="submitted" and sub["feishuResult"]["result"]=="及格"
-    path=f"/api/v1/me/academy-results/{course['id']}"
-    assert data(student.get(path))["rows"][0]["submission"]["feishuResult"]["result"]=="及格"
-    assert data(peer.get(path))["rows"][0]["submission"] is None
-    assert ordinary.post(STAFF,json=dict(action="gradeChapter",courseId=course["id"],learnerId=str(uid))).status_code in (403,404,422)
-    assert data(owner.get(FINAL))["entries"]==[]
-    assert student.post(ME,json=dict(command="assessment",id=course["id"],revision=course["learningRevision"],chapterId="ch",assessmentId="q",text="替代答案")).status_code==409
-    data(grade(owner,course,uid,"return"))
-    assert sync(settings,raw)["updated"]==0  # preserve the teacher's return on duplicate reads
-    retry=source(open_id,result="不及格",timestamp=raw["fields"]["提交时间"]+1000,rid="recTwo")
-    assert sync(settings,retry,raw)["updated"]==1
-    assert answer(owner,course)["status"]=="submitted"
+    assert sub["status"]=="passed" and sub["feishuResult"]["result"]=="及格"
     history=data(student.get(path))["rows"][0]["history"]
     assert len(history)==1 and history[0]["status"]=="returned"
-    data(grade(owner,course,uid))
-    assert not data(owner.get(FINAL))["entries"]  # materials still incomplete
+    assert ordinary.post(STAFF,json=dict(action="gradeChapter",courseId=course["id"],learnerId=str(uid))).status_code in (403,404,422)
+    assert data(owner.get(FINAL))["entries"]==[]
     for mid in ("m1","m2"):
         data(student.post(ME,json=dict(command="readMaterial",id=course["id"],revision=course["learningRevision"],materialId=mid)))
+    # Second assignment is still not passed, so whole-course review is not unlocked yet.
+    assert not data(owner.get(FINAL))["entries"]
+    second_failed = source(open_id, quiz="第二套题", result="不及格", timestamp=raw["fields"]["提交时间"]+1000, rid="recTwoFail")
+    assert sync(settings, second_failed)["updated"]==1
+    assert not data(owner.get(FINAL))["entries"]
+    second_passed = source(open_id, quiz="第二套题", result="及格", timestamp=raw["fields"]["提交时间"]+2000, rid="recTwoPass")
+    assert sync(settings, second_passed)["updated"]==1
+    # All assignments passed without manual per-homework grading -> enters whole-course completion review!
     [pending]=data(owner.get(FINAL))["entries"]
     assert not series_awards(course["id"],uid)
     for _ in range(2): data(owner.post(FINAL,json=approval_payload(pending)))
     assert series_awards(course["id"],uid)==[30]
-    assert sync(settings,source(open_id,timestamp=retry["fields"]["提交时间"]+1000,rid="recThree"))["updated"]==0
+    assert sync(settings,source(open_id,quiz="测试套题",timestamp=raw["fields"]["提交时间"]+5000,rid="recThree"))["updated"]==0
     assert answer(owner,course)["status"]=="passed"
     with SessionLocal() as db:
         assert list(db.scalars(select(CourseStudyAward.award_key).where(CourseStudyAward.course_id==UUID(course["id"]))))==["series-completion"]
 
 
-def test_independent_form_result_waits_for_review_and_has_no_individual_award(people):
+def test_independent_form_result_auto_passes_without_individual_review_or_award(people):
     owner, _, student, uid=people
     settings, open_id=configure(uid)
     course=publish_course(owner)
@@ -133,12 +140,11 @@ def test_independent_form_result_waits_for_review_and_has_no_individual_award(pe
     sub=data(student.get(LEARNER))["works"][0]["submission"]
     assert sub["status"]=="sync_pending"
     assert owner.post(STAFF,json=dict(action="grade",id=work["id"],learnerId=str(uid),revision=1,decision="pass")).status_code==409
-    assert sync(settings,source(open_id,quiz="独立套题",timestamp=now().timestamp()*1000+1000))["updated"]==1
+    assert sync(settings,source(open_id,quiz="独立套题",result="及格",timestamp=now().timestamp()*1000+1000))["updated"]==1
     sub=data(student.get(LEARNER))["works"][0]["submission"]
+    assert sub["status"]=="passed"
     assert student.post(LEARNER,json=dict(action="submit",id=work["id"],revision=sub["revision"],text="自行修改")).status_code==409
-    data(owner.post(STAFF,json=dict(action="grade",id=work["id"],learnerId=str(uid),revision=sub["revision"],decision="pass")))
-    assert data(student.get(LEARNER))["works"][0]["submission"]["status"]=="passed"
-    assert owner.post(STAFF,json=dict(action="award",id=work["id"],learnerId=str(uid),revision=sub["revision"]+1,approvedXp=5)).status_code==409
+    assert owner.post(STAFF,json=dict(action="award",id=work["id"],learnerId=str(uid),revision=sub["revision"],approvedXp=5)).status_code==409
     assert not series_awards(course["id"],uid)
 
 
@@ -175,7 +181,7 @@ def test_migrated_corporate_identity_receives_results_on_inherited_record(people
     with SessionLocal() as db:
         assert db.get(CourseStudyRecord,(UUID(course["id"]),old_uid,course["learningRevision"])) is not None
         assert db.get(CourseStudyRecord,(UUID(course["id"]),corporate_uid,course["learningRevision"])) is None
-    assert data(corporate.get(f"/api/v1/me/academy-results/{course['id']}"))["rows"][0]["submission"]["status"]=="submitted"
+    assert data(corporate.get(f"/api/v1/me/academy-results/{course['id']}"))["rows"][0]["submission"]["status"]=="passed"
 
 
 @pytest.mark.parametrize("change", [{"提交人":[{"name":"同名学员"}]},{"提交人":[None]},{"提交时间":float("nan")},{"结果":["及格"]}])
@@ -193,3 +199,152 @@ def test_partial_pagination_is_rejected_before_ingestion():
             return dict(items=[source("ou_test")],has_more=True,page_token="loop")
     with pytest.raises(ApiError):
         read_results(SimpleNamespace(academy_results_base_token="base",academy_results_table_id="table"),Client())
+
+
+def test_legacy_quiz_binding_allows_in_platform_submission(people):
+    owner, _, student, uid = people
+    course = publish_course(owner, tasks=[dict(id="q", prompt="完成表单", xp=10, feishuQuizSet="历史套题")])
+    for mid in ("m1", "m2"):
+        data(student.post(ME, json=dict(command="readMaterial", id=course["id"], revision=course["learningRevision"], materialId=mid)))
+    res = data(student.post(ME, json=dict(command="assessment", id=course["id"], revision=course["learningRevision"], chapterId="ch", assessmentId="q", text="平台直接提交")))
+    assert res["chapterProgress"]["ch"]["assessments"]["q"]["status"] == "submitted"
+    work = work_for(course, scope="selected", learnerIds=[str(uid)], feishuQuizSet="历史独立套题")
+    data(owner.post(STAFF, json=dict(action="save", intent="publish", work=work)))
+    inbox = data(student.post(LEARNER, json=dict(action="submit", id=work["id"], revision=0, text="独立作业直接提交")))
+    assert inbox["works"][0]["submission"]["status"] == "submitted"
+
+
+def test_unbound_course_homework_matches_feishu_quiz_set_by_course_title(people):
+    owner, _, student, uid = people
+    settings, open_id = configure(uid)
+    raw_course = draft(title="吴恩达《AI for Everyone》")
+    raw_course["chapters"][0]["assessments"] = [dict(id="q", prompt="填写表单考试", xp=10)]
+    course = next(c for c in data(owner.post(OPS, json=dict(action="saveCourse", course=raw_course, intent="publish")))["courses"] if c["title"] == raw_course["title"])
+    raw = source(open_id, quiz="吴恩达《AI for Everyone》课后作业", result="及格")
+    assert sync(settings, raw)["updated"] == 1
+    rows = data(student.get(f"/api/v1/me/academy-results/{course['id']}"))["rows"]
+    assert rows[0]["submission"]["feishuResult"]["result"] == "及格"
+
+
+def test_form_share_link_matches_quiz_set_from_catalog_without_manual_binding(people):
+    owner, _, student, uid = people
+    settings, open_id = configure(uid)
+    form_url = "https://zx6w57w0j34.feishu.cn/share/base/form/shrcnrAB1lToaJdWJxnJMeSeQ2c"
+    raw_course = draft(title="ai无问教程（副本）")
+    raw_course["chapters"][0]["assessments"] = [dict(
+        id="q", prompt="看链接填表", xp=0, links=[form_url], linkTitles={form_url: "考试选择题"},
+    )]
+    course = next(c for c in data(owner.post(OPS, json=dict(action="saveCourse", course=raw_course, intent="publish")))["courses"] if c["title"] == "ai无问教程（副本）")
+
+    class CatalogClient:
+        def app_data(self, path, params, body=None):
+            if path.endswith("/tables"):
+                return dict(items=[dict(table_id="tblCatalog", name="题库合集")], has_more=False)
+            return dict(items=[dict(record_id="recCat1", fields={
+                "套题名称": "吴恩达《AI for Everyone》课后作业",
+                "表单链接": {"link": "https://zx6w57w0j34.feishu.cn/share/base/shrcnrAB1lToaJdWJxnJMeSeQ2c"},
+            })], has_more=False)
+
+    form_map = read_quiz_form_catalog(SimpleNamespace(academy_results_base_token="base"), CatalogClient())
+    assert form_map == {"shrcnrAB1lToaJdWJxnJMeSeQ2c": "吴恩达《AI for Everyone》课后作业"}
+    raw = source(open_id, quiz="吴恩达《AI for Everyone》课后作业", result="及格")
+    with SessionLocal() as db:
+        res = ingest(db, settings, [raw], form_quiz_sets=form_map)
+    assert res["updated"] == 1
+    rows = data(student.get(f"/api/v1/me/academy-results/{course['id']}"))["rows"]
+    assert rows[0]["submission"]["feishuResult"]["result"] == "及格"
+
+
+def test_village_required_course_feishu_form_homework_syncs_and_settles_xp(people):
+    owner, _, student, uid = people
+    settings, open_id = configure(uid)
+    form_url = "https://zx6w57w0j34.feishu.cn/share/base/form/shrcnVillageMandatory1"
+    raw_course = {**draft(title="新手村入职必修课"), "required": True, "rewardXp": 25}
+    raw_course["chapters"][0]["assessments"] = [dict(
+        id="exam1", prompt="阅读材料后填写表单考试",
+        links=[form_url], linkTitles={form_url: "入职必修考试表单"}, linkKinds={form_url: "form"},
+    )]
+    published = data(owner.post(OPS + "?camp=village", json=dict(action="saveCourse", course=raw_course, intent="publish")))
+    course = next(c for c in published["courses"] if c["title"] == "新手村入职必修课")
+    assert course["chapters"][0]["assessments"][0]["xp"] == 0
+    assert course["chapters"][0]["assessments"][0]["linkKinds"] == {form_url: "form"}
+
+    data(student.post(ME + "?camp=village", json=dict(
+        command="readMaterial", id=course["id"], revision=course["learningRevision"], materialId="m1",
+    )))
+    assert data(student.get(ME + "/village-summary"))["requiredRemaining"] == 1
+    assert series_awards(course["id"], uid) == []
+
+    form_map = {"shrcnVillageMandatory1": "新手村入职必修套题"}
+    failed = source(open_id, quiz="新手村入职必修套题", result="不及格", rid="recVilFail")
+    with SessionLocal() as db:
+        assert ingest(db, settings, [failed], form_quiz_sets=form_map)["updated"] == 1
+    feedback_rows = data(student.get(f"/api/v1/me/academy-results/{course['id']}"))["rows"]
+    assert feedback_rows[0]["submission"]["status"] == "returned"
+    assert data(student.get(ME + "/village-summary"))["requiredRemaining"] == 1
+
+    passed = source(open_id, quiz="新手村入职必修套题", result="及格",
+                    timestamp=failed["fields"]["提交时间"] + 2000, rid="recVilPass")
+    with SessionLocal() as db:
+        assert ingest(db, settings, [passed], form_quiz_sets=form_map)["updated"] == 1
+    feedback_rows = data(student.get(f"/api/v1/me/academy-results/{course['id']}"))["rows"]
+    assert feedback_rows[0]["submission"]["status"] == "passed"
+    assert data(student.get(ME + "/village-summary"))["requiredRemaining"] == 0
+    assert series_awards(course["id"], uid) == [25]
+
+
+def test_academy_learner_roster_details_expose_employee_no_quiz_content_score_and_grade(people):
+    from journey_api.config import get_settings
+    from journey_api.directory_cache_models import DirectoryMember
+
+    owner, _, student, uid = people
+    settings, open_id = configure(uid)
+    real_settings = get_settings()
+    with SessionLocal.begin() as db:
+        org = db.get(User, uid).organization_id
+        db.add(DirectoryMember(
+            organization_id=org,
+            app_id=real_settings.feishu_app_id,
+            open_id=open_id,
+            search_name="李忠旭",
+            profile={
+                "name": "李忠旭",
+                "employee_no": "MCE0088",
+                "job_title": "AI工程师",
+                "departments": ["研发部"],
+                "department_paths": ["技术中心 / 研发部"],
+                "avatar": "",
+            },
+        ))
+    form_url = "https://zx6w57w0j34.feishu.cn/share/base/form/shrcnRosterExam01"
+    raw_course = draft(title="AI核心实训")
+    raw_course["chapters"][0]["assessments"] = [dict(
+        id="q1", prompt="完成实训测验", links=[form_url], linkTitles={form_url: "AI核心实训表单"}, linkKinds={form_url: "form"},
+    )]
+    course = next(c for c in data(owner.post(OPS, json=dict(action="saveCourse", course=raw_course, intent="publish")))["courses"]
+                  if c["title"] == "AI核心实训")
+    raw = source(open_id, quiz="AI核心实训套题", result="及格")
+    raw["fields"]["总分"] = 96
+    raw["fields"]["答对题数"] = 16
+    with SessionLocal() as db:
+        assert ingest(db, settings, [raw], form_quiz_sets={"shrcnRosterExam01": "AI核心实训套题"})["updated"] == 1
+
+    original_feishu_org = real_settings.feishu_learner_organization_id
+    real_settings.feishu_learner_organization_id = settings.feishu_learner_organization_id
+    try:
+        snapshot = data(owner.get(OPS))
+    finally:
+        real_settings.feishu_learner_organization_id = original_feishu_org
+
+    entry = next(r for r in snapshot["learnerRosterDetails"] if r["id"] == str(uid))
+    assert entry["name"] == "李忠旭"
+    assert entry["employeeNo"] == "MCE0088"
+    assert entry["jobTitle"] == "AI工程师"
+    assert entry["departments"] == ["研发部"]
+    assert entry["accountType"] == "feishu"
+    quiz_item = next(item for item in entry["items"] if item["courseId"] == course["id"])
+    assert quiz_item["workTitle"] == "AI核心实训套题"
+    assert quiz_item["score"] == 96
+    assert quiz_item["correctCount"] == 16
+    assert quiz_item["gradeStatus"] == "passed"
+    assert quiz_item["resultLabel"] == "及格"

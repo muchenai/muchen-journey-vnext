@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { academyMaterialProgressPercent, academyMediaSource, academyVideoProgressPercent, type AcademyMedia, type AcademyWatchSnapshot } from "@/lib/academy-learning-media";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { academyMaterialProgressPercent, academyMediaSource, academyVideoProgressPercent, handleExternalAnchorClick, type AcademyMedia, type AcademyWatchSnapshot } from "@/lib/academy-learning-media";
 import { chapterAssessments, submittedWork, assessmentPassed, chapterCompleted, academyOverallPercent, defaultChapter, type AcademyChapter } from "@/lib/academy-chapters";
 import { taskNumber, taskMaterialType } from "../../../public/review-native/academy-task-label.js";
 import { AcademyHomework } from "./AcademyHomework";
@@ -14,6 +14,7 @@ import { LearnerBack } from "./LearnerBack";
 import type { AcademyItem, AcademyReflection } from "./useAcademy";
 
 const failureMessage = (failure: unknown) => failure instanceof Error ? failure.message : "操作失败，请重试。";
+const homeworkNotificationEvent = "journey-homework-submitted";
 
 const overviewId = "academy-course-overview";
 const materialId = "academy-course-materials";
@@ -24,6 +25,8 @@ const feedbackId = "academy-assignment-feedback";
 const assignedHomeworkAnchor = "academy-chapter-published-homework";
 const assessmentAnchor = (id: string) => "academy-chapter-assessment-" + id;
 const taskName = (item: AcademyMedia) => item.taskTitle?.trim() || ({document:"阅读文档",image:"查看图片",video:"观看视频",link:"学习链接"}[item.kind]);
+const directMaterialHref = (item?: AcademyMedia) =>
+  item && (item.kind === "link" || item.kind === "document") ? academyMediaSource(item.url) : undefined;
 
 function ReadingMaterial({ material, onRead }: { material: AcademyMedia; onRead: () => void }) {
   const [failed, setFailed] = useState(false);
@@ -31,7 +34,8 @@ function ReadingMaterial({ material, onRead }: { material: AcademyMedia; onRead:
   const source = academyMediaSource(material.url);
   if (!source) return <p role="alert" className="academy-error">材料地址无效，请联系课程管理员重新发布。</p>;
   if (material.kind !== "image") {
-    return <a href={source} className="module-secondary" target="_blank" rel="noopener noreferrer" onClick={onRead}>
+    return <a href={source} className="module-secondary" target="_blank" rel="noopener noreferrer"
+      onClick={event => handleExternalAnchorClick(event, source, onRead)}>
       {material.kind === "document" ? "打开文档" : "打开学习链接"} ↗
     </a>;
   }
@@ -101,26 +105,30 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
     return (resumed || unfinished[0] || chapters[0]).id;
   });
   const chapter = chapters.find(ch => ch.id === chapterId) ?? chapters[0];
-  const [tab,setTab] = useState(overviewId);
+  const hasAssessments = chapters.some(ch => chapterAssessments(ch).length > 0);
+  const hasWorkSection = !villageCourse || hasAssessments || chapters.some(ch => Boolean(chapterRecord(ch)?.reflection));
+  const hasFeedbackSection = !villageCourse || hasAssessments;
+  const defaultTab = villageCourse && !course.summary?.trim() ? materialId : overviewId;
+  const [tab,setTab] = useState(defaultTab);
   const [noticeTarget, setNoticeTarget] = useState<{
     workId?: string; assessmentId?: string; chapterId?: string; revision?: string;
   } | null>(null);
   const chapterWorkOnly = tab === chapterWorkTab;
-  const workActive = tab === workId || chapterWorkOnly;
+  const workActive = hasWorkSection && (tab === workId || chapterWorkOnly);
   const [reading,setReading] = useState(false);
   useEffect(() => {
     const restore = () => {
       const url = new URL(window.location.href);
-      const selected = url.searchParams.get("studyTab") || overviewId;
+      const selected = url.searchParams.get("studyTab") || defaultTab;
       const params = url.searchParams;
       const assessmentId = params.get("studyAssessment");
       const work = params.get("studyWork");
       setNoticeTarget(workId !== assignmentsId ? null :
         selected === chapterWorkTab && assessmentId ? {assessmentId, chapterId:params.get("studyChapter") ?? "", revision:params.get("studyRevision") ?? ""} :
         selected === workId && work ? {workId:work} : null);
-      const available = [materialId, workId];
-      if (workId === assignmentsId) available.push(chapterWorkTab, feedbackId);
-      setTab(available.includes(selected) ? selected : selected === legacyReflectionId ? workId : overviewId);
+      const available = hasWorkSection ? [materialId, workId] : [materialId];
+      if (hasFeedbackSection) available.push(chapterWorkTab, feedbackId);
+      setTab(available.includes(selected) ? selected : selected === legacyReflectionId && hasWorkSection ? workId : defaultTab);
       setReading(false);
       const ch = url.searchParams.get("studyChapter");
       if(ch) setChapterId(ch);
@@ -128,7 +136,7 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
     restore();
     window.addEventListener("popstate",restore);
     return () => window.removeEventListener("popstate",restore);
-  }, [course.id, workId]);
+  }, [course.id, workId, defaultTab, hasWorkSection, hasFeedbackSection]);
   function showTab(id:string, target=id, ch=chapter.id, openReader=false) {
     setTab(id);
     setReading(openReader);
@@ -148,7 +156,7 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
   const isRead = (item: AcademyMedia) => item.kind === "video" ? completedVideos.has(item.id) : opened.has(item.id);
   const hasAssignedHomework = (ch: AcademyChapter) => !!course.chapterHomeworkIds?.includes(ch.id);
   const canOpenChapterWork = (ch: AcademyChapter, list: AcademyMedia[]) =>
-    !villageCourse && (chapterAssessments(ch).length > 0 || hasAssignedHomework(ch)) && list.every(isRead);
+    (chapterAssessments(ch).length > 0 || (!villageCourse && hasAssignedHomework(ch))) && list.every(isRead);
   function resumeItem(list: AcademyMedia[]) {
     const unread = list.filter(item => !isRead(item));
     const recent = recentlyWatched(unread.map(item => item.id), watches);
@@ -163,16 +171,11 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
   const current = items.find(item => item.id === selection.id) ?? items[0];
   const currentIndex = current ? items.indexOf(current) : -1;
   const following = items[currentIndex + 1];
-  const [drafts, setDrafts] = useState<Record<string,string>>({});
-  const text = drafts[chapter.id] ?? reflection?.text ?? "";
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
   const [favoriting, setFavoriting] = useState(false);
   const [favoriteError, setFavoriteError] = useState("");
   const [readError, setReadError] = useState<{id: string; message: string} | null>(null);
   const queued = useRef(new Set<string>());
   const queue = useRef<Promise<void>>(Promise.resolve());
-  const submitting = useRef(false);
   const refreshedVideo = useRef(new Set<string>());
 
   function recordOpen(materialId: string) {
@@ -180,8 +183,11 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
     queued.current.add(materialId);
     queue.current = queue.current.then(async () => {
       try {
-        await learn({ command: "readMaterial", id: course.id, revision: course.revision, materialId });
+        const updated = await learn({ command: "readMaterial", id: course.id, revision: course.revision, materialId });
         setReadError(previous => previous?.id === materialId ? null : previous);
+        if (updated?.completed && typeof window !== "undefined") {
+          window.dispatchEvent(new Event(homeworkNotificationEvent));
+        }
       } catch (e) {
         setReadError({ id: materialId, message: failureMessage(e) });
       } finally {
@@ -199,12 +205,12 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
     });
     if (snapshot.completed && !course.completedVideoIds?.includes(materialId) && !refreshedVideo.current.has(materialId)) {
       refreshedVideo.current.add(materialId);
-      void refresh();
+      void refresh().then(() => {
+        if (typeof window !== "undefined") window.dispatchEvent(new Event(homeworkNotificationEvent));
+      });
     }
   }, [course.completedVideoIds, refresh]);
 
-  const videoRemaining = items.filter(item => item.kind === "video" && !isRead(item)).length;
-  const otherRemaining = items.filter(item => item.kind !== "video" && !isRead(item)).length;
   const assessments = chapterAssessments(chapter);
   const expectedAssessment = noticeTarget?.assessmentId;
   const visibleAssessments = expectedAssessment ? assessments.filter(item => item.id === expectedAssessment
@@ -219,24 +225,6 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
     const answer = submittedWork(record, item.id);
     return !answer || answer.status === "returned";
   });
-  const allowed = villageCourse && !reflection && items.every(isRead) && remainingAssignments === 0;
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (submitting.current || !allowed || !text.trim()) return;
-    submitting.current = true;
-    setSaving(true);
-    setError("");
-    try {
-      await learn({ command: "reflection", id: course.id, revision: course.revision, chapterId: chapter.id, text: text.trim() });
-      await refresh();
-    } catch (e) {
-      setError(failureMessage(e));
-    } finally {
-      submitting.current = false;
-      setSaving(false);
-    }
-  }
 
   async function favoriteCourse() {
     if (favoriting) return;
@@ -248,7 +236,8 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
   }
 
   const materialSection = { id: "academy-course-materials", label: "课程目录" };
-  const workSection = { id: workId, label: villageCourse ? "课后作业与心得" : "课后作业" };
+  const workSection = { id: workId, label: "课后作业" };
+  const sectionLinks = [...(hasWorkSection ? [materialSection, workSection] : [materialSection]), ...(hasFeedbackSection ? [{ id: feedbackId, label: "作业反馈" }] : [])];
   const nextMaterial = resumeItem(items);
   const nextInReader = following ?? (!villageCourse && nextMaterial?.id !== current?.id ? nextMaterial : undefined);
   const previewVideo = items.find(item => item.kind === "video" && !isRead(item)) ?? items.find(item => item.kind === "video");
@@ -265,17 +254,18 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
   const liveMaterialPercent = academyMaterialProgressPercent(materials, course.openedMaterialIds ?? [], watches);
   const learningPercent = Math.max(course.progress, academyOverallPercent(materials.length, liveMaterialPercent, chapters, chapterStates, !!villageCourse));
   const overallPercent = course.completed ? 100 : villageCourse ? learningPercent : Math.min(99, learningPercent);
-  const writing = villageCourse && !reflection && !nextMaterial;
   const assessmentDue = items.every(isRead) && remainingAssignments > 0;
   const outstandingHomework = !villageCourse && course.completionStatus === "assignments";
-  const actionLabel = outstandingHomework ? "查看待完成作业" : assessmentDue ? (needsSubmission ? "完成课后作业" : "查看审核进度") : writing ? "写章节心得"
+  const actionLabel = outstandingHomework ? "查看待完成作业" : assessmentDue ? (needsSubmission ? "完成课后作业" : "查看审核进度")
     : isChapterDone(chapter) ? "回顾章节" : overallPercent > 0 || readCount || course.seconds || (videoLearning?.watchedSeconds ?? 0) > 0 ? "继续学习" : "开始学习";
+  const launchMaterial = !(assessmentDue || outstandingHomework || !items.length)
+    ? (current && !isRead(current) ? current : nextMaterial ?? items[0]) : undefined;
+  const launchHref = directMaterialHref(launchMaterial);
   function selectChapter(ch: AcademyChapter, material?: AcademyMedia) {
     setChapterId(ch.id);
     setExpanded(previous => previous.has(ch.id) ? previous : new Set([...previous, ch.id]));
     const list = sectionMaterials(ch.sections.flatMap(sec=>sec.materialIds));
     setSelection({id:(material ?? resumeItem(list) ?? list[0])?.id, play:false, request:0});
-    setError("");
   }
   function openMaterial(material: AcademyMedia, startVideo = false, ch=chapter.id) {
     const play = startVideo && material.kind === "video";
@@ -302,20 +292,28 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
     });
   }
   function startLearning() {
-    if (writing || assessmentDue || outstandingHomework || !items.length) {
-      showTab(workId);
-    } else {
-      openMaterial(current && !isRead(current) ? current : nextMaterial ?? items[0], true);
+    if (assessmentDue || outstandingHomework || !items.length) {
+      if (hasWorkSection) showTab(workId);
+    } else if (launchMaterial && launchHref) {
+      recordOpen(launchMaterial.id);
+      setSelection(previous => ({ id: launchMaterial.id, play: false, request: previous.request }));
+      showTab(materialId, materialId, chapter.id, false);
+    } else if (launchMaterial) {
+      openMaterial(launchMaterial, true);
     }
   }
 
   return <AcademyStudyLayout villageCourse={villageCourse} course={course} overallPercent={overallPercent} completedMaterialCount={readCount} videoLearning={videoLearning}
     onClose={onClose} favoriteBusy={favoriteBusy || favoriting} favoriteError={favoriteError}
-    onFavorite={() => void favoriteCourse()} actionLabel={actionLabel} onStart={startLearning}
+    onFavorite={() => void favoriteCourse()} actionLabel={actionLabel} launchHref={launchHref} onStart={startLearning}
     onPreviewVideo={featuredVideo ? () => openMaterial(featuredVideo, true) : undefined}
-    tab={chapterWorkOnly ? workId : tab} onTab={id=>showTab(id)} sectionLinks={[materialSection, workSection, ...(!villageCourse ? [{id:feedbackId,label:"作业反馈"}] : [])]}>
-      {!villageCourse && tab === feedbackId && <section role="tabpanel" aria-labelledby={"go-"+feedbackId} id={feedbackId} className="academy-study-section" tabIndex={-1}>
-        <AcademyAssignmentFeedback key={course.id} courseId={course.id} />
+    tab={chapterWorkOnly ? workId : tab} onTab={id=>showTab(id)} sectionLinks={sectionLinks}>
+      {hasFeedbackSection && tab === feedbackId && <section role="tabpanel" aria-labelledby={"go-"+feedbackId} id={feedbackId} className="academy-study-section" tabIndex={-1}>
+        <AcademyAssignmentFeedback key={course.id} courseId={course.id} villageCourse={villageCourse} onSynced={() => {
+          void refresh().then(() => {
+            if (typeof window !== "undefined") window.dispatchEvent(new Event(homeworkNotificationEvent));
+          });
+        }} />
       </section>}
       <section role="tabpanel" aria-labelledby={"go-"+materialId} hidden={tab !== materialId} id={materialSection.id} className="academy-study-section" tabIndex={-1}>
         {!reading && <><div className="academy-study-bar">
@@ -345,20 +343,29 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
                     const selected = ch.id === chapter.id && item.id === current?.id;
                     const read = isRead(item);
                     const watch = watches[item.id];
-                    return <button type="button" key={item.id} className="study-material-row" aria-current={selected ? "true" : undefined}
-                      onClick={() => { if (ch.id !== chapter.id) selectChapter(ch, item); openMaterial(item,false,ch.id); }}>
+                    const href = directMaterialHref(item);
+                    const rowContent = <>
                       <span className="study-material-kind">{taskNumber(list.indexOf(item) + 1)}</span>
                       <span className="study-material-title"><strong>{taskName(item)}</strong><small>{taskMaterialType(item)} · {item.title}</small></span>
                       {selected && <span className="study-material-current">当前</span>}
                       <span className="study-material-state" data-read={read}>{read ? "已学完"
                         : watch?.watchedSeconds > 0 ? `已看 ${academyVideoProgressPercent(watch)}%` : "待学习"}</span>
-                    </button>;
+                    </>;
+                    return href
+                      ? <a key={item.id} href={href} target="_blank" rel="noopener noreferrer" className="study-material-row" aria-current={selected ? "true" : undefined}
+                          onClick={event => handleExternalAnchorClick(event, href, () => {
+                            if (ch.id !== chapter.id) selectChapter(ch, item);
+                            else setSelection(previous => ({ id: item.id, play: false, request: previous.request }));
+                            recordOpen(item.id);
+                          })}>{rowContent}</a>
+                      : <button type="button" key={item.id} className="study-material-row" aria-current={selected ? "true" : undefined}
+                          onClick={() => { if (ch.id !== chapter.id) selectChapter(ch, item); openMaterial(item,false,ch.id); }}>{rowContent}</button>;
                   })}
                 </div>)}
-                {villageCourse && <button className="study-chapter-assessment" type="button" onClick={() => {
+                {villageCourse && chapterAssessments(ch).length > 0 && <button className="study-chapter-assessment" type="button" onClick={() => {
                   if (chapter.id !== ch.id) selectChapter(ch);
                   showTab(workId,workId,ch.id);
-                }}>{chapterAssessments(ch).length ? "课后作业与心得" : "章节心得"} <span aria-hidden="true">→</span></button>}
+                }}>课后作业 <span aria-hidden="true">→</span></button>}
               </div>
               {canOpenChapterWork(ch, list) && <div className="study-chapter-footer">
                 <button type="button" className="study-work-action" onClick={() => openChapterHomework(ch)}>去完成本章作业 <span aria-hidden="true">→</span></button>
@@ -368,11 +375,16 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
         </nav></>}
         {tab === materialId && reading && current && <div className="academy-study-material" id="academy-active-material" tabIndex={-1} key={current.id}>
           <p className="study-player-breadcrumb">第 {chapters.indexOf(chapter) + 1} 章 · {chapter.title} · {taskNumber(currentIndex + 1)}（共 {items.length} 个任务）</p>
-          <h3>{taskName(current)}</h3><p>{taskMaterialType(current)} · {current.title}</p>
+          <h3>{directMaterialHref(current) && !current.url.startsWith("/")
+            ? <a href={directMaterialHref(current)} target="_blank" rel="noopener noreferrer" className="study-material-heading-link"
+                onClick={event => handleExternalAnchorClick(event, directMaterialHref(current), () => recordOpen(current.id))}>
+                {taskName(current)}
+              </a>
+            : taskName(current)}</h3><p>{taskMaterialType(current)} · {current.title}</p>
           {current.kind === "video"
             ? <AcademyTrackedVideo villageCourse={villageCourse} courseId={course.id} revision={course.revision} material={current} overallPercent={overallPercent}
                 playRequest={selection.play && selection.id === current.id ? selection.request : 0} onProgress={onWatchProgress} />
-            : (current.kind === "link" || current.kind === "document") && /^https?:\/\//i.test(current.url) && academyMediaSource(current.url)
+            : (current.kind === "link" || current.kind === "document") && !current.url.startsWith("/") && academyMediaSource(current.url)
             ? <ExternalLinkStudy key={course.id+":"+course.revision+":"+current.id}
                 target={{scope:villageCourse ? "village" : "academy",courseId:course.id,revision:course.revision,materialId:current.id}}
                 href={academyMediaSource(current.url)!} label={current.kind === "document" ? "打开文档" : "打开学习链接"}
@@ -381,10 +393,16 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
           <div className="study-material-navigation">
             <LearnerBack onClick={() => showTab(materialId)}>返回课程目录</LearnerBack>
             {canOpenChapterWork(chapter, items) ? <button type="button" className="study-work-action" onClick={() => openChapterHomework(chapter)}>去完成本章作业 <span aria-hidden="true">→</span></button>
-            : (nextInReader || villageCourse) && <button type="button" className="study-material-next" onClick={() => {
+            : nextInReader && directMaterialHref(nextInReader) ? <a href={directMaterialHref(nextInReader)} target="_blank" rel="noopener noreferrer" className="study-material-next" onClick={event => handleExternalAnchorClick(event, directMaterialHref(nextInReader), () => {
+              recordOpen(nextInReader.id);
+              openMaterial(nextInReader);
+            })}>
+              {`下一任务 · ${taskName(nextInReader)}`} <span aria-hidden="true">→</span>
+            </a>
+            : (nextInReader || (villageCourse && assessments.length > 0)) && <button type="button" className="study-material-next" onClick={() => {
               if (nextInReader) openMaterial(nextInReader); else showTab(workId);
             }}>
-              {nextInReader ? `下一任务 · ${taskName(nextInReader)}` : assessments.length ? "课后作业与心得" : "本章学习心得"} <span aria-hidden="true">→</span>
+              {nextInReader ? `下一任务 · ${taskName(nextInReader)}` : "课后作业"} <span aria-hidden="true">→</span>
             </button>}
           </div>
         </div>}
@@ -392,7 +410,7 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
           <button type="button" className="module-secondary" onClick={() => recordOpen(readError.id)}>重试记录</button>
         </p>}
       </section>
-      <section role="tabpanel" aria-labelledby={"go-"+workId} hidden={!workActive} id={workSection.id} className="academy-study-section academy-study-reflection" tabIndex={-1}>
+      {hasWorkSection && <section role="tabpanel" aria-labelledby={"go-"+workId} hidden={!workActive} id={workSection.id} className="academy-study-section academy-study-reflection" tabIndex={-1}>
         {!villageCourse && workActive && !chapterWorkOnly && <AcademyHomework courseId={course.id} targetWorkId={noticeTarget?.workId} onProgress={() => void refresh()} />}
         {expectedAssessment && !visibleAssessments.length && <p role="status">这条通知对应的作业记录已不可查看。</p>}
         {!noticeTarget && chapters.length>1 && (villageCourse || chapterWorkOnly || chapters.some(ch => chapterAssessments(ch).length > 0)) && <label className="study-reflection-chapter">选择章节 <select value={chapter.id} onChange={e=>{
@@ -419,26 +437,10 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
         {!villageCourse && chapterWorkOnly && !noticeTarget && hasAssignedHomework(chapter) && <div id={assignedHomeworkAnchor} tabIndex={-1} role="group" aria-label={chapter.title + "课后作业"}>
           <AcademyHomework courseId={course.id} chapterId={chapter.id} onProgress={() => void refresh()} />
         </div>}
-        {villageCourse && <><div className="academy-study-bar"><h2>{chapter.title} · 章节心得</h2></div>
-        {reflection ? <SubmittedReflection reflection={reflection} /> : <form onSubmit={submit}>
-          <label className="module-field"><span>结合本章内容，写下你的理解和实际应用。</span>
-            <textarea rows={5} maxLength={8000} required value={text} disabled={saving || !allowed}
-              onChange={event => { const value=event.target.value; setDrafts(previous=>({...previous,[chapter.id]:value})); }} />
-          </label>
-          <div className="academy-study-submit">
-            {videoRemaining > 0 || otherRemaining > 0 || remainingAssignments > 0 ? <small>
-              {videoRemaining > 0 && `还有 ${videoRemaining} 份视频需要看完。`}
-              {otherRemaining > 0 && `还有 ${otherRemaining} 份材料需要打开。`}
-              {remainingAssignments > 0 && `请先提交本章剩余的 ${remainingAssignments} 份作业。`}
-            </small> : <small>{text.length} / 8000</small>}
-            <button type="submit" className="module-primary" disabled={saving || !allowed || !text.trim()}>
-              {saving ? "正在保存…" : "提交本章心得"}
-            </button>
-          </div>
-        </form>}</>}
-        {error && <p className="academy-error" role="alert">{error}</p>}
+        {villageCourse && reflection && <><div className="academy-study-bar"><h2>{chapter.title} · 章节心得</h2></div>
+        <SubmittedReflection reflection={reflection} /></>}
         {villageCourse && isChapterDone(chapter) && chapters[chapters.indexOf(chapter)+1] && <button type="button" className="module-primary"
           onClick={()=>{const next=chapters[chapters.indexOf(chapter)+1];selectChapter(next);showTab(materialId,materialId,next.id);}}>学习下一章 →</button>}
-      </section>
+      </section>}
   </AcademyStudyLayout>;
 }

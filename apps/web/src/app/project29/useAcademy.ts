@@ -66,7 +66,7 @@ type CourseScope = "academy" | "village";
 export async function academyRequest<T>(body?: Record<string, unknown>, signal?: AbortSignal, scope: CourseScope = "academy"): Promise<T> {
   const response = await fetch(scope === "village" ? "/api/learner/village/courses" : "/api/learner/academy", {
     credentials: "same-origin", cache: "no-store", signal,
-    keepalive: body?.command === "progress",
+    keepalive: body?.command === "progress" || body?.command === "readMaterial",
     ...(body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
   });
   const data = await response.json().catch(() => null);

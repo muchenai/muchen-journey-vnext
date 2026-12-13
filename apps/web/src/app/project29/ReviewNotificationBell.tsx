@@ -2,9 +2,45 @@
 
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { markAllLearnerNotificationsRead, markLearnerNotificationRead } from "../actions";
-import { homeworkNotificationEvent, learnerNotificationHref, notificationStatus, type LearnerNotification, type LearnerNotificationPage } from "@/lib/learner-notifications";
+import {
+  homeworkNotificationEvent,
+  learnerNotificationHref,
+  notificationStatus,
+  xpArrivalNotificationEvent,
+  type ExperienceNotification,
+  type LearnerNotification,
+  type LearnerNotificationPage,
+} from "@/lib/learner-notifications";
 
-export function ReviewNotificationBell({ children }: { children: ReactNode }) {
+const xpArrivalStorageKey = "journey:xp-arrival-announced:v1";
+
+type ExperienceArrivalToast = {
+  count: number;
+  totalXp: number;
+  latest: ExperienceNotification;
+  singleItem: ExperienceNotification | null;
+};
+
+function readAnnouncedXpIds(): Set<string> {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const parsed = JSON.parse(window.sessionStorage.getItem(xpArrivalStorageKey) || "[]");
+    return new Set(Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveAnnouncedXpIds(ids: Set<string>) {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(xpArrivalStorageKey, JSON.stringify([...ids].slice(-50)));
+  } catch {
+    /* Ignore sessionStorage quota or privacy errors. */
+  }
+}
+
+export function ReviewNotificationBell({ children, active = true }: { children: ReactNode; active?: boolean }) {
   const panelId = useId();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -19,6 +55,7 @@ export function ReviewNotificationBell({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [arrivalToast, setArrivalToast] = useState<ExperienceArrivalToast | null>(null);
 
   const refresh = useCallback(async (after?: string) => {
     controller.current?.abort();
@@ -66,7 +103,7 @@ export function ReviewNotificationBell({ children }: { children: ReactNode }) {
   useEffect(() => {
     const check = () => { if (!document.hidden && !writing.current) void refresh(); };
     check();
-    const timer = window.setInterval(check, 30_000);
+    const timer = window.setInterval(check, 15_000);
     window.addEventListener("focus", check);
     window.addEventListener(homeworkNotificationEvent, check);
     document.addEventListener("visibilitychange", check);
@@ -77,6 +114,39 @@ export function ReviewNotificationBell({ children }: { children: ReactNode }) {
       document.removeEventListener("visibilitychange", check);
     };
   }, [refresh]);
+
+  useEffect(() => {
+    if (!active || !loaded) return;
+    const initialAnnounced = readAnnouncedXpIds();
+    const pendingXp = items.filter((item): item is ExperienceNotification =>
+      item.source === "EXPERIENCE" && !item.readAt && !initialAnnounced.has(item.id));
+    if (!pendingXp.length) return;
+    const timer = window.setTimeout(() => {
+      const currentAnnounced = readAnnouncedXpIds();
+      const incomingXp = pendingXp.filter(item => !currentAnnounced.has(item.id));
+      if (!incomingXp.length) return;
+      for (const item of incomingXp) currentAnnounced.add(item.id);
+      saveAnnouncedXpIds(currentAnnounced);
+      window.dispatchEvent(new Event(xpArrivalNotificationEvent));
+      const addedXp = incomingXp.reduce((sum, item) => sum + (item.awardedXp ?? 0), 0);
+      setArrivalToast(previous => {
+        const nextCount = (previous?.count ?? 0) + incomingXp.length;
+        return {
+          count: nextCount,
+          totalXp: (previous?.totalXp ?? 0) + addedXp,
+          latest: incomingXp[0],
+          singleItem: nextCount === 1 ? incomingXp[0] : null,
+        };
+      });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [active, loaded, items]);
+
+  useEffect(() => {
+    if (!arrivalToast) return;
+    const timer = window.setTimeout(() => setArrivalToast(null), 12_000);
+    return () => window.clearTimeout(timer);
+  }, [arrivalToast]);
 
   useEffect(() => {
     if (!open) return;
@@ -112,10 +182,31 @@ export function ReviewNotificationBell({ children }: { children: ReactNode }) {
     <button className="review-notification-trigger" ref={trigger} type="button"
       aria-label={unread ? `查看通知，${unread}条未读` : "查看通知"}
       aria-expanded={open} aria-controls={panelId}
-      onClick={() => { setOpen(value => !value); if (!open && !writing.current) void refresh(); }}>
+      onClick={() => { setArrivalToast(null); setOpen(value => !value); if (!open && !writing.current) void refresh(); }}>
       {children}
       {unread > 0 && <span className="review-notification-count">{unread > 99 ? "99+" : unread}</span>}
     </button>
+    {!open && arrivalToast && <div className="review-notification-toast" role="status" aria-live="polite">
+      <div className="review-notification-toast-head">
+        <strong>经验到账通知</strong>
+        <button type="button" className="review-notification-toast-close" aria-label="关闭经验到账提醒"
+          onClick={() => setArrivalToast(null)}>×</button>
+      </div>
+      <p className="review-notification-toast-body">
+        {arrivalToast.count === 1
+          ? `你收到 +${arrivalToast.totalXp.toLocaleString("zh-CN")} 经验${arrivalToast.latest.batch || arrivalToast.latest.taskTitle ? `（${[arrivalToast.latest.batch, arrivalToast.latest.taskTitle].filter(Boolean).join(" · ")}）` : ""}`
+          : `你收到 ${arrivalToast.count} 笔经验发放，共 +${arrivalToast.totalXp.toLocaleString("zh-CN")} 经验`}
+      </p>
+      <div className="review-notification-toast-actions">
+        <button type="button" disabled={busy} onClick={() => {
+          const single = arrivalToast.singleItem;
+          const targetHref = learnerNotificationHref(arrivalToast.latest);
+          setArrivalToast(null);
+          if (single) void mark(single, true);
+          else window.location.assign(targetHref);
+        }}>查看成长明细 →</button>
+      </div>
+    </div>}
     {open && <ReviewNotificationPanel panelId={panelId} unread={unread} busy={busy} loading={loading}
       loaded={loaded} error={error} items={items} cursor={cursor} mark={mark} refresh={refresh} />}
   </div>;
@@ -140,10 +231,12 @@ export function ReviewNotificationPanel({ panelId, unread, busy, loading, loaded
           <button className="review-notification-link" type="button" disabled={busy} onClick={() => void mark(item, true)}>
             {!item.readAt && <span className="review-notification-dot" aria-label="未读" />}
             {item.source === "ACADEMY" && <span className="review-notification-course">{item.courseTitle}</span>}
+            {item.source === "EXPERIENCE" && <span className="review-notification-course">{item.kind === "COURSE_XP" ? (item.batch || "课程完课奖励") : item.batch ? `经验发放 · ${item.batch}` : "经验发放"}</span>}
             <strong>{item.taskTitle}</strong>
-            <span className="review-notification-result" data-decision={item.source === "ACADEMY" ? item.eventType : item.decision}>
+            <span className="review-notification-result" data-decision={item.source === "ACADEMY" || item.source === "EXPERIENCE" ? item.eventType : item.decision}>
               {notificationStatus(item)}</span>
             {item.source === "ACADEMY" && item.feedback && <span className="review-notification-feedback">老师反馈 · {item.feedback}</span>}
+            {item.source === "EXPERIENCE" && item.issuerName && <span className="review-notification-feedback">{item.kind === "COURSE_XP" ? "审核发放" : "发放人"} · {item.issuerName}</span>}
             <time dateTime={item.reviewedAt}>{new Date(item.reviewedAt).toLocaleString("zh-CN", { hour12: false })}</time>
           </button>
           {!item.readAt && <button className="review-notification-read" type="button" disabled={busy}

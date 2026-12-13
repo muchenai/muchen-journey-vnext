@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { handleExplorationExternalLinkClick } from "./explorationTaskState";
 import type { VillageTask } from "./useVillageTasks";
 
 type LearningMaterial = VillageTask["materials"][number];
@@ -72,7 +73,7 @@ export function ExplorationLearningMaterial({ taskId, index, material, group = "
       </> : video ? <>
         <div className="ex-material-image-heading"><strong>{name}</strong><a href={downloadUrl} download onClick={() => void markOpened()}>下载视频 ↓</a></div>
         {failed ? <div className="ex-material-image-fallback" role="status"><p>视频暂时无法播放，请下载后使用本地播放器观看。</p><a href={downloadUrl} download onClick={() => void markOpened()}>下载视频 ↓</a></div> : <video poster={material.poster || undefined} className="ex-material-video" src={`${downloadUrl}&inline=1`} controls playsInline preload="metadata" onPlay={() => void markOpened()} onError={() => setFailed(true)}>当前浏览器不支持播放这份视频，请下载后观看。</video>}
-      </> : file ? <a href={downloadUrl} download onClick={() => void markOpened()}>{name}<span>下载文件 ↓</span></a> : url ? <a href={url} target="_blank" rel="noopener noreferrer" onClick={() => void markOpened()}>{name}<span>打开阅读 ↗</span></a> : <strong>{name}</strong>}
+      </> : file ? <a href={downloadUrl} download onClick={() => void markOpened()}>{name}<span>下载文件 ↓</span></a> : url ? <a href={url} target="_blank" rel="noopener noreferrer" onClick={event => handleExplorationExternalLinkClick(event, url, () => void markOpened())}>{name}<span>打开阅读 ↗</span></a> : <strong>{name}</strong>}
       {material.text && !file && <p>{material.text}</p>}
       {onOpened && !file && !url && material.text && <button type="button" className="ex-material-mark" disabled={opened || recording} onClick={() => void markOpened()}>{opened ? "已确认阅读" : recording ? "正在保存…" : "我已阅读这份材料"}</button>}
       {onOpened && <div className="ex-material-read-state" data-opened={opened} aria-live="polite">{recordError && !opened ? <><span>打开记录暂未保存。</span><button type="button" disabled={recording} onClick={() => void markOpened()}>重试记录</button></> : recording ? "正在保存打开记录…" : opened ? "✓ 已打开" : "尚未打开"}</div>}

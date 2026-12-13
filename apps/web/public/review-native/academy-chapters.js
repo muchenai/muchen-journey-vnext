@@ -1,8 +1,8 @@
 import { escapeHtml as e } from './core.js?v=20261030-member-action-spacing';
 import { taskAction, taskNumber, taskMaterialType } from './academy-task-label.js?v=20261126-task-delivery';
-import { kindLabel } from './academy-workspace-views.js?v=20261202-chapter-settings-entry';
+import { kindLabel } from './academy-workspace-views.js?v=20261213-learner-roster';
 
-import { assignmentMaterials } from './assignment-materials.js';
+import { assignmentMaterials } from './assignment-materials.js?v=20261211-named-brief-links';
 
 const newSection = title => ({id:crypto.randomUUID(), title, materialIds:[]});
 const chapterSection = () => ({...newSection('整章材料'), chapterLevel:true});
@@ -60,11 +60,25 @@ const moveButtons = (kind, index, count, label) =>
 
 
 
+function materialHref(item) {
+  if (!item?.url) return '';
+  try {
+    const base = typeof location === 'undefined' ? 'http://localhost' : location.origin;
+    const u = new URL(item.url, base);
+    if ((u.protocol === 'http:' || u.protocol === 'https:') && !u.username && !u.password) {
+      return /^https?:\/\//i.test(item.url) ? u.href : u.pathname + u.search + u.hash;
+    }
+  } catch {}
+  return '';
+}
+
 function mediaList(section, materials, offset) {
   return section.materialIds.map((id, index, ids) => {
     const item = materials.get(id);
     if (!item) return '';
     const title = item.title || item.name || kindLabel(item.kind);
+    const href = item.kind === 'video' ? '' : materialHref(item);
+    const openLink = href ? `<a class="series-text" href="${e(href)}" target="_blank" rel="noopener noreferrer" aria-label="打开${e(title)}">打开 ↗</a>` : '';
     const seconds = Math.ceil(Number(item.durationSeconds));
     const time = item.kind === 'video' && seconds > 0 ?
       `<span class="series-duration">${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}</span>` : '';
@@ -72,29 +86,20 @@ function mediaList(section, materials, offset) {
       <span class="series-ordinal">${taskNumber(offset + index + 1)}</span>
       <span class="series-kind ${item.kind === 'video' ? 'is-video' : ''}">${e(taskMaterialType(item))}</span>
       <label class="series-media-title series-task-field"><input type="text" data-task-name="${e(id)}" maxlength="150" aria-label="${taskNumber(offset + index + 1)}名称" placeholder="${e(taskAction(item.kind))}" value="${e(item.taskTitle || '')}"><small>${e(title)}</small></label>${time}
-      <span class="series-media-actions">${moveButtons('material', index, ids.length, title)}
+      <span class="series-media-actions">${openLink}${moveButtons('material', index, ids.length, title)}
       <button class="series-text" type="button" data-aw-remove="${e(id)}" aria-label="移除${e(title)}">移除</button></span></li>`;
   }).join('');
 }
 
-function assessmentFields(chapter, materials, editor) {
-  const {scope} = editor;
+function assessmentFields(chapter) {
   const tasks = chapterAssignments(chapter);
-  const videos = scope === 'village'
-    ? chapter.sections.flatMap(s=>s.materialIds).map(id=>materials.get(id)).filter(m=>m?.kind === 'video') : [];
-  const missing = videos.filter(video=>!tasks.some(task=>task.materialId === video.id));
   return `<details class="aw-assessments series-assessments" ${tasks.length ? 'open' : ''}>
     <summary>课后作业与考试（${tasks.length} 项）</summary>
     ${tasks.map((task,i)=>`<fieldset data-assessment="${e(task.id)}"><legend>作业 ${i+1}</legend>
       <label class="ac-field"><span>题目与提交要求</span><textarea data-assessment-prompt rows="2" maxlength="4000">${e(task.prompt)}</textarea></label>
-      ${scope === 'academy' ? `<label class="ac-field"><span>关联飞书套题</span><input data-assessment-quiz maxlength="240" value="${e(task.feishuQuizSet || '')}" placeholder="填写成绩记录表中完整的套题名称"><small>填写后自动同步飞书结果，无需学员在平台重复提交；留空使用原有提交方式。</small></label>` : ''}
-      ${scope === 'academy' ? assignmentMaterials() : ''}
-      ${videos.length ? `<label class="ac-field"><span>关联视频</span><select data-assessment-video>
-        <option value="">整章</option>${videos.map(video=>`<option value="${e(video.id)}" ${task.materialId === video.id ? 'selected' : ''}>${e(video.title)}</option>`).join('')}</select></label>` : ''}
-      ${scope === 'village' ? `<label class="ac-field"><span>首次提交奖励经验</span><input data-assessment-xp type="number" step="1" min="0" max="1000000" value="${e(String(task.xp ?? 0))}"></label>` : ''}
+      ${assignmentMaterials()}
       <button type="button" class="series-text" data-series-action="remove-assessment" aria-label="移除作业 ${i+1}">移除作业</button></fieldset>`).join('')}
     <button type="button" class="ac-btn ac-btn-secondary" data-series-action="add-assessment" ${tasks.length >= 40 ? 'disabled' : ''}>添加作业</button>
-    ${videos.length ? `<button type="button" class="ac-btn ac-btn-secondary" data-series-action="video-assessments" ${!missing.length || tasks.length >= 40 ? 'disabled' : ''}>按视频补齐作业</button>` : ''}
     </details>`;
 }
 
@@ -136,7 +141,7 @@ function renderChapter(chapter, index, chapters, selectedChapter, selectedSectio
     <div class="series-chapter-body">${sections}
       ${active ? `<div class="series-chapter-tools">${!isChapterSection(chapter, selectedSection) ? '<button type="button" class="series-text" data-series-action="select-direct">编辑章内材料</button>' : ''}<button type="button" class="series-text" data-series-action="add-section">添加小节</button>
         ${chapters.length > 1 && removableChapter(chapter) ? '<button type="button" class="series-text" data-series-action="remove-chapter">删除空章节</button>' : ''}
-      </div>${assessmentFields(chapter, materials, editor)}` : ''}</div></article>`;
+      </div>${assessmentFields(chapter)}` : ''}</div></article>`;
 }
 
 export function structureFields(editor, uploadHtml = '') {
@@ -157,14 +162,6 @@ export function captureStructure(editor, form) {
     const task = chapter.assessments.find(item => item.id === field.dataset.assessment);
     if (!task) continue;
     task.prompt = field.querySelector('[data-assessment-prompt]').value;
-    if (editor.scope === 'academy') task.feishuQuizSet = field.querySelector('[data-assessment-quiz]')?.value.trim() || '';
-    if (editor.scope === 'village') {
-      const xp = field.querySelector('[data-assessment-xp]').value;
-      task.xp = xp === '' ? null : Number(xp);
-      const video = field.querySelector('[data-assessment-video]')?.value;
-      if (video) task.materialId = video;
-      else delete task.materialId;
-    }
   }
 }
 
@@ -192,25 +189,13 @@ export function bindStructure(editor, form, refresh) {
     switch (action) {
       case 'add-assessment':
         if (chapter.assessments.length >= 40) return;
-        chapter.assessments.push({id:crypto.randomUUID(),prompt:'',...(editor.scope === 'village' ? {xp:0} : {})});
+        chapter.assessments.push({id:crypto.randomUUID(),prompt:''});
         focus = `[data-assessment="${chapter.assessments.at(-1).id}"] [data-assessment-prompt]`;
         break;
       case 'remove-assessment':
         chapter.assessments = chapter.assessments.filter(item=>item.id !== control.closest('[data-assessment]').dataset.assessment);
         focus = '[data-series-action="add-assessment"]';
         break;
-      case 'video-assessments': {
-        if (editor.scope !== 'village') return;
-        const byId = new Map(editor.course.materials.map(item=>[item.id,item]));
-        for (const id of chapter.sections.flatMap(s=>s.materialIds)) {
-          const video = byId.get(id);
-          if (video?.kind === 'video' && chapter.assessments.length < 40 && !chapter.assessments.some(task=>task.materialId === id)) {
-            chapter.assessments.push({id:crypto.randomUUID(),materialId:id,prompt:`结合《${video.title}》，提交一个实际应用案例。`,xp:0});
-          }
-        }
-        focus = '[data-assessment-prompt]';
-        break;
-      }
       case 'add-chapter': {
         const next = newChapter('未命名章节');
         chapters.push(next);

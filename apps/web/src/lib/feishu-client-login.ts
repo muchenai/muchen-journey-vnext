@@ -42,6 +42,32 @@ export function isFeishuClient(userAgent: string): boolean {
   return /\b(?:Lark|Feishu)\//i.test(userAgent);
 }
 
+export function openExternalUrl(rawHref?: string): boolean {
+  if (!rawHref || typeof window === "undefined") return false;
+  if (isFeishuClient(window.navigator?.userAgent ?? "")) {
+    try {
+      const parsed = new URL(rawHref);
+      if ((parsed.protocol === "https:" || parsed.protocol === "http:") && !parsed.username && !parsed.password) {
+        const host = parsed.hostname.toLowerCase();
+        if (!window.location?.origin || parsed.origin !== window.location.origin) {
+          const appLink = host === "applink.feishu.cn" || host === "applink.larksuite.com"
+            ? parsed.href
+            : `${host === "larksuite.com" || host.endsWith(".larksuite.com") ? "https://applink.larksuite.com" : "https://applink.feishu.cn"}/client/web_url/open?mode=window&url=${encodeURIComponent(parsed.href)}`;
+          window.location.assign(appLink);
+          return true;
+        }
+      }
+    } catch {
+      /* Fall back to standard browser window opening. */
+    }
+  }
+  const opened = window.open(rawHref, "_blank", "noopener,noreferrer");
+  if (!opened) {
+    window.location.assign(rawHref);
+  }
+  return true;
+}
+
 // A Feishu browser window is not necessarily an H5 application container.
 // Match the pinned SDK's desktop gate, including its legacy-client exception.
 export function isFeishuAppContainer(userAgent: string): boolean {

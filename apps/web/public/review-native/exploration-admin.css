@@ -19,5 +19,12 @@
 .exploration-task-choice .review-option p{margin-bottom:0;line-height:1.6}
 .exploration-task-file-intro{margin:0 0 18px;color:var(--text);font-size:13px;line-height:1.8}
 .exploration-assessment-link{margin-top:24px;padding-top:20px;border-top:1px solid var(--border)}
+.novice-completion-panel{margin-top:20px;padding-top:18px;border-top:1px solid var(--border)}
+.novice-completion-panel .form-grid{gap:14px}
+.novice-form-preview-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px;margin-top:6px}
+.novice-reading-summary{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:14px 16px;border:1px solid var(--border);border-radius:10px;background:var(--bg)}
+.novice-reading-summary div{display:grid;gap:4px;min-width:0;flex:1}
+.novice-reading-summary strong{font-size:13px;color:var(--ink)}
+.novice-reading-summary p{margin:0;font-size:12px;line-height:1.7;color:var(--text)}
 .exploration-config-restricted > #new-task{margin-top:20px}
 @media(max-width:760px){.exploration-task-choice .review-options{grid-template-columns:1fr}}

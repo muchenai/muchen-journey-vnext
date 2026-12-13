@@ -1,10 +1,10 @@
 import {canEditTask, taskAvailabilityError} from './task-publication-access.js?v=20261127-task-management';
-import { taskView, taskWrite, reviewView, detailView, reasonNames, reviewFeedbackError } from './native-model.js?v=20261208-dept-summary';
-import { applyDifficultyPreset, normalizeBadgeWeights } from './core.js?v=20261208-dept-summary';
+import { taskView, taskWrite, reviewView, detailView, reasonNames, reviewFeedbackError } from './native-model.js?v=20261213-novice-completion';
+import { applyDifficultyPreset, normalizeBadgeWeights } from './core.js?v=20261213-novice-completion';
 import { createAcademyApi } from './academy-api.js?v=20261105-sources';
 import { nextExplorationOrder, validExplorationOrder, isPinnedExplorationTask } from './exploration-order.js';
 import {validateTaskFieldLimits} from './task-field-limits.js?v=20261208-dept-summary';
-import {taskResourceLinks} from './exploration-completion.js?v=20261202-file-tasks-reviews';
+import {taskResourceLinks} from './exploration-completion.js?v=20261213-novice-completion';
 let activeStore;
 export async function request(body, reviewId) {
   const response = await fetch('/api/review-native' + (reviewId ? `?review=${encodeURIComponent(reviewId)}` : ''), {
@@ -30,7 +30,7 @@ export async function clearInviteSession() { await request({ command: 'logout' }
 const preferredCamp = () => new URLSearchParams(globalThis.location?.search || '').get('camp') === 'exploration' ? 'exploration' : 'novice';
 export function newDraft(requestedCamp) {
   const camp = requestedCamp === 'novice' || requestedCamp === 'exploration' ? requestedCamp : preferredCamp();
-  return applyDifficultyPreset({ id: crypto.randomUUID(), revision: 0, title: '', summary: '', camp, ...(camp==='exploration'?{order:nextExplorationOrder(activeStore?.data.tasks),completionMode:'learning',assessmentUrl:'',taskFiles:[]}:{}), domain: '产品开发', publishingDepartment: '', difficulty: '入门', badges: [{ id: 'product', weight: 100 }], materials: [], questions: [], rubric: [], rubricAttachments: [], reviewMode: 'manual', passScore: 60, status: 'draft', author: activeStore?.actor.name || '', participants: 0, completions: 0 });
+  return applyDifficultyPreset({ id: crypto.randomUUID(), revision: 0, title: '', summary: '', camp, ...(camp==='exploration'?{order:nextExplorationOrder(activeStore?.data.tasks),completionMode:'learning',assessmentUrl:'',taskFiles:[]}:{completionMode:'form',assessmentTitle:'',assessmentUrl:''}), domain: '产品开发', publishingDepartment: '', difficulty: '入门', badges: [{ id: 'product', weight: 100 }], materials: [], questions: [], rubric: [], rubricAttachments: [], reviewMode: 'manual', passScore: 60, status: 'draft', author: activeStore?.actor.name || '', participants: 0, completions: 0 });
 }
 export class ApiStore {
   reviewLeases = new Map();
@@ -63,6 +63,13 @@ export class ApiStore {
       store.data.draft.assessmentUrl ??= saved?.assessmentUrl ?? '';
       store.data.draft.taskFiles ??= saved?.taskFiles ?? [];
       if(!validExplorationOrder(store.data.draft.order))store.data.draft.order=saved?.order ?? nextExplorationOrder(store.data.tasks);
+    } else {
+      const saved=store.getTask(store.data.draft.id);
+      if(!saved && !store.data.draft.publication && !['form','learning'].includes(store.data.draft.completionMode)){
+        store.data.draft.completionMode='form';
+      }
+      store.data.draft.assessmentTitle ??= saved?.assessmentTitle ?? '';
+      store.data.draft.assessmentUrl ??= saved?.assessmentUrl ?? '';
     }
     return store;
   }

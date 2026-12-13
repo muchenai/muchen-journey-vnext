@@ -3,6 +3,7 @@ import { publicationReward } from './publish-content-type.js?v=20261126-task-del
 import {taskAction, taskNumber, taskMaterialType} from './academy-task-label.js?v=20261126-task-delivery';
 import { escapeHtml as e } from './core.js?v=20261030-member-action-spacing';
 import { memberIdentity } from './member-access.js?v=20261126-progress-profile';
+export { learnerRoster, bindLearnerRoster } from './learner-roster.js?v=20261213-learner-roster';
 
 const courseStates = { draft: '草稿', pending: '待审核', returned: '已退回', published: '已上架', unpublished: '已下架' };
 const studyStates = {completed:'已完成', learning:'学习中', not_started:'未学习'};
@@ -122,11 +123,6 @@ export function chapterReflections({ courseTitle, learnerName, chapters },scope=
   return `<p>${e(learnerName)} · ${e(courseTitle)}</p>${sections}`;
 }
 
-export function learnerRoster(data) {
-  const rows=data.learners.map(person=>`<tr><td>${e(person.memberProfile?.name || person.name)}</td></tr>`).join('');
-  return `<h2>学员名单</h2><div class="ac-modal-body">${rows ? table(['学员'],rows) : empty('暂无学员')}</div>`;
-}
-
 export function courseDetail(course,scope='academy') {
   const reward = publicationReward(scope,course.required);
   const labels=[...(scope==='village'?[['发布类型',course.required?'必修课程':'普通任务']]:[]),['发布人',course.author?.name],['预计学习时长',estimatedTime(course.minutes)],[reward.label,`${course.rewardXp ?? 20} 经验 / ${reward.unit}`],...(scope==='village'?[['课程内容范围',course.requiredTopic||'公司通用常识']]:[]),['标签',course.tags?.join('、')||'—']];
@@ -136,5 +132,14 @@ export function courseDetail(course,scope='academy') {
     try {const u=new URL(m.url,location.origin); if (['http:','https:'].includes(u.protocol) && !u.username && !u.password) href=u.href;} catch {}
     return `<li><strong>${taskNumber(index+1)} · ${e(m.taskTitle || taskAction(m.kind))}</strong> · ${e(taskMaterialType(m))} · ${href ? `<a href="${e(href)}" rel="noopener noreferrer" target="_blank">${e(m.title||m.name)}</a>` : e(m.title||m.name)}</li>`;
   }
-  return `<div class="ac-modal-heading"><h2>${e(course.title)}</h2></div><div class="ac-modal-body"><p>${e(course.summary)}</p><dl class="ac-detail-list">${labels.map(([k,v])=>`<div><dt>${k}</dt><dd>${e(v)}</dd></div>`).join('')}</dl><h3>课程目录</h3>${(course.chapters||[]).map((ch,i)=>`<p><strong>第 ${i+1} 章 · ${e(ch.title)}</strong></p><ol>${ch.sections.flatMap(sec=>sec.materialIds).map(id=>byId.get(id)).filter(Boolean).map(taskRow).join('')}</ol>${(ch.assessments ?? ['exam','homework'].filter(k=>ch[k]).map(k=>({prompt:ch[k],xp:k==='exam'?10:ch.homeworkXp}))).map((t,j)=>`<p>作业 ${j+1}${t.type==='reflection'?'（心得）':''} · ${e(t.prompt)}${scope==='village'?`（${e(String(t.xp))} 经验）`:''}</p>`).join('')}`).join('')}${course.chapters?.length?'':`<ul class="aw-detail-materials">${(course.materials||[]).map(taskRow).join('')}</ul>`}${course.returnReason?`<p class="ac-inline-error">退回原因 · ${e(course.returnReason)}</p>`:''}</div>`;
+  function assessmentRow(t, j) {
+    const xpSuffix = scope === 'village' && Number(t.xp) > 0 ? `（${e(String(t.xp))} 经验）` : '';
+    const promptPart = t.prompt ? ` · ${e(t.prompt)}` : '';
+    const linkParts = (t.links || []).filter(url => /^https?:\/\//i.test(url)).map(url =>
+      `<a href="${e(url)}" rel="noopener noreferrer" target="_blank">${e(t.linkTitles?.[url]?.trim() || url)}</a>`);
+    const fileParts = (t.files || []).map(file => e(file.name));
+    const resourcePart = [...linkParts, ...fileParts].length ? `（${[...linkParts, ...fileParts].join('、')}）` : '';
+    return `<p>作业 ${j+1}${t.type==='reflection'?'（心得）':''}${promptPart}${resourcePart}${xpSuffix}</p>`;
+  }
+  return `<div class="ac-modal-heading"><h2>${e(course.title)}</h2></div><div class="ac-modal-body"><p>${e(course.summary)}</p><dl class="ac-detail-list">${labels.map(([k,v])=>`<div><dt>${k}</dt><dd>${e(v)}</dd></div>`).join('')}</dl><h3>课程目录</h3>${(course.chapters||[]).map((ch,i)=>`<p><strong>第 ${i+1} 章 · ${e(ch.title)}</strong></p><ol>${ch.sections.flatMap(sec=>sec.materialIds).map(id=>byId.get(id)).filter(Boolean).map(taskRow).join('')}</ol>${(ch.assessments ?? ['exam','homework'].filter(k=>ch[k]).map(k=>({prompt:ch[k],xp:k==='exam'?10:ch.homeworkXp}))).map(assessmentRow).join('')}`).join('')}${course.chapters?.length?'':`<ul class="aw-detail-materials">${(course.materials||[]).map(taskRow).join('')}</ul>`}${course.returnReason?`<p class="ac-inline-error">退回原因 · ${e(course.returnReason)}</p>`:''}</div>`;
 }

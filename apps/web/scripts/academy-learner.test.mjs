@@ -61,11 +61,12 @@ test('chapter assessment totals support old exam and homework submissions and mu
   const first = { exam:submitted, reflection };
   assert.equal(model.chapterCompleted(chapter, first, learned), false);
   assert.equal(model.academyOverallPercent(1, 100, [chapter], { chapter:first }), 66);
-  assert.equal(model.academyOverallPercent(1, 100, [chapter], { chapter:first }, true), 75);
+  assert.equal(model.academyOverallPercent(1, 100, [chapter], { chapter:first }, true), 66);
   const passed = { exam:submitted, assessments:{second:submitted} };
   assert.ok(model.chapterCompleted(chapter, passed, learned));
   assert.equal(model.chapterCompleted(chapter, passed, new Set()), false);
-  assert.equal(model.chapterCompleted(chapter, passed, learned, true), false);
+  assert.equal(model.chapterCompleted(chapter, passed, learned, true), true);
+  assert.equal(model.academyOverallPercent(1, 100, [chapter], { chapter:passed }, true), 100);
   for(const status of ['submitted','returned','sync_pending'])
     assert.equal(model.chapterCompleted(chapter, {...passed, assessments:{second:{...submitted,status}}}, learned), false);
 });
@@ -89,6 +90,7 @@ test('directory and reading actions follow all material kinds and open only the 
     './AcademyStudyLayout':{AcademyStudyLayout:() => null, goToSection:id => { focus = id; }},
     './AcademyTrackedVideo':{AcademyTrackedVideo:() => null}, './LearnerBack':{LearnerBack:() => null},
     './CourseworkSubmission':{CourseworkSubmission:CourseWork}, './AcademyHomework':{AcademyHomework:IndependentWork},
+    './AcademyAssignmentFeedback':{AcademyAssignmentFeedback:() => null},
     './ExternalLinkStudy':{ExternalLinkStudy:() => null},
   }, { window:{location, history:{pushState(_state,_title,url){location.href=url.href;}}}, requestAnimationFrame:fn => fn() });
   const materials = ['video','image','document','link'].map(kind => ({id:kind,kind,title:kind,url:'https://example.com/task'}));
@@ -150,7 +152,9 @@ test('academy homework reports both review stages and village keeps its reflecti
   const coursework = load('app/project29/CourseworkSubmission.tsx', {...formDeps,'@/lib/academy-chapters':model,'./HomeworkComposer':composer});
   const page = load('app/project29/AcademyStudyPage.tsx', {
     react:React,'react/jsx-runtime':jsx,'@/lib/academy-learning-media':media,'@/lib/academy-chapters':model,
+    '../../../public/review-native/academy-task-label.js':taskLabels,
     './CourseworkSubmission':coursework,'./AcademyStudyLayout':{AcademyStudyLayout:({children}) => children},
+    './AcademyAssignmentFeedback':{AcademyAssignmentFeedback:() => null},
   });
   const course = {id, revision:1, chapters:[{id:'ch',title:'视频练习',sections:[],
     assessments:[{id:'first',prompt:'提交报告',xp:5},{id:'second',prompt:'提交演示',xp:15}]}],
@@ -160,20 +164,18 @@ test('academy homework reports both review stages and village keeps its reflecti
     } } } } };
   const html = renderToStaticMarkup(React.createElement(page.AcademyStudyPage, {course}));
   assert.match(html, /提交演示/);
-  assert.doesNotMatch(html, /章节心得|提交本章心得|写章节心得/);
+  assert.doesNotMatch(html, /章节心得|提交本章心得|写章节心得|输入作业内容或粘贴链接|关联套题/);
   assert.match(html, /href="https:\/\/docs\.example\.com\/work"/);
   assert.match(html, /download="演示.custom"/);
-  assert.match(html, /<input[^>]*type="file"[^>]*>/);
-  assert.doesNotMatch(html, /<input type="file"[^>]*accept=/);
+  assert.doesNotMatch(html, /<input[^>]*type="file"[^>]*>/);
   assert.doesNotMatch(html, /文档或作品链接|提交文字、链接或附件|首次提交奖励|作业审核和经验审核均通过后发放经验/);
-  assert.equal((html.match(/<textarea\b/g)||[]).length, 1);
+  assert.equal((html.match(/<textarea\b/g)||[]).length, 0);
   for (const [status,label] of [['submitted','待作业审核'],['awaiting_xp','作业已通过'],['returned','待修改']]) {
     const revision = { ...course, chapterProgress:{ ch:{assessments:{second:{text:'我的提交',status,revision:2,feedback:'请再举一例。'}}}} };
     const actual = renderToStaticMarkup(React.createElement(page.AcademyStudyPage,{course:revision}));
     assert.ok(actual.includes(label));
     assert.match(actual,/请再举一例。/);
-    assert.equal((actual.match(/<textarea\b/g)||[]).length,status==='returned'?2:1);
-    if (status==='returned') assert.match(actual,/<textarea[^>]*>我的提交<\/textarea>/);
+    assert.equal((actual.match(/<textarea\b/g)||[]).length, 0);
   }
   const submitted = {...course, chapterProgress:{ch:{assessments:{...course.chapterProgress.ch.assessments,
     second:{text:'演示已完成', awardedXp:15}}, reflection:{text:'把两种方法用于下次演示', status:'passed',
@@ -184,6 +186,79 @@ test('academy homework reports both review stages and village keeps its reflecti
   assert.match(saved, /把两种方法用于下次演示/);
   assert.match(saved, /已获得 6 经验/);
   assert.doesNotMatch(saved, /提交本章心得|评审|历史评语|86 分/);
+
+  const formUrl = 'https://training.feishu.cn/share/base/form/shrcnExample';
+  const requiredFormCourse = {
+    id, revision: 1, required: true, summary: '', progress: 0, completed: false,
+    materials: [{ id: 'form-1', kind: 'link', title: '入职表单', url: formUrl }],
+    chapters: [{ id: 'ch', title: '必修表单', sections: [{ id: 's', title: '整章材料', materialIds: ['form-1'] }], assessments: [] }],
+    openedMaterialIds: [], completedVideoIds: [], chapterProgress: { ch: { reflection: null } },
+  };
+  const externalStudy = load('app/project29/ExternalLinkStudy.tsx', { react: React, 'react/jsx-runtime': jsx });
+  const linkMarkup = renderToStaticMarkup(React.createElement(externalStudy.ExternalLinkStudy, {
+    target: { scope: 'village', courseId: id, revision: 1, materialId: 'form-1' },
+    href: formUrl, label: '打开学习链接', savedSeconds: 0,
+  }));
+  assert.match(linkMarkup, new RegExp(`<a[^>]+href="${formUrl}"[^>]+target="_blank"`));
+  const fullPage = load('app/project29/AcademyStudyPage.tsx', {
+    react: React, 'react/jsx-runtime': jsx, '@/lib/academy-learning-media': media, '@/lib/academy-chapters': model,
+    '../../../public/review-native/academy-task-label.js': taskLabels,
+    './CourseworkSubmission': coursework, './ExternalLinkStudy': externalStudy,
+    './AcademyAssignmentFeedback': { AcademyAssignmentFeedback: () => null },
+    './LearnerBack': { LearnerBack: ({ children }) => React.createElement('button', { type: 'button' }, children) },
+    './AcademyStudyLayout': { AcademyStudyLayout: ({ launchHref, actionLabel, sectionLinks, children }) =>
+      React.createElement('div', { 'data-launch': launchHref, 'data-sections': sectionLinks.map(s => s.label).join(',') },
+        launchHref ? React.createElement('a', { className: 'study-launch', href: launchHref, target: '_blank' }, actionLabel) : null,
+        children) },
+  });
+  const requiredHtml = renderToStaticMarkup(React.createElement(fullPage.AcademyStudyPage, { course: requiredFormCourse, villageCourse: true }));
+  assert.match(requiredHtml, new RegExp(`class="study-launch"[^>]+href="${formUrl}"[^>]+target="_blank"`));
+  assert.match(requiredHtml, new RegExp(`<a[^>]+href="${formUrl}"[^>]+target="_blank"[^>]+class="study-material-row"`));
+  assert.match(requiredHtml, /data-sections="课程目录"/);
+  assert.doesNotMatch(requiredHtml, /章节心得|提交本章心得|写章节心得|本章学习心得|课后作业与心得/);
+
+  const lockedWorkCourse = {
+    ...course, materials: [{ id: 'm1', kind: 'link', title: '资料', url: formUrl }],
+    chapters: [{ id: 'ch', title: '作业章节', sections: [{ id: 's', title: '材料', materialIds: ['m1'] }],
+      assessments: [{ id: 'first', prompt: '提交答案', xp: 0, links: [formUrl], linkTitles: { [formUrl]: '必修课考试表单' } }] }],
+    openedMaterialIds: [], completedVideoIds: [], chapterProgress: { ch: { assessments: {} } },
+  };
+  const villageWorkHtml = renderToStaticMarkup(React.createElement(fullPage.AcademyStudyPage, { course: lockedWorkCourse, villageCourse: true }));
+  assert.equal((villageWorkHtml.match(/<textarea\b[^>]*>/g) || []).length, 0);
+  assert.match(villageWorkHtml, /data-sections="课程目录,课后作业,作业反馈"/);
+  assert.match(villageWorkHtml, /class="homework-material-btn"[^>]*><span class="homework-btn-label">必修课考试表单<\/span><\/a>/);
+  const academyLockedHtml = renderToStaticMarkup(React.createElement(page.AcademyStudyPage, { course: lockedWorkCourse, villageCourse: false }));
+  assert.equal((academyLockedHtml.match(/<textarea\b[^>]*>/g) || []).length, 0);
+
+  const legacyQuizSet = '1111https://zx6w57w0j34.feishu.cn/share/base/form/shrcnrAB1lToaJdWJxnJMeSeQ2c';
+  const legacyQuizCourse = {
+    ...lockedWorkCourse,
+    summary: '课程简介',
+    chapters: [{ id: 'ch', title: '初步认识ai', sections: [{ id: 's', title: '材料', materialIds: ['m1'] }],
+      assessments: [{ id: 'first', prompt: '阅读以下材料，阅读完之后，填写链接中的表单考试。', xp: 5, feishuQuizSet: legacyQuizSet,
+        links: [formUrl], linkTitles: { [formUrl]: '初步认识AI表单考试' } }] }],
+  };
+  const legacyQuizHtml = renderToStaticMarkup(React.createElement(fullPage.AcademyStudyPage, { course: legacyQuizCourse }));
+  assert.doesNotMatch(legacyQuizHtml, /关联套题|套题：|无需在此重复提交|输入作业内容或粘贴链接/);
+  assert.match(legacyQuizHtml, /data-sections="课程目录,课后作业,作业反馈"/);
+  assert.match(legacyQuizHtml, /class="homework-material-btn"[^>]*><span class="homework-btn-label">初步认识AI表单考试<\/span><\/a>/);
+  assert.equal((legacyQuizHtml.match(/<textarea\b[^>]*>/g) || []).length, 0);
+
+  const feedbackHooks = { ...React, useState: initial => React.useState(initial === null ? {
+    rows: [
+      { id: 'ch/first', title: '看链接填表v单', chapterTitle: '初步认识ai', quizSet: legacyQuizSet, history: [] },
+      { id: 'ch/second', title: '看链接填表v单', chapterTitle: '初步认识ai', quizSet: legacyQuizSet,
+        submission: { status: 'submitted', submittedAt: '2026-12-11T04:00:00Z', feishuResult: { result: '及格', score: 95 } }, history: [] },
+    ],
+    sync: { enabled: true },
+  } : initial) };
+  const feedbackMod = load('app/project29/AcademyAssignmentFeedback.tsx', {
+    react: feedbackHooks, 'react/jsx-runtime': jsx, './academyAssignmentFeedback.css': {},
+  });
+  const feedbackHtml = renderToStaticMarkup(React.createElement(feedbackMod.AcademyAssignmentFeedback, { courseId: id }));
+  assert.match(feedbackHtml, /<h2>作业反馈<\/h2>/);
+  assert.match(feedbackHtml, /飞书作业结果[\s\S]*及格[\s\S]*分数[\s\S]*95/);
+  assert.doesNotMatch(feedbackHtml, /看链接填表v单|初步认识ai|暂未收到你的表单结果|套题：|1111https/);
 });
 
 test('the academy catalog renders mixed courses in date order when a new course has no learning timestamp', () => {
@@ -366,9 +441,41 @@ test('course homework opens each teacher prompt directly and hides an empty inde
   assert.match(open, /读完案例后提出建议/);
   assert.match(open, /看图回答/);
   assert.match(open, /download="材料.png"/);
-  assert.equal((open.match(/<textarea/g)||[]).length, 2);
+  assert.equal((open.match(/<textarea/g)||[]).length, 0);
   assert.doesNotMatch(open, /<header|查看作业|刷新作业|文字答案|文档或作品链接/);
   const completed = screen([{...base,submission:{revision:3,status:'passed',awardedXp:5,text:'已答',links:[],files:[]}}]);
   assert.match(completed, /已获得 5 经验/);
   assert.doesNotMatch(completed, /<textarea/);
+  const legacyIndependent = screen([{...base, links:['https://example.com/form'], linkTitles:{'https://example.com/form':'独立考试表单'},
+    feishuQuizSet:'1111https://zx6w57w0j34.feishu.cn/share/base/form/shrcnrAB1lToaJdWJxnJMeSeQ2c'}]);
+  assert.doesNotMatch(legacyIndependent, /关联套题|无需在此重复提交|<textarea/);
+  assert.match(legacyIndependent, /class="homework-material-btn"[^>]*><span class="homework-btn-label">独立考试表单<\/span><\/a>/);
+});
+
+test('external course links open in native Feishu window inside Feishu client and keep reader title clickable', () => {
+  const wiki = 'https://zx6w57w0j34.feishu.cn/wiki/ZFk9wsKENiLPjYkwJmTc4P7Jnee?from=from_copylink';
+  const assigned = [];
+  const feishuMedia = load('lib/academy-learning-media.ts', {}, {
+    window: {
+      navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Feishu/7.28.0' },
+      location: { origin: 'https://journey.muchenai.com', assign(url) { assigned.push(url); } },
+    },
+  });
+  assert.equal(feishuMedia.academyMediaSource('zx6w57w0j34.feishu.cn/wiki/ZFk9wsKENiLPjYkwJmTc4P7Jnee?from=from_copylink'), wiki);
+  let openedCount = 0;
+  let prevented = false;
+  feishuMedia.handleExternalAnchorClick({ button: 0, preventDefault() { prevented = true; } }, wiki, () => { openedCount++; });
+  assert.equal(openedCount, 1);
+  assert.equal(prevented, true);
+  assert.deepEqual(assigned, [`https://applink.feishu.cn/client/web_url/open?mode=window&url=${encodeURIComponent(wiki)}`]);
+
+  const browserMedia = load('lib/academy-learning-media.ts', {}, {
+    window: {
+      navigator: { userAgent: 'Mozilla/5.0 Chrome/131.0.0.0' },
+      location: { origin: 'https://journey.muchenai.com', assign() { throw Error('Must not override standard browser tab'); } },
+    },
+  });
+  let browserPrevented = false;
+  browserMedia.handleExternalAnchorClick({ button: 0, preventDefault() { browserPrevented = true; } }, wiki);
+  assert.equal(browserPrevented, false);
 });

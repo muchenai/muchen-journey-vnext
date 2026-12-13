@@ -204,9 +204,15 @@ def staff_snapshot(session, actor, scope):
         for row in rows
         if (version := row.draft if rights["isSuperAdmin"] or row.author_id == actor.id else row.live)
     ]
+    from journey_api.learner_roster_details import build_learner_roster_details
+    roster_details = (
+        build_learner_roster_details(session, actor, rights, report_courses, records, people, inherited)
+        if scope == "academy"
+        else []
+    )
     return {
         **rights,
-        **({"reviewers": reviewer_options(session, actor)} if scope == "academy" else {}),
+        **({"reviewers": reviewer_options(session, actor), "learnerRosterDetails": roster_details} if scope == "academy" else {}),
         "courses": sorted(catalog, key=lambda c: c["updatedAt"], reverse=True),
         "learners": roster,
         "progressCourses": report_options,
@@ -324,7 +330,7 @@ def admin_command(
             fail("请选择保存草稿或发布课程。")
         draft = edition(session, actor, row, data, rights, body["intent"] == "publish")
         if draft["status"] == "published":
-            if camp == "academy":
+            if camp in ("academy", "village"):
                 from journey_api.academy_results import ensure_unique_bindings
                 ensure_unique_bindings(session, actor.organization_id, row.id, draft)
             publish_edition(row, draft, session=session)
@@ -391,7 +397,7 @@ def admin_command(
             if body.get("decision") == "return":
                 c.update(status="returned", returnReason=text(body.get("reason"), 1200, True))
             elif body.get("decision") == "approve":
-                if camp == "academy":
+                if camp in ("academy", "village"):
                     from journey_api.academy_results import ensure_unique_bindings
                     ensure_unique_bindings(session, actor.organization_id, row.id, c)
                 c.update(status="published", returnReason="")

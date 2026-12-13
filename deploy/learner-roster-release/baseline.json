@@ -1,0 +1,15 @@
+{
+  "schema_version": 4,
+  "base_candidate": "c0fbe24438846fcde89ac81297648c59ef90a087",
+  "base_web_candidate": "c0fbe24438846fcde89ac81297648c59ef90a087",
+  "base_release": "/srv/journey-next-production/canary/releases/c0fbe24438846fcde89ac81297648c59ef90a087-archive-reset",
+  "database": "journey_next_canary_20260901_c72fea5",
+  "migrations": {
+    "from": "0073_mall_exchange_delivery",
+    "to": "0073_mall_exchange_delivery"
+  },
+  "images": {
+    "dbrestore": "ghcr.io/muchenai/muchen-journey-vnext-dbrestore@sha256:1517ffbd8fdf7c4946535604bfa8df5299456b7749e5396c0edcbb345fe76d6a"
+  },
+  "old_images": {}
+}

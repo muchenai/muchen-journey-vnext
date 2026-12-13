@@ -66,5 +66,5 @@ def test_grade_sync_respects_selected_reset_and_accepts_new_attempts(people, pro
     assert sync(settings, fresh)['updated'] == 1
     row = next(row for row in data(student.get(feedback))['rows'] if row['submission'])
     assert row['submission']['feishuResult']['recordId'] == 'recNewAttempt'
-    assert row['submission']['status'] == 'submitted'
+    assert row['submission']['status'] == 'passed'
     assert sync(settings, fresh)['updated'] == 0

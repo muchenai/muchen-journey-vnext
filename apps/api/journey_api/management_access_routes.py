@@ -348,7 +348,7 @@ def read_experience(request: Request, actor: Actor=Depends(get_actor), session: 
         "learners": learners,
         "grants": [
             {
-                **g.content,
+                **{k: v for k, v in g.content.items() if k not in {"notified", "notificationReadAt"}},
                 "id": str(g.id),
                 "batch": g.batch,
                 "reason": g.reason,
@@ -672,6 +672,7 @@ def issue_grants(session: Session, actor: Actor, body: Grant):
                 "employeeNo": person.get("employeeNo") or "",
                 "department": person["department"],
                 "by": actor.display_name,
+                "notified": True,
             },
         ))
     session.add_all(pending)

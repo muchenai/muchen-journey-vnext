@@ -36,17 +36,17 @@ test('academy chapter tasks keep the requirements and file/link tools with no vi
   const html=structureFields(editor);
   assert.match(html,/课后作业与考试（2 项）/);
   assert.match(html,/data-brief-tools/);
-  assert.doesNotMatch(html,/data-assessment-video|data-assessment-xp|name="reviewerId"|video-assessments|作业审核人|按视频补齐/);
+  assert.doesNotMatch(html,/data-assessment-video|data-assessment-xp|data-assessment-quiz|关联飞书套题|name="reviewerId"|video-assessments|作业审核人|按视频补齐/);
   captureStructure(editor,{
     elements:{chapterTitle:{value:'第一章'}},
     querySelectorAll:()=>chapter.assessments.map((task,i)=>({
       dataset:{assessment:task.id},
-      querySelector:selector=>{assert.ok(['[data-assessment-prompt]','[data-assessment-quiz]'].includes(selector));return {value:selector==='[data-assessment-quiz]'?' 套题 '+(i+1)+' ':'练习 '+(i+1)};},
+      querySelector:selector=>{assert.equal(selector,'[data-assessment-prompt]');return {value:'练习 '+(i+1)};},
     })),
   });
-  assert.deepEqual(historical,{id:'prior',prompt:'练习 1',feishuQuizSet:'套题 1',...retained});
+  assert.deepEqual(historical,{id:'prior',prompt:'练习 1',...retained});
   assert.equal(added.prompt,'练习 2');
-  assert.equal(added.feishuQuizSet,'套题 2');
+  assert.equal(added.feishuQuizSet,undefined);
   assert.deepEqual(courseIssues(editor,true),[]);
   added.prompt='';
   assert.match(courseIssues(editor,true)[0].selector,/data-assessment-prompt/);
@@ -56,21 +56,24 @@ test('academy chapter tasks keep the requirements and file/link tools with no vi
   assert.deepEqual(chapter.assessments,[historical]);
 });
 
-test('village still supports per-video assignments and validates the per-task reward', () => {
-  const {chapter, editor, click, video} = chapterEditor('village');
-  click('video-assessments');click('video-assessments');click('add-assessment');
-  assert.equal(chapter.assessments.length,2);
+test('village mandatory course chapter tasks use the same file/link homework format as academy', () => {
+  const {chapter, editor, click} = chapterEditor('village');
+  click('video-assessments');
+  assert.equal(chapter.assessments.length,0);
+  click('add-assessment');
+  const [added] = chapter.assessments;
+  assert.deepEqual(Object.keys(added).sort(),['id','prompt']);
   const html=structureFields(editor);
-  assert.match(html,/按视频补齐作业/);assert.match(html,/首次提交奖励经验/);assert.match(html,/关联视频/);
-  assert.doesNotMatch(html,/name="reviewerId"/);
+  assert.match(html,/课后作业与考试（1 项）/);
+  assert.match(html,/data-brief-tools/);
+  assert.doesNotMatch(html,/data-assessment-video|data-assessment-xp|video-assessments|首次提交奖励经验|关联视频|按视频补齐作业|name="reviewerId"/);
   captureStructure(editor,{elements:{chapterTitle:{value:'第一章'}},querySelectorAll:()=>chapter.assessments.map((task,i)=>({
-    dataset:{assessment:task.id},querySelector:selector=>({value:{
-      '[data-assessment-prompt]':'练习 '+(i+1),'[data-assessment-xp]':String(12+i),'[data-assessment-video]':video.id,
-    }[selector]}),
+    dataset:{assessment:task.id},querySelector:selector=>{assert.equal(selector,'[data-assessment-prompt]');return {value:'练习 '+(i+1)};},
   }))});
-  assert.deepEqual(chapter.assessments.map(({prompt,xp,materialId})=>[prompt,xp,materialId]),
-    [['练习 1',12,video.id],['练习 2',13,video.id]]);
+  assert.equal(added.prompt,'练习 1');
   assert.deepEqual(courseIssues(editor,true),[]);
-  chapter.assessments[1].xp=null;
-  assert.match(courseIssues(editor,true)[0].selector,/data-assessment-xp/);
+  added.prompt='';
+  assert.match(courseIssues(editor,true)[0].selector,/data-assessment-prompt/);
+  added.links=['https://example.test/village-form'];
+  assert.deepEqual(courseIssues(editor,true),[]);
 });
