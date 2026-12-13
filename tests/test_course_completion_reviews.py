@@ -153,3 +153,64 @@ def test_migration_preserves_paid_completed_records_without_approving_unearned_r
         assert old["legacy"] and old["awardedXp"] == 11
         for uid in (partial,unpaid):
             assert "completionReview" not in db.get(CourseStudyRecord,(course_id,uid,revision)).state
+
+
+def test_course_completion_xp_and_village_course_xp_deliver_learner_notifications(people):
+    owner, _, learner, uid = people
+    bell = "/api/v1/me/notifications"
+
+    # 1. AI Academy course completion approval delivers an unread EXPERIENCE notification.
+    academy_course = publish_course(owner, xp=30)
+    for mid in ("m1", "m2"):
+        data(learner.post(ME, json=dict(
+            command="readMaterial", id=academy_course["id"], revision=academy_course["learningRevision"], materialId=mid,
+        )))
+    assert data(learner.get(bell))["unreadCount"] == 0
+    [pending] = data(owner.get(FINAL))["entries"]
+    for _ in range(2):
+        data(owner.post(FINAL, json=approval_payload(pending)))
+    inbox = data(learner.get(bell))
+    assert inbox["unreadCount"] == 1
+    [notice] = inbox["items"]
+    assert notice["source"] == "EXPERIENCE"
+    assert notice["eventType"] == "XP_CREDITED"
+    assert notice["kind"] == "COURSE_XP"
+    assert notice["batch"] == "AI 学院完课奖励"
+    assert notice["taskTitle"] == academy_course["title"]
+    assert notice["awardedXp"] == 30
+    assert notice["issuerName"] == "负责人"
+    data(learner.post(f"{bell}/{notice['id']}/read"))
+    assert data(learner.get(bell))["unreadCount"] == 0
+
+    # 2. Novice Village course completion delivers an unread EXPERIENCE notification automatically.
+    village_raw = {**draft(title="新手村入职必修课"), "required": True, "rewardXp": 25}
+    village_raw["chapters"][0]["homework"] = ""
+    village_raw["chapters"][0]["homeworkXp"] = 0
+    village_course = next(
+        c for c in data(owner.post(OPS + "?camp=village", json=dict(action="saveCourse", course=village_raw, intent="publish")))["courses"]
+        if c["title"] == "新手村入职必修课"
+    )
+    data(learner.post(ME + "?camp=village", json=dict(
+        command="readMaterial", id=village_course["id"], revision=village_course["learningRevision"], materialId="m1",
+    )))
+    inbox2 = data(learner.get(bell))
+    assert inbox2["unreadCount"] == 1
+    [v_notice] = inbox2["items"]
+    assert v_notice["source"] == "EXPERIENCE"
+    assert v_notice["eventType"] == "XP_CREDITED"
+    assert v_notice["kind"] == "COURSE_XP"
+    assert v_notice["batch"] == "新手村完课奖励"
+    assert v_notice["taskTitle"] == "新手村入职必修课"
+    assert v_notice["awardedXp"] == 25
+    data(learner.post(bell + "/read-all"))
+    assert data(learner.get(bell))["unreadCount"] == 0
+
+    # 3. 0-XP course completion never creates a zero-amount notification.
+    zero_course = publish_course(owner, xp=0)
+    for mid in ("m1", "m2"):
+        data(learner.post(ME, json=dict(
+            command="readMaterial", id=zero_course["id"], revision=zero_course["learningRevision"], materialId=mid,
+        )))
+    [zero_pending] = [e for e in data(owner.get(FINAL))["entries"] if e["courseId"] == zero_course["id"]]
+    data(owner.post(FINAL, json=approval_payload(zero_pending)))
+    assert data(learner.get(bell))["unreadCount"] == 0

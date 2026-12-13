@@ -38,8 +38,16 @@ test('a homework brief can contain only instructions, only files, only links, or
   assert.match(html,/<input[^>]+type="file"[^>]+accept="image\/\*"[^>]+data-brief-input="image"/);
   const filePicker=html.match(/<input[^>]+data-brief-input="file"[^>]*>/)?.[0];
   assert.ok(filePicker?.includes('multiple') && !filePicker.includes('accept='));
+  assert.match(html,/data-brief-kind/);
+  assert.match(html,/data-brief-title/);
   assert.match(html,/data-brief-url/);
+  assert.match(html,/用链接添加作业材料/);
+  assert.match(html,/材料名称/);
+  assert.match(html,/内部或外部地址/);
   assert.match(html,/name="text"/);
+  const namedUrl='https://example.com/form/1';
+  const namedHtml=homeworkResources('请作答',[namedUrl],[],'homework-files',{[namedUrl]:'课后考试<表单>'});
+  assert.ok(namedHtml.includes('>课后考试&lt;表单&gt;</a>'));
 });
 
 test('independent homework requires an eligible reviewer when publishing, and authors can see status without the answer',()=>{
@@ -239,6 +247,6 @@ test('form results group by course, escape source text, and preserve prior revie
   assert.match(homeworkList(snapshot,'submitted',''),/<details class="hw-course-group" open>/);
   assert.match(homeworkList(snapshot,'submitted',''),/&lt;及格&gt;/);
   assert.equal(reviewRows(snapshot,true)[0].submission.status,'passed');
-  assert.match(homeworkEditor(work,data),/name="feishuQuizSet"/);
+  assert.doesNotMatch(homeworkEditor(work,data),/name="feishuQuizSet"|关联飞书套题/);
   assert.doesNotMatch(homeworkEditor(work,data),/name="xp"/);
 });

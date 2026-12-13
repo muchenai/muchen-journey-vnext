@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import delete, insert, literal, select, update
 
 from journey_api.academy_homework_files import AcademyHomeworkFile
-from journey_api.academy_homework_models import AcademyHomework, AcademyHomeworkSubmission
+from journey_api.academy_homework_models import AcademyHomework, AcademyHomeworkNotification, AcademyHomeworkSubmission
 from journey_api.academy_models import AcademyLearningRecord
 from journey_api.account_learning_owner import current_round, lock_learning_round
 from journey_api.auth import inherited_learner_ids
@@ -531,6 +531,11 @@ def apply_progress_reset(session, organization_id, principal_id, plan, selected_
                 if key not in seen_awards:
                     seen_awards.add(key)
                     award.user_id = owner.id
+                    session.execute(update(AcademyHomeworkNotification).where(
+                        AcademyHomeworkNotification.organization_id == organization_id,
+                        AcademyHomeworkNotification.id == award.id,
+                        AcademyHomeworkNotification.event_type == "COURSE_XP",
+                    ).values(learner_id=owner.id))
             seen_batches: set[str] = set()
             for grant in session.scalars(select(OfflineExperienceGrant).where(
                 OfflineExperienceGrant.organization_id == organization_id,

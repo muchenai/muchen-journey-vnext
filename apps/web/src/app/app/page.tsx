@@ -7,7 +7,7 @@ import { localVillagePreviewEnabled } from "@/lib/server/local-preview";
 
 export const dynamic = "force-dynamic";
 
-export default async function LearnerHome({ searchParams }: { searchParams: Promise<{ view?: string; notice?: string; task?: string; feedback?: string; course?: string; section?: string; q?: string }> }) {
+export default async function LearnerHome({ searchParams }: { searchParams: Promise<{ view?: string; notice?: string; task?: string; feedback?: string; course?: string; section?: string; q?: string; growth?: string }> }) {
   const query = await searchParams;
   const legacyTasks = query.view === "legacy-tasks";
   const profile = isCompanyModule(query.view) ? await loadLearnerProfile() : undefined;
@@ -23,6 +23,7 @@ export default async function LearnerHome({ searchParams }: { searchParams: Prom
         courseId: typeof query.course === "string" ? query.course : undefined,
         section: typeof query.section === "string" ? query.section : undefined,
         query: typeof query.q === "string" ? query.q : undefined,
+        growth: query.growth === "1" ? true : undefined,
       } : undefined}
       joinPhase={needsNickname ? "nickname" : "invite"}
       joinError=""

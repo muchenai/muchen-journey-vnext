@@ -22,7 +22,10 @@ test('exploration completion modes drive materials and assessment requirements',
   assert.equal(requiresTaskAssessment(task('assessment')), true);
   assert.deepEqual(validateTask(task('assessment')), ['请至少添加一份学习材料', '请上传任务文件，或填写已有的测试链接']);
   assert.ok(validateTask(task('unknown')).includes('请选择有效的任务完成方式'));
-  assert.equal(requiresTaskAssessment({camp: 'novice', completionMode: 'learning'}), true);
+  assert.equal(requiresTaskAssessment({camp: 'novice'}), true);
+  assert.equal(requiresTaskAssessment({camp: 'novice', completionMode: 'checkin'}), true);
+  assert.equal(requiresTaskAssessment({camp: 'novice', completionMode: 'learning'}), false);
+  assert.equal(requiresTaskAssessment({camp: 'novice', completionMode: 'form'}), false);
 });
 
 test('exploration has no department difficulty or badge reward requirements', () => {

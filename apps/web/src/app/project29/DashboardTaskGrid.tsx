@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { ExecutionTask } from "./ExecutionPages";
 
 export type DashboardTaskEntry = {
-  task: Pick<ExecutionTask, "id" | "title" | "description"> & { name?: string; completionMode?: "learning" | "assessment" | "checkin" };
+  task: Pick<ExecutionTask, "id" | "title" | "description"> & { name?: string; completionMode?: "learning" | "assessment" | "checkin" | "form" | null };
   index: number;
   order?: number;
   status: "available" | "active" | "revision" | "pending" | "locked" | "completed" | "unavailable";

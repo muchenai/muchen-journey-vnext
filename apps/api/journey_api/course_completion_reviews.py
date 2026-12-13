@@ -119,7 +119,8 @@ def approve(request: Request, body: dict, actor: Actor = Depends(get_actor), ses
         counts = independent_counts(session, actor.organization_id, [row.id], {principal:owner}).get((row.id, principal), (0, 0))
         if completion_status(progress(c, record.state, scope="academy"), record.state, counts) != "pending":
             fail("学员还有未学完的材料或未通过的作业。", 409)
-        credited = award(session, replace(actor, id=owner), row, "series-completion", c["title"], c["rewardXp"])
+        credited = award(session, replace(actor, id=owner), row, "series-completion", c["title"], c["rewardXp"],
+                         issuer_name=actor.display_name)
         timestamp = now().isoformat()
         receipt = dict(reviewedAt=timestamp, reviewedBy=str(actor.id), rewardXp=c["rewardXp"], awardedXp=credited,
                        assignmentCount=counts[0] + sum(len(chapter_assessments(ch)) for ch in c["chapters"]))

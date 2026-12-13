@@ -3,7 +3,7 @@ import { BadgeShop, type BadgeTab } from "./BadgeShop"
 import { DashboardSearchProvider } from "./dashboardSearch"
 import { TaskClassifications } from "./TaskClassifications"
 import { filterDepartmentTasks, taskDepartmentName, type TaskDepartmentFilter } from "./taskDepartments"
-import { filterVillageTaskStatus, sortVillageTasks, villageTasksForView, type VillageTaskStatusFilter } from "./villageTaskList"
+import { filterVillageTaskStatus, handleVillageExternalLinkClick, sortVillageTasks, splitTextWithExternalUrls, villageTasksForView, type VillageTaskStatusFilter } from "./villageTaskList"
 import { useVillageTasks, isVillageTaskClaimed, type VillageTask, type VillageTaskCommand } from "./useVillageTasks"
 import { VillageTaskForm } from "./VillageTaskForm"
 import { VillageTaskMaterials } from "./VillageTaskMaterials"
@@ -340,7 +340,7 @@ export function ModuleHub({
     if (result) {
       setPractice(previous => { const next = {...previous}; delete next[task.id]; return next })
       if (command === "draft") setSavedDraftTaskId(task.id)
-      setNotice(command === "claim" ? "已领取任务" : command === "cancel" ? result.status === "available" ? "已取消接取，任务恢复为可接取。已保存的草稿已保留。" : result.status === "unavailable" ? "已取消接取；该任务当前不可重新接取。已保存的草稿已保留。" : "取消请求已处理，任务状态随后发生了更新，请以当前页面显示为准。" : command === "draft" ? "草稿保存成功" : "已提交，等待审核")
+      setNotice(command === "claim" ? "已领取任务" : command === "completeLearning" ? "已完成材料阅读，任务奖励已发放" : command === "syncForm" ? (result.status === "completed" ? "表单成绩已通过，任务奖励已发放" : result.status === "returned" ? "已同步飞书结果：当前未合格，可重新填写表单" : "已同步飞书表单状态") : command === "cancel" ? result.status === "available" ? "已取消接取，任务恢复为可接取。已保存的草稿已保留。" : result.status === "unavailable" ? "已取消接取；该任务当前不可重新接取。已保存的草稿已保留。" : "取消请求已处理，任务状态随后发生了更新，请以当前页面显示为准。" : command === "draft" ? "草稿保存成功" : "已提交，等待审核")
     }
     return !!result
   }
@@ -432,7 +432,7 @@ export function ModuleHub({
                 ) : menu === "profile" ? (
                   explorationOnly
                     ? <ExplorationProfile name={displayName} onBack={()=>{setMenu(profileReturn);setQuery("")}} />
-                    : <PersonalProfile name={displayName} onBack={()=>{setMenu(profileReturn);setQuery("")}} onAcademy={()=>openAcademy("hall")} onAcademyFavorites={()=>openAcademy("saved")} onBadgeShop={()=>openGuildVillage("badges", "shop")} onBadgeCatalog={()=>openGuildVillage("badges", "catalog")} onBadgeOwned={()=>openGuildVillage("badges", "owned")} />
+                    : <PersonalProfile name={displayName} initialShowGrowth={Boolean(academyEntry?.section === "profile" && academyEntry?.growth)} onBack={()=>{setMenu(profileReturn);setQuery("")}} onAcademy={()=>openAcademy("hall")} onAcademyFavorites={()=>openAcademy("saved")} onBadgeShop={()=>openGuildVillage("badges", "shop")} onBadgeCatalog={()=>openGuildVillage("badges", "catalog")} onBadgeOwned={()=>openGuildVillage("badges", "owned")} />
                 ) : menu === "map" ? (
                   null
                 ) : menu === "knowledge" ? (
@@ -835,18 +835,18 @@ export function ModuleHub({
             {openedTask && (
               <>
                 <div className="module-row"><div className="task-department-labels"><span className="module-tag">{openedTask.publishingDepartment || "部门或分类待补充"}</span></div>{openedTask.archived ? <span className="module-tag">任务已归档</span> : <ModuleStatus status={openedTask.status}/>}</div>
-                <h2>{openedTask.title}</h2><p>{openedTask.description}</p>
+                <h2>{openedTask.title}</h2><p>{splitTextWithExternalUrls(openedTask.description).map((part, idx) => part.type === "link" && part.href ? <a key={idx} className="module-cyan" href={part.href} target="_blank" rel="noopener noreferrer" onClick={event => handleVillageExternalLinkClick(event, part.href)}>{part.value}</a> : part.value)}</p>
                 <div className="module-meta"><span>{openedTask.level}</span><span>{estimatedTime(openedTask.minutes)}</span><span>{openedTask.review}</span></div>
                 <VillageTaskRewards task={openedTask} />
                 <h3>学习材料</h3>
-                <VillageTaskMaterials task={openedTask} />
+                <VillageTaskMaterials task={openedTask} onOpenMaterial={index => void village.readMaterial?.(openedTask, index)} />
                 <section className="village-task-instructions">
                   <h3>任务要求</h3>
-                  <ol className="village-task-instructions-body">{openedTask.requirements.map(r=><li key={r}>{r}</li>)}</ol>
+                  <ol className="village-task-instructions-body">{openedTask.requirements.map(r=><li key={r}>{splitTextWithExternalUrls(r).map((part, idx) => part.type === "link" && part.href ? <a key={idx} className="module-cyan" href={part.href} target="_blank" rel="noopener noreferrer" onClick={event => handleVillageExternalLinkClick(event, part.href)}>{part.value}</a> : part.value)}</li>)}</ol>
                 </section>
                 <section className="village-task-instructions">
                   <h3>通关标准</h3>
-                  <div className="village-task-instructions-body">{openedTask.criteria.map(c=><p key={c}>{c}</p>)}</div>
+                  <div className="village-task-instructions-body">{openedTask.criteria.map(c=><p key={c}>{splitTextWithExternalUrls(c).map((part, idx) => part.type === "link" && part.href ? <a key={idx} className="module-cyan" href={part.href} target="_blank" rel="noopener noreferrer" onClick={event => handleVillageExternalLinkClick(event, part.href)}>{part.value}</a> : part.value)}</p>)}</div>
                 </section>
                 {openedTask.status === "available" && openedTask.unlockTaskPoints > 0 && <div className="module-demo-note">解锁需 {openedTask.unlockTaskPoints} 任务点，每人仅扣除一次。{village.wallet && `当前可用 ${village.wallet.taskPoints} 任务点。`}</div>}
                 {openedTask.rubric.length > 0 && <><p>评分参考 · 及格线 {openedTask.passScore} 分，最终以人工审核为准。</p><ul>{openedTask.rubric.map(r=><li key={r.id}>{r.name} · {r.points} 分：{r.description}</li>)}</ul></>}
@@ -856,7 +856,9 @@ export function ModuleHub({
                 {openedTask.status === "available" ? <button className="module-primary module-claim-action" disabled={village.busy || electivesLocked} onClick={()=>void act(openedTask,"claim")}>{village.busy ? "正在领取…" : "接取任务 →"}</button> : (
                   <VillageTaskForm key={`${openedTask.id}:${openedTask.assignmentId}:${openedTask.revision}:${openedTask.status}`} task={openedTask}
                     busy={village.busy} answer={practice[openedTask.id]?.answer ?? openedTask.answer}
+                    enableCompletionModes
                     savedMessage={savedDraftTaskId === openedTask.id && notice === "草稿保存成功" ? notice : ""}
+                    onExternalLinkClick={handleVillageExternalLinkClick}
                     onAnswer={answer=>updateTask(openedTask.id,{answer})} onAction={command=>act(openedTask,command)} />
                 )}
               </>

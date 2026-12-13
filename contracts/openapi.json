@@ -8456,6 +8456,196 @@
         }
       }
     },
+    "/api/v1/me/novice/tasks/{task_id}/materials/{index}/read": {
+      "post": {
+        "summary": "Mark Material Read",
+        "operationId": "mark_material_read_api_v1_me_novice_tasks__task_id__materials__index__read_post",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Task Id"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Index"
+            }
+          },
+          {
+            "name": "X-Fixture-Role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Fixture-Role"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/novice/tasks/{task_id}/complete-reading": {
+      "post": {
+        "summary": "Complete Reading",
+        "operationId": "complete_reading_api_v1_me_novice_tasks__task_id__complete_reading_post",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Task Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "name": "X-Fixture-Role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Fixture-Role"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteReadingCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/novice/tasks/{task_id}/sync-form": {
+      "post": {
+        "summary": "Sync Form Result",
+        "operationId": "sync_form_result_api_v1_me_novice_tasks__task_id__sync_form_post",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Task Id"
+            }
+          },
+          {
+            "name": "X-Fixture-Role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Fixture-Role"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/me/novice/tasks/{task_id}/cancel": {
       "post": {
         "summary": "Cancel Claim",
@@ -13493,6 +13683,16 @@
             }
           },
           {
+            "name": "sync",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Sync"
+            }
+          },
+          {
             "name": "X-Fixture-Role",
             "in": "header",
             "required": false,
@@ -15108,32 +15308,32 @@
           "domain": {
             "type": "string",
             "title": "Domain",
-            "default": "产品开发"
+            "default": "\u4ea7\u54c1\u5f00\u53d1"
           },
           "department": {
             "anyOf": [
               {
                 "type": "string",
                 "enum": [
-                  "IT部",
-                  "人才开发部",
-                  "人才发展部",
-                  "客户增长与战略解决方案部",
-                  "人事运营与薪酬部",
-                  "财务法务合规部",
-                  "HRBP与组织发展部",
-                  "智能产品方案部",
-                  "PMO经营治理办公室",
-                  "行政与职场运营部",
-                  "总经办",
-                  "开发部",
-                  "多语种数据交付线",
-                  "Agent交付与行为轨迹交付线",
-                  "代码推理交付线",
-                  "高质量数据构建交付线",
-                  "多模态数据交付线",
-                  "通用模型测评交付线",
-                  "方言语音交付线"
+                  "IT\u90e8",
+                  "\u4eba\u624d\u5f00\u53d1\u90e8",
+                  "\u4eba\u624d\u53d1\u5c55\u90e8",
+                  "\u5ba2\u6237\u589e\u957f\u4e0e\u6218\u7565\u89e3\u51b3\u65b9\u6848\u90e8",
+                  "\u4eba\u4e8b\u8fd0\u8425\u4e0e\u85aa\u916c\u90e8",
+                  "\u8d22\u52a1\u6cd5\u52a1\u5408\u89c4\u90e8",
+                  "HRBP\u4e0e\u7ec4\u7ec7\u53d1\u5c55\u90e8",
+                  "\u667a\u80fd\u4ea7\u54c1\u65b9\u6848\u90e8",
+                  "PMO\u7ecf\u8425\u6cbb\u7406\u529e\u516c\u5ba4",
+                  "\u884c\u653f\u4e0e\u804c\u573a\u8fd0\u8425\u90e8",
+                  "\u603b\u7ecf\u529e",
+                  "\u5f00\u53d1\u90e8",
+                  "\u591a\u8bed\u79cd\u6570\u636e\u4ea4\u4ed8\u7ebf",
+                  "Agent\u4ea4\u4ed8\u4e0e\u884c\u4e3a\u8f68\u8ff9\u4ea4\u4ed8\u7ebf",
+                  "\u4ee3\u7801\u63a8\u7406\u4ea4\u4ed8\u7ebf",
+                  "\u9ad8\u8d28\u91cf\u6570\u636e\u6784\u5efa\u4ea4\u4ed8\u7ebf",
+                  "\u591a\u6a21\u6001\u6570\u636e\u4ea4\u4ed8\u7ebf",
+                  "\u901a\u7528\u6a21\u578b\u6d4b\u8bc4\u4ea4\u4ed8\u7ebf",
+                  "\u65b9\u8a00\u8bed\u97f3\u4ea4\u4ed8\u7ebf"
                 ]
               },
               {
@@ -15145,9 +15345,9 @@
           "level": {
             "type": "string",
             "enum": [
-              "初级",
-              "中级",
-              "高级"
+              "\u521d\u7ea7",
+              "\u4e2d\u7ea7",
+              "\u9ad8\u7ea7"
             ],
             "title": "Level"
           }
@@ -15374,6 +15574,21 @@
           "task_version"
         ],
         "title": "CompleteLearningMaterialCommand"
+      },
+      "CompleteReadingCommand": {
+        "properties": {
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_revision"
+        ],
+        "title": "CompleteReadingCommand"
       },
       "ConfigureNotificationEndpointCommand": {
         "properties": {
@@ -17436,9 +17651,9 @@
           "level": {
             "type": "string",
             "enum": [
-              "初级",
-              "中级",
-              "高级"
+              "\u521d\u7ea7",
+              "\u4e2d\u7ea7",
+              "\u9ad8\u7ea7"
             ],
             "title": "Level"
           }
@@ -18359,32 +18574,32 @@
           "domain": {
             "type": "string",
             "title": "Domain",
-            "default": "产品开发"
+            "default": "\u4ea7\u54c1\u5f00\u53d1"
           },
           "department": {
             "anyOf": [
               {
                 "type": "string",
                 "enum": [
-                  "IT部",
-                  "人才开发部",
-                  "人才发展部",
-                  "客户增长与战略解决方案部",
-                  "人事运营与薪酬部",
-                  "财务法务合规部",
-                  "HRBP与组织发展部",
-                  "智能产品方案部",
-                  "PMO经营治理办公室",
-                  "行政与职场运营部",
-                  "总经办",
-                  "开发部",
-                  "多语种数据交付线",
-                  "Agent交付与行为轨迹交付线",
-                  "代码推理交付线",
-                  "高质量数据构建交付线",
-                  "多模态数据交付线",
-                  "通用模型测评交付线",
-                  "方言语音交付线"
+                  "IT\u90e8",
+                  "\u4eba\u624d\u5f00\u53d1\u90e8",
+                  "\u4eba\u624d\u53d1\u5c55\u90e8",
+                  "\u5ba2\u6237\u589e\u957f\u4e0e\u6218\u7565\u89e3\u51b3\u65b9\u6848\u90e8",
+                  "\u4eba\u4e8b\u8fd0\u8425\u4e0e\u85aa\u916c\u90e8",
+                  "\u8d22\u52a1\u6cd5\u52a1\u5408\u89c4\u90e8",
+                  "HRBP\u4e0e\u7ec4\u7ec7\u53d1\u5c55\u90e8",
+                  "\u667a\u80fd\u4ea7\u54c1\u65b9\u6848\u90e8",
+                  "PMO\u7ecf\u8425\u6cbb\u7406\u529e\u516c\u5ba4",
+                  "\u884c\u653f\u4e0e\u804c\u573a\u8fd0\u8425\u90e8",
+                  "\u603b\u7ecf\u529e",
+                  "\u5f00\u53d1\u90e8",
+                  "\u591a\u8bed\u79cd\u6570\u636e\u4ea4\u4ed8\u7ebf",
+                  "Agent\u4ea4\u4ed8\u4e0e\u884c\u4e3a\u8f68\u8ff9\u4ea4\u4ed8\u7ebf",
+                  "\u4ee3\u7801\u63a8\u7406\u4ea4\u4ed8\u7ebf",
+                  "\u9ad8\u8d28\u91cf\u6570\u636e\u6784\u5efa\u4ea4\u4ed8\u7ebf",
+                  "\u591a\u6a21\u6001\u6570\u636e\u4ea4\u4ed8\u7ebf",
+                  "\u901a\u7528\u6a21\u578b\u6d4b\u8bc4\u4ea4\u4ed8\u7ebf",
+                  "\u65b9\u8a00\u8bed\u97f3\u4ea4\u4ed8\u7ebf"
                 ]
               },
               {
@@ -18396,12 +18611,12 @@
           "level": {
             "type": "string",
             "enum": [
-              "初级",
-              "中级",
-              "高级"
+              "\u521d\u7ea7",
+              "\u4e2d\u7ea7",
+              "\u9ad8\u7ea7"
             ],
             "title": "Level",
-            "default": "初级"
+            "default": "\u521d\u7ea7"
           },
           "access_role": {
             "type": "string",
@@ -19524,9 +19739,9 @@
           "difficulty": {
             "type": "string",
             "enum": [
-              "入门",
-              "进阶",
-              "挑战",
+              "\u5165\u95e8",
+              "\u8fdb\u9636",
+              "\u6311\u6218",
               ""
             ],
             "title": "Difficulty",
@@ -20923,25 +21138,25 @@
           "department": {
             "type": "string",
             "enum": [
-              "IT部",
-              "人才开发部",
-              "人才发展部",
-              "客户增长与战略解决方案部",
-              "人事运营与薪酬部",
-              "财务法务合规部",
-              "HRBP与组织发展部",
-              "智能产品方案部",
-              "PMO经营治理办公室",
-              "行政与职场运营部",
-              "总经办",
-              "开发部",
-              "多语种数据交付线",
-              "Agent交付与行为轨迹交付线",
-              "代码推理交付线",
-              "高质量数据构建交付线",
-              "多模态数据交付线",
-              "通用模型测评交付线",
-              "方言语音交付线"
+              "IT\u90e8",
+              "\u4eba\u624d\u5f00\u53d1\u90e8",
+              "\u4eba\u624d\u53d1\u5c55\u90e8",
+              "\u5ba2\u6237\u589e\u957f\u4e0e\u6218\u7565\u89e3\u51b3\u65b9\u6848\u90e8",
+              "\u4eba\u4e8b\u8fd0\u8425\u4e0e\u85aa\u916c\u90e8",
+              "\u8d22\u52a1\u6cd5\u52a1\u5408\u89c4\u90e8",
+              "HRBP\u4e0e\u7ec4\u7ec7\u53d1\u5c55\u90e8",
+              "\u667a\u80fd\u4ea7\u54c1\u65b9\u6848\u90e8",
+              "PMO\u7ecf\u8425\u6cbb\u7406\u529e\u516c\u5ba4",
+              "\u884c\u653f\u4e0e\u804c\u573a\u8fd0\u8425\u90e8",
+              "\u603b\u7ecf\u529e",
+              "\u5f00\u53d1\u90e8",
+              "\u591a\u8bed\u79cd\u6570\u636e\u4ea4\u4ed8\u7ebf",
+              "Agent\u4ea4\u4ed8\u4e0e\u884c\u4e3a\u8f68\u8ff9\u4ea4\u4ed8\u7ebf",
+              "\u4ee3\u7801\u63a8\u7406\u4ea4\u4ed8\u7ebf",
+              "\u9ad8\u8d28\u91cf\u6570\u636e\u6784\u5efa\u4ea4\u4ed8\u7ebf",
+              "\u591a\u6a21\u6001\u6570\u636e\u4ea4\u4ed8\u7ebf",
+              "\u901a\u7528\u6a21\u578b\u6d4b\u8bc4\u4ea4\u4ed8\u7ebf",
+              "\u65b9\u8a00\u8bed\u97f3\u4ea4\u4ed8\u7ebf"
             ],
             "title": "Department"
           }
@@ -22997,9 +23212,9 @@
           },
           "display_name": {
             "type": "string",
-            "const": "下一训练阶段决定",
+            "const": "\u4e0b\u4e00\u8bad\u7ec3\u9636\u6bb5\u51b3\u5b9a",
             "title": "Display Name",
-            "default": "下一训练阶段决定"
+            "default": "\u4e0b\u4e00\u8bad\u7ec3\u9636\u6bb5\u51b3\u5b9a"
           },
           "status": {
             "type": "string",
@@ -23443,11 +23658,11 @@
             "items": {
               "type": "string",
               "enum": [
-                "提交材料不完整",
-                "答案错误",
-                "未达到任务要求",
-                "依据或论证不足",
-                "其他"
+                "\u63d0\u4ea4\u6750\u6599\u4e0d\u5b8c\u6574",
+                "\u7b54\u6848\u9519\u8bef",
+                "\u672a\u8fbe\u5230\u4efb\u52a1\u8981\u6c42",
+                "\u4f9d\u636e\u6216\u8bba\u8bc1\u4e0d\u8db3",
+                "\u5176\u4ed6"
               ]
             },
             "type": "array",
@@ -25118,17 +25333,17 @@
           "domain": {
             "type": "string",
             "title": "Domain",
-            "default": "产品开发"
+            "default": "\u4ea7\u54c1\u5f00\u53d1"
           },
           "level": {
             "type": "string",
             "enum": [
-              "初级",
-              "中级",
-              "高级"
+              "\u521d\u7ea7",
+              "\u4e2d\u7ea7",
+              "\u9ad8\u7ea7"
             ],
             "title": "Level",
-            "default": "初级"
+            "default": "\u521d\u7ea7"
           }
         },
         "additionalProperties": false,
@@ -26093,38 +26308,38 @@
           "domain": {
             "type": "string",
             "title": "Domain",
-            "default": "产品开发"
+            "default": "\u4ea7\u54c1\u5f00\u53d1"
           },
           "publishingDepartment": {
             "anyOf": [
               {
                 "type": "string",
                 "enum": [
-                  "IT部",
-                  "人才开发部",
-                  "人才发展部",
-                  "客户增长与战略解决方案部",
-                  "人事运营与薪酬部",
-                  "财务法务合规部",
-                  "HRBP与组织发展部",
-                  "智能产品方案部",
-                  "PMO经营治理办公室",
-                  "行政与职场运营部",
-                  "总经办",
-                  "开发部",
-                  "多语种数据交付线",
-                  "Agent交付与行为轨迹交付线",
-                  "代码推理交付线",
-                  "高质量数据构建交付线",
-                  "多模态数据交付线",
-                  "通用模型测评交付线",
-                  "方言语音交付线"
+                  "IT\u90e8",
+                  "\u4eba\u624d\u5f00\u53d1\u90e8",
+                  "\u4eba\u624d\u53d1\u5c55\u90e8",
+                  "\u5ba2\u6237\u589e\u957f\u4e0e\u6218\u7565\u89e3\u51b3\u65b9\u6848\u90e8",
+                  "\u4eba\u4e8b\u8fd0\u8425\u4e0e\u85aa\u916c\u90e8",
+                  "\u8d22\u52a1\u6cd5\u52a1\u5408\u89c4\u90e8",
+                  "HRBP\u4e0e\u7ec4\u7ec7\u53d1\u5c55\u90e8",
+                  "\u667a\u80fd\u4ea7\u54c1\u65b9\u6848\u90e8",
+                  "PMO\u7ecf\u8425\u6cbb\u7406\u529e\u516c\u5ba4",
+                  "\u884c\u653f\u4e0e\u804c\u573a\u8fd0\u8425\u90e8",
+                  "\u603b\u7ecf\u529e",
+                  "\u5f00\u53d1\u90e8",
+                  "\u591a\u8bed\u79cd\u6570\u636e\u4ea4\u4ed8\u7ebf",
+                  "Agent\u4ea4\u4ed8\u4e0e\u884c\u4e3a\u8f68\u8ff9\u4ea4\u4ed8\u7ebf",
+                  "\u4ee3\u7801\u63a8\u7406\u4ea4\u4ed8\u7ebf",
+                  "\u9ad8\u8d28\u91cf\u6570\u636e\u6784\u5efa\u4ea4\u4ed8\u7ebf",
+                  "\u591a\u6a21\u6001\u6570\u636e\u4ea4\u4ed8\u7ebf",
+                  "\u901a\u7528\u6a21\u578b\u6d4b\u8bc4\u4ea4\u4ed8\u7ebf",
+                  "\u65b9\u8a00\u8bed\u97f3\u4ea4\u4ed8\u7ebf"
                 ]
               },
               {
                 "type": "string",
                 "enum": [
-                  "公司通用常识",
+                  "\u516c\u53f8\u901a\u7528\u5e38\u8bc6",
                   ""
                 ]
               }
@@ -26135,13 +26350,13 @@
           "difficulty": {
             "type": "string",
             "enum": [
-              "入门",
-              "进阶",
-              "挑战",
+              "\u5165\u95e8",
+              "\u8fdb\u9636",
+              "\u6311\u6218",
               ""
             ],
             "title": "Difficulty",
-            "default": "入门"
+            "default": "\u5165\u95e8"
           },
           "order": {
             "anyOf": [
@@ -26163,7 +26378,8 @@
                 "enum": [
                   "learning",
                   "assessment",
-                  "checkin"
+                  "checkin",
+                  "form"
                 ]
               },
               {
@@ -26171,6 +26387,12 @@
               }
             ],
             "title": "Completionmode"
+          },
+          "assessmentTitle": {
+            "type": "string",
+            "maxLength": 160,
+            "title": "Assessmenttitle",
+            "default": ""
           },
           "assessmentUrl": {
             "type": "string",

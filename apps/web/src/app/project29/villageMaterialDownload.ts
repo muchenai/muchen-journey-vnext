@@ -48,3 +48,78 @@ export function startVillageMaterialDownload(url: string, name: string, parent: 
   parent.appendChild(anchor);
   try { anchor.click(); } finally { anchor.remove(); }
 }
+
+export function normalizeVillageExternalUrl(value?: string): string {
+  const trimmed = value?.trim() ?? "";
+  if (!trimmed || /[\\\u0000-\u001f\s]/.test(trimmed) || trimmed.startsWith("/")) return "";
+  const candidate = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : /^(?:[a-z\d-]+\.)+[a-z]{2,}(?:[/?#]|$)/i.test(trimmed)
+      ? `https://${trimmed}`
+      : "";
+  if (!candidate) return "";
+  try {
+    const parsed = new URL(candidate);
+    return (parsed.protocol === "https:" || parsed.protocol === "http:") && !parsed.username && !parsed.password
+      ? parsed.href
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+export function splitTextWithExternalUrls(text: string): Array<{ type: "text" | "link"; value: string; href?: string }> {
+  const parts: Array<{ type: "text" | "link"; value: string; href?: string }> = [];
+  let cursor = 0;
+  for (const match of text.matchAll(/https?:\/\/[^\s<>"`，。；！？、（）【】]+/gi)) {
+    const start = match.index ?? 0;
+    const raw = match[0].replace(/[.,;!?:]+$/, "").replace(/\)$/, s => match[0].includes("(") ? s : "");
+    const href = normalizeVillageExternalUrl(raw);
+    if (!href) continue;
+    if (start > cursor) parts.push({ type: "text", value: text.slice(cursor, start) });
+    parts.push({ type: "link", value: raw, href });
+    cursor = start + raw.length;
+  }
+  if (cursor < text.length) parts.push({ type: "text", value: text.slice(cursor) });
+  return parts.length ? parts : [{ type: "text", value: text }];
+}
+
+export function handleVillageExternalLinkClick(
+  event?: {
+    defaultPrevented?: boolean;
+    button?: number;
+    metaKey?: boolean;
+    ctrlKey?: boolean;
+    shiftKey?: boolean;
+    altKey?: boolean;
+    preventDefault?: () => void;
+  },
+  rawHref?: string,
+): void {
+  if (
+    !rawHref ||
+    event?.defaultPrevented ||
+    (event?.button ?? 0) !== 0 ||
+    event?.metaKey ||
+    event?.ctrlKey ||
+    event?.shiftKey ||
+    event?.altKey ||
+    typeof window === "undefined"
+  ) {
+    return;
+  }
+  if (!/\b(?:Lark|Feishu)\//i.test(window.navigator?.userAgent ?? "")) return;
+  try {
+    const parsed = new URL(rawHref);
+    if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.username || parsed.password) return;
+    const host = parsed.hostname.toLowerCase();
+    if (window.location?.origin && parsed.origin === window.location.origin) return;
+    const appLink = host === "applink.feishu.cn" || host === "applink.larksuite.com"
+      ? parsed.href
+      : `${host === "larksuite.com" || host.endsWith(".larksuite.com") ? "https://applink.larksuite.com" : "https://applink.feishu.cn"}/client/web_url/open?mode=window&url=${encodeURIComponent(parsed.href)}`;
+    event?.preventDefault?.();
+    window.location.assign(appLink);
+  } catch {
+    /* Let standard anchor navigation proceed if URL parsing fails. */
+  }
+}

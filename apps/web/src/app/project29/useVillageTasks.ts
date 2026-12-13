@@ -3,15 +3,17 @@ import type { PracticeTask } from "./moduleDemoData";
 import type { ModuleStatusName } from "./ModuleShell";
 
 export const VILLAGE_DIRECTIONS = ["产品开发", "数据交付", "技术开发", "PMO", "AI评测", "质量检测", "项目管理", "AI 能力"];
-export type VillageTaskCommand = "claim" | "draft" | "submit" | "cancel";
+export type VillageTaskCommand = "claim" | "draft" | "submit" | "cancel" | "completeLearning" | "syncForm";
 export type VillageChapterCourse = {id:string; title:string; summary:string; chapters:number; progress:number; completed:boolean; studyStatus?:"learning" | "completed" | "not_started"};
 export type VillageTask = PracticeTask & {
   status:ModuleStatusName; versionId:string; assignmentId:string|null; revision:number|null;
   claimed?:boolean;
   archived?:boolean;
-  completionMode?: "learning" | "assessment" | "checkin";
+  completionMode?: "learning" | "assessment" | "checkin" | "form" | null;
+  assessmentTitle?: string;
   assessmentUrl?: string;
   openedMaterials?: number[];
+  feishuResult?: { result: string; score?: number; correctCount?: number; submittedMs?: number } | null;
   completedAt?: string | null;
   checkinConfirmed?: boolean;
   minimumAnswerLength?: number;
@@ -100,9 +102,10 @@ export function useVillageTasks(enabled:boolean) {
     }
     writing.current = true; ++sequence.current; setBusy(true); setError("");
     try {
+      const noAnswer = command === "cancel" || command === "completeLearning" || command === "syncForm";
       const response = await fetch("/api/learner/village", {method:"POST", headers:{"Content-Type":"application/json"},
         body:JSON.stringify({command, taskId:task.id, versionId:task.versionId, revision:task.revision,
-          key:crypto.randomUUID(), ...(command === "cancel" ? {} : {answer})})});
+          key:crypto.randomUUID(), ...(noAnswer ? {} : {answer})})});
       const data = await response.json();
       if (!response.ok) {
         if (response.status === 403 || response.status === 409) await refresh(true);
@@ -117,5 +120,21 @@ export function useVillageTasks(enabled:boolean) {
       return null;
     } finally { writing.current = false; setBusy(false); }
   }
-  return {tasks, error, loading, ready, busy, refresh, mutate, wallet, requiredRemaining, requiredTotal, requiredCourses, electiveCourses};
+  async function readMaterial(task:VillageTask, index:number) {
+    if (!enabled || task.status === "available" || task.status === "completed") return;
+    if ((task.openedMaterials ?? []).includes(index)) return;
+    const optimistic = [...new Set([...(task.openedMaterials ?? []), index])].sort((a, b) => a - b);
+    currentTasks.current = currentTasks.current.map(row => row.id === task.id ? { ...row, openedMaterials: optimistic } : row);
+    setTasks(currentTasks.current);
+    try {
+      const response = await fetch("/api/learner/village", {method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({command:"readMaterial", taskId:task.id, index, key:crypto.randomUUID()})});
+      const data = await response.json();
+      if (response.ok && data?.id === task.id) {
+        currentTasks.current = currentTasks.current.map(row => row.id === task.id ? data : row);
+        setTasks(currentTasks.current);
+      }
+    } catch { /* Optimistic read stays; next poll/complete checks canonical state. */ }
+  }
+  return {tasks, error, loading, ready, busy, refresh, mutate, readMaterial, wallet, requiredRemaining, requiredTotal, requiredCourses, electiveCourses};
 }

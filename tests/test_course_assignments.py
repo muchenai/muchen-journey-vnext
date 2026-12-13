@@ -203,3 +203,24 @@ def test_two_assignments_files_links_xp_and_authorized_downloads(people, camp):
         assert data(student.post(path,json=feedback))["chapterProgress"]["ch"]["reflection"]["text"] == feedback["text"]
     else:
         assert student.post(path, json=feedback).status_code in (409, 422)
+
+
+def test_named_homework_links_persist_and_renaming_preserves_learning_revision(people):
+    owner, _, student, _ = people
+    url = "https://zx6w57w0j34.feishu.cn/share/base/form/shrcnrAB1lToaJdWJxnJMeSeQ2c"
+    raw = draft(title="命名作业链接课程")
+    raw["chapters"][0]["assessments"] = [dict(
+        id="exam1", prompt="阅读材料后填写表单考试。", xp=0,
+        links=[url], linkTitles={url: "初步认识AI表单考试"}, linkKinds={url: "form"},
+    )]
+    live = next(c for c in data(owner.post(OPS, json=dict(action="saveCourse", course=raw, intent="publish")))["courses"] if c["title"] == "命名作业链接课程")
+    task, = live["chapters"][0]["assessments"]
+    assert task["linkTitles"] == {url: "初步认识AI表单考试"}
+    assert task["linkKinds"] == {url: "form"}
+    learner_course = next(c for c in data(student.get(ME))["courses"] if c["id"] == live["id"])
+    assert learner_course["chapters"][0]["assessments"][0]["linkTitles"] == {url: "初步认识AI表单考试"}
+    initial_rev = live["learningRevision"]
+    live["chapters"][0]["assessments"][0]["linkTitles"] = {url: "新命名的课后考试"}
+    updated = next(c for c in data(owner.post(OPS, json=dict(action="saveCourse", course=live, intent="publish")))["courses"] if c["id"] == live["id"])
+    assert updated["learningRevision"] == initial_rev
+    assert updated["chapters"][0]["assessments"][0]["linkTitles"] == {url: "新命名的课后考试"}

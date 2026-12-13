@@ -13,7 +13,7 @@ export type JourneyContextValue = {
   feishuClient?: boolean;
   initialNotice?: string;
   localVillagePreview?: boolean;
-  academyEntry?: { courseId?: string; section?: string; query?: string };
+  academyEntry?: { courseId?: string; section?: string; query?: string; growth?: boolean };
   configurableExploration?: boolean;
   explorationVariant?: "cards" | "list" | "path";
   explorationTaskId?: string;

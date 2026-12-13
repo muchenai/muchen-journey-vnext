@@ -1,8 +1,8 @@
 import { escapeHtml as e } from './core.js?v=20261030-member-action-spacing';
-import { bindEditor, createEditor, renderCourseActions, renderEditor } from './academy-workspace-editor.js?v=20261210-feishu-results';
-import { renderCoursePreview } from './village-course-preview.js?v=20261126-task-delivery';
-import { chapterReflections, courseDetail, learnerRoster, permissions, renderWorkspace } from './academy-workspace-views.js?v=20261210-feishu-results';
-import { createHomeworkAdmin } from './academy-homework.js?v=20261210-feishu-results';
+import { bindEditor, createEditor, renderCourseActions, renderEditor } from './academy-workspace-editor.js?v=20261213-village-course-homework';
+import { renderCoursePreview } from './village-course-preview.js?v=20261213-village-course-homework';
+import { bindLearnerRoster, chapterReflections, courseDetail, learnerRoster, permissions, renderWorkspace } from './academy-workspace-views.js?v=20261213-learner-roster';
+import { createHomeworkAdmin } from './academy-homework.js?v=20261211-auto-pass-feishu';
 import { bindFieldFeedback, showFieldError } from './field-feedback.js';
 import { createCourseCompletions } from './academy-course-completions.js';
 
@@ -338,7 +338,7 @@ export function createAcademyWorkspace({ui,legacy,scope='academy',onNewPublicati
     listen('[data-aw-new]',village ? onNewPublication : ()=>edit(null));
     listen('[data-aw-duplicate]',duplicateCourse);
     listen('[data-hw-new]',manageHomework);
-    listen('[data-aw-learners]',()=>dialog(learnerRoster(data)));
+    listen('[data-aw-learners]',()=>dialog(learnerRoster(data),modal=>bindLearnerRoster(modal,data)));
     listen('[data-aw-reflections]',showReflections);
     listen('[data-aw-legacy]',()=>{historyView=true;refresh();void legacy.activate();});
     listen('[data-aw-tab]',b=>{

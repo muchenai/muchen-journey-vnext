@@ -182,7 +182,7 @@ export function ModuleHeader({
           />
           <kbd>{onSearchSubmit ? "↵" : macPlatform ? "⌘ K" : "Ctrl + K"}</kbd>
         </label>
-        <ReviewNotificationBell>
+        <ReviewNotificationBell active={active}>
           <ModuleIcon file="99dd2" size={20} />
         </ReviewNotificationBell>
         <button

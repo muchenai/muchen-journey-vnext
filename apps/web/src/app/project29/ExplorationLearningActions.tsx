@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { VillageTask, VillageTaskCommand } from "./useVillageTasks";
 import { VillageTaskForm } from "./VillageTaskForm";
-import { hasExplorationReferenceFiles, needsExplorationClaim } from "./explorationTaskState";
+import { handleExplorationExternalLinkClick, hasExplorationReferenceFiles, needsExplorationClaim } from "./explorationTaskState";
 
 export function ExplorationLearningActions({ task, busy, hasNext, actionsContainer, onComplete, onContinue }: {
   task: VillageTask;
@@ -56,7 +56,7 @@ export function ExplorationLearningActions({ task, busy, hasNext, actionsContain
 export function ExplorationAssessmentEntry({ url, onStart }: { url?: string; onStart?: () => void }) {
   let href: string | null = null;
   try { const parsed = new URL(url || ""); if (["http:", "https:"].includes(parsed.protocol)) href = parsed.href; } catch { /* An unconfigured test must not produce an invented destination. */ }
-  return <div className="ex-assessment-entry"><div><span>培训测试</span><h3>完成测试，再提交测试结果</h3><p>{href ? "测试将在新页面打开。完成后返回这里，填写结果或结果文档链接并提交。" : "测试入口暂未配置，请等待管理员补充实际测试链接。"}</p></div>{href ? <a className="module-primary" href={href} target="_blank" rel="noopener noreferrer" onClick={onStart}>进入测试 ↗</a> : <span className="ex-assessment-unavailable">测试链接待配置</span>}</div>;
+  return <div className="ex-assessment-entry"><div><span>培训测试</span><h3>完成测试，再提交测试结果</h3><p>{href ? "测试将在新页面打开。完成后返回这里，填写结果或结果文档链接并提交。" : "测试入口暂未配置，请等待管理员补充实际测试链接。"}</p></div>{href ? <a className="module-primary" href={href} target="_blank" rel="noopener noreferrer" onClick={event => handleExplorationExternalLinkClick(event, href, onStart)}>进入测试 ↗</a> : <span className="ex-assessment-unavailable">测试链接待配置</span>}</div>;
 }
 
 export function ExplorationAssessmentActions({ task, answer, busy, savedMessage, beforeActions, hasNext, actionsContainer, onAnswer, onAction, onContinue }: {

@@ -1,7 +1,7 @@
 """Authenticated staff capability, roster matching and growth-account invariants."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from starlette.requests import Request
@@ -420,5 +420,127 @@ def test_two_protected_super_admins_issue_by_default_plus_two_configured_issuers
         with pytest.raises(ApiError) as denied:
             read_experience(request(), unconfigured_admin, session)
         assert denied.value.status_code == 403
+
+
+def test_experience_grants_deliver_learner_notifications_with_read_and_migration_continuity(accounts):
+    from journey_api.account_reset_progress import apply_progress_reset, progress_plan
+    from journey_api.learner_notification_routes import list_notifications, read_all, read_one
+    from journey_api.management_access_models import OfflineExperienceGrant
+
+    owner, issuer, other, corporate = accounts
+    configure(owner, issuer, other)
+    colleague = person(owner.organization_id, "同批次同事")
+
+    # Historical grants without `notified: True` never spam learners retroactively.
+    with SessionLocal.begin() as session:
+        session.add(OfflineExperienceGrant(
+            organization_id=owner.organization_id,
+            user_id=corporate.id,
+            issuer_id=issuer.id,
+            xp=40,
+            points=4,
+            batch="历史存量批次",
+            reason="历史线下积分",
+            content={"name": corporate.display_name, "employeeNo": "", "department": "", "by": issuer.display_name},
+        ))
+
+    with SessionLocal() as session:
+        assert list_notifications(request(), limit=30, actor=corporate, session=session)["data"] == {
+            "items": [], "unreadCount": 0, "nextCursor": None,
+        }
+
+    # Single grant immediately delivers an unread EXPERIENCE notification to the recipient.
+    assert change(issuer, Grant(
+        action="grant",
+        mode="single",
+        batch="12 月新员工集训",
+        reason="完成线下实操考核",
+        rows=[{"learnerId": corporate.id, "points": 5}],
+    )) == {"added": 1, "skipped": 0}
+
+    # Batch roster grant delivers notifications to each newly credited learner without duplicating skipped ones.
+    snap = lookup(issuer, [corporate.display_name, colleague.display_name])
+    assert change(issuer, Grant(
+        action="grant",
+        mode="list",
+        batch="12 月团建共创",
+        reason="小组路演优胜奖励",
+        snapshotId=snap["snapshotId"],
+        rows=[
+            {"learnerId": corporate.id, "name": corporate.display_name, "points": 3},
+            {"learnerId": colleague.id, "name": colleague.display_name, "points": 2},
+        ],
+    )) == {"added": 2, "skipped": 0}
+
+    with SessionLocal() as session:
+        admin_grants = read_experience(request(), issuer, session)["data"]["grants"]
+        assert all("notified" not in g and "notificationReadAt" not in g for g in admin_grants)
+
+        inbox = list_notifications(request(), limit=30, actor=corporate, session=session)["data"]
+        assert inbox["unreadCount"] == 2 and len(inbox["items"]) == 2
+        latest, first = inbox["items"]
+        assert latest["source"] == "EXPERIENCE" and latest["eventType"] == "XP_CREDITED"
+        assert latest["batch"] == "12 月团建共创" and latest["taskTitle"] == "小组路演优胜奖励"
+        assert latest["awardedXp"] == 30 and latest["points"] == 3
+        assert latest["issuerName"] == issuer.display_name and latest["readAt"] is None
+        assert first["batch"] == "12 月新员工集训" and first["awardedXp"] == 50
+
+        colleague_inbox = list_notifications(request(), limit=30, actor=colleague, session=session)["data"]
+        assert colleague_inbox["unreadCount"] == 1 and colleague_inbox["items"][0]["awardedXp"] == 20
+
+        # Cross-learner isolation holds for cursor and mark-read.
+        with pytest.raises(ApiError) as foreign_read:
+            read_one(UUID(latest["id"]), request(), actor=colleague, session=session)
+        assert foreign_read.value.status_code == 404
+
+    # Phone-to-Feishu graduation code migration retains unread pre-migration Feishu XP notifications and can mark them read.
+    retired = person(owner.organization_id, "毕业码迁移学员")
+    now = datetime.now(UTC)
+    with SessionLocal.begin() as session:
+        session.get(User, retired.id).status = UserStatus.DISABLED
+        session.add(CompletionCode(
+            id=uuid4(),
+            organization_id=retired.organization_id,
+            user_id=retired.id,
+            code_hash=uuid4().hex,
+            code_ciphertext="test",
+            code_hint="test",
+            expires_at=now + timedelta(days=1),
+            used_at=now,
+            migrated_to_user_id=corporate.id,
+        ))
+
+    with SessionLocal() as session:
+        migrated_inbox = list_notifications(request(), limit=30, actor=retired, session=session)["data"]
+        assert migrated_inbox["unreadCount"] == 2
+        read_one(UUID(first["id"]), request(), actor=retired, session=session)
+        after_one = list_notifications(request(), limit=30, actor=retired, session=session)["data"]
+        assert after_one["unreadCount"] == 1 and after_one["items"][0]["id"] == latest["id"]
+
+    # Replaying an already-granted single batch never re-opens an already-read notification.
+    assert change(issuer, Grant(
+        action="grant",
+        mode="single",
+        batch="12 月新员工集训",
+        reason="完成线下实操考核",
+        rows=[{"learnerId": corporate.id, "points": 5}],
+    )) == {"added": 0, "skipped": 1}
+
+    with SessionLocal() as session:
+        still_one = list_notifications(request(), limit=30, actor=retired, session=session)["data"]
+        assert still_one["unreadCount"] == 1 and still_one["items"][0]["id"] == latest["id"]
+        read_all(request(), actor=colleague, session=session)
+        assert list_notifications(request(), limit=30, actor=colleague, session=session)["data"]["unreadCount"] == 0
+
+    # Resetting rewards clears unread XP notifications from the active learning round.
+    with SessionLocal.begin() as session:
+        plan = progress_plan(session, owner.organization_id, corporate.id, lock=True)
+        new_owner_id = apply_progress_reset(session, owner.organization_id, corporate.id, plan, ["rewards"])
+    reset_actor = Actor(new_owner_id, owner.organization_id, frozenset({Role.LEARNER}), corporate.display_name, entry_role=Role.LEARNER)
+    with SessionLocal() as session:
+        assert list_notifications(request(), limit=30, actor=reset_actor, session=session)["data"] == {
+            "items": [], "unreadCount": 0, "nextCursor": None,
+        }
+
 
 

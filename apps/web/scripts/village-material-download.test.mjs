@@ -242,3 +242,52 @@ test('repeated material clicks share one pending request and closing the task ab
   assert.equal(objectUrls,0);
   assert.equal(downloads,0);
 });
+
+test('village external links open via Feishu AppLink inside Feishu client and linkify plain-text URLs',()=>{
+  const helper=load();
+  const realHelpers={
+    requestVillageMaterial:helper.requestVillageMaterial,
+    startVillageMaterialDownload:helper.startVillageMaterialDownload,
+    normalizeVillageExternalUrl:helper.normalizeVillageExternalUrl,
+    splitTextWithExternalUrls:helper.splitTextWithExternalUrls,
+    handleVillageExternalLinkClick:helper.handleVillageExternalLinkClick,
+  };
+  const VillageTaskMaterials=loadMaterials({downloadHelpers:realHelpers});
+  const wiki='https://zx6w57w0j34.feishu.cn/wiki/ZFk9wsKENiLPjYkwJmTc4P7Jnee?from=from_copylink';
+  const materials=[
+    {type:'link',name:'IT 部高频问答 QA',url:'zx6w57w0j34.feishu.cn/wiki/ZFk9wsKENiLPjYkwJmTc4P7Jnee?from=from_copylink',text:''},
+    {type:'text',name:'补充资料',url:'',text:`请直接查阅：${wiki}。`},
+  ];
+  const html=renderToStaticMarkup(React.createElement(VillageTaskMaterials,{task:{id:task,versionId:'version-1',materials}}));
+  assert.equal((html.match(/<a\b/g)||[]).length,2);
+  assert.ok(html.includes(`href="${wiki.replace(/&/g,'&amp;')}"`));
+
+  // Inside Feishu Client WebView, clicking opens native Feishu AppLink window without opening an external browser.
+  const assigned=[];
+  const feishuCode=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+  const feishuMod={exports:{}};
+  vm.runInNewContext(feishuCode,{
+    module:feishuMod,exports:feishuMod.exports,URL,
+    window:{
+      navigator:{userAgent:'Mozilla/5.0 Lark/7.30.0 Feishu/7.30.0 WebApp'},
+      location:{origin:'https://journey.muchenai.com',assign(url){assigned.push(url);}},
+    },
+  });
+  let prevented=false;
+  feishuMod.exports.handleVillageExternalLinkClick({button:0,preventDefault(){prevented=true;}},wiki);
+  assert.equal(prevented,true);
+  assert.deepEqual(assigned,[`https://applink.feishu.cn/client/web_url/open?mode=window&url=${encodeURIComponent(wiki)}`]);
+
+  // Outside Feishu Client (standard browsers), native <a target="_blank"> navigation proceeds untouched.
+  const browserMod={exports:{}};
+  vm.runInNewContext(feishuCode,{
+    module:browserMod,exports:browserMod.exports,URL,
+    window:{
+      navigator:{userAgent:'Mozilla/5.0 Chrome/131.0.0.0 Safari/537.36'},
+      location:{origin:'https://journey.muchenai.com',assign(){throw Error('Should not hijack standard browser click');}},
+    },
+  });
+  let browserPrevented=false;
+  browserMod.exports.handleVillageExternalLinkClick({button:0,preventDefault(){browserPrevented=true;}},wiki);
+  assert.equal(browserPrevented,false);
+});

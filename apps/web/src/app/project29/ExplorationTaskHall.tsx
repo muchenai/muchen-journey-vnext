@@ -6,7 +6,7 @@ import { ExplorationLearningMaterial } from "./ExplorationLearningMaterial";
 import { ExplorationLearningActions, ExplorationAssessmentActions, ExplorationAssessmentEntry } from "./ExplorationLearningActions";
 import type { ExplorationTreasures } from "@/lib/exploration-treasures";
 import { isVillageTaskClaimed, type VillageTask, type VillageTaskCommand } from "./useVillageTasks";
-import { canOpenExplorationTask, explorationTaskProgress, explorationStatusLabels, hasExplorationReferenceFiles, needsExplorationClaim } from "./explorationTaskState";
+import { canOpenExplorationTask, explorationTaskProgress, explorationStatusLabels, handleExplorationExternalLinkClick, hasExplorationReferenceFiles, needsExplorationClaim } from "./explorationTaskState";
 import "./explorationTaskHall.css";
 import "./explorationTaskDetail.css";
 
@@ -474,7 +474,7 @@ export function ExplorationTaskHall({ identity, searchQuery = "", initialTaskId,
                     <ExplorationLearningMaterial key={`${selected.id}:${selected.versionId}:task:${index}:${material.name}`}
                       taskId={selected.id} index={index} material={material} group="task" previewMedia={!referenceFiles} />)}</ul>
                 : !selectedAssessmentHref && <p className="extd-empty">本任务暂无任务文件。</p>}
-              {previousTestHref && <a href={previousTestHref} target="_blank" rel="noopener noreferrer">查看原测试链接 ↗</a>}
+              {previousTestHref && <a href={previousTestHref} target="_blank" rel="noopener noreferrer" onClick={event => handleExplorationExternalLinkClick(event, previousTestHref)}>查看原测试链接 ↗</a>}
               {selectedMode === "assessment" && selectedAssessmentHref && <ExplorationAssessmentEntry url={selected.assessmentUrl} onStart={needsExplorationClaim(selected) ? () => { void act(selected, "claim"); } : undefined} />}
             </section>
             <section className="ex-detail-section ex-submit-section" id="ex-detail-submit" aria-labelledby="ex-detail-submit-title" tabIndex={-1}>

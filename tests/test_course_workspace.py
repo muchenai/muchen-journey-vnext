@@ -226,8 +226,10 @@ def test_chapter_homework_resource_validation(people):
         return owner.post(OPS, params={"camp": camp}, json={"action": "saveCourse", "course": course, "intent": "publish"})
 
     assert save({}).status_code == 422
+    assert save({}, "village").status_code == 422
     assert save({"links": ["invalid"]}).status_code == 422
-    assert save({"links": ["https://example.org"]}, "village").status_code == 422
+    assert save({"links": ["invalid"]}, "village").status_code == 422
+    assert save({"links": ["https://example.org"]}, "village").status_code == 200
     assert save({"links": [f"https://example.org/{i}" for i in range(9)]}).status_code == 422
     name = "作业.html"
     content = b"x" * (2*1024*1024+1)
@@ -498,6 +500,14 @@ def test_pending_course_follows_role_changes_and_records_a_required_return_reaso
 def test_village_required_and_verified_video(people):
     owner, _, student, _ = people
     path = OPS + "?camp=village"
+    form_course = draft(title="必修表单")
+    form_course["chapters"][0]["homework"] = ""
+    form_course["chapters"][0]["homeworkXp"] = 0
+    data(
+        owner.post(
+            path, json={"action": "saveCourse", "course": {**form_course, "required": True}, "intent": "publish"}
+        )
+    )
     data(
         owner.post(
             path, json={"action": "saveCourse", "course": {**draft(), "required": True}, "intent": "publish"}
@@ -517,20 +527,35 @@ def test_village_required_and_verified_video(people):
     path = ME + "?camp=village"
     listing = data(student.get(path))
     assert (
-        listing["requiredRemaining"] == 1
+        listing["requiredRemaining"] == 2
         and len(listing["lockedCourses"]) == 1
-        and len(listing["courses"]) == 1
+        and len(listing["courses"]) == 2
     )
-    mandatory = listing["courses"][0]
+    form_mandatory = next(c for c in listing["courses"] if c["title"] == "必修表单")
+    mandatory = next(c for c in listing["courses"] if c["title"] != "必修表单")
+    completed_form = data(
+        student.post(
+            path,
+            json={
+                "id": form_mandatory["id"],
+                "revision": form_mandatory["revision"],
+                "command": "readMaterial",
+                "materialId": "m1",
+            },
+        )
+    )
+    assert completed_form["completed"] and completed_form["progress"] == 100
     summary = data(student.get(ME + "/village-summary"))
-    assert summary["requiredRemaining"] == 1 and summary["requiredCourses"][0]["id"] == mandatory["id"]
+    assert summary["requiredRemaining"] == 1 and {c["id"] for c in summary["requiredCourses"]} == {
+        form_mandatory["id"],
+        mandatory["id"],
+    }
     assert summary["electiveCourses"][0]["id"] == eid
     assert student.post(path, json={"id": eid, "command": "favorite", "saved": True}).status_code == 403
     common = dict(id=mandatory["id"], revision=mandatory["revision"], chapterId="ch")
     for payload in (
         dict(command="readMaterial", materialId="m1"),
         dict(command="assessment", kind="homework", text="提交"),
-        dict(command="reflection", text="心得"),
     ):
         data(student.post(path, json={**common, **payload}))
     unlocked = data(student.get(path))

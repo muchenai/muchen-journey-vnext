@@ -89,9 +89,6 @@ def progress(c, state=None, *, scope=None):
         materials_done = all(mid in learned for section in chapter["sections"] for mid in section["materialIds"])
         if village:
             cs["reflection"] = recorded_reflection(cs.get("reflection"))
-            earned += bool(cs["reflection"])
-            total += 1
-            work_done = work_done and bool(cs["reflection"])
         else:
             cs.pop("reflection", None)
         done += int(materials_done and work_done)
@@ -223,11 +220,14 @@ def access(session, actor, row):
             assert_village_unlocked(session, actor)
 
 
-def award(session, actor, row, award_key, title, amount):
+def award(session, actor, row, award_key, title, amount, *, issuer_name=None):
+    from journey_api.academy_homework_models import AcademyHomeworkNotification
+
+    award_id = uuid.uuid4()
     result = session.execute(
         insert(CourseStudyAward)
         .values(
-            id=uuid.uuid4(),
+            id=award_id,
             organization_id=actor.organization_id,
             user_id=actor.id,
             course_id=row.id,
@@ -239,7 +239,33 @@ def award(session, actor, row, award_key, title, amount):
         .on_conflict_do_nothing(constraint="uq_course_study_credit")
         .returning(CourseStudyAward.id)
     )
-    return amount if result.scalar_one_or_none() else 0
+    inserted_id = result.scalar_one_or_none()
+    if inserted_id and amount > 0:
+        batch_label = "AI 学院完课奖励" if row.scope == "academy" else "新手村完课奖励"
+        details = {
+            "kind": "COURSE_XP",
+            "scope": row.scope,
+            "courseId": str(row.id),
+            "courseTitle": (row.live or {}).get("title") or title,
+            "awardKey": award_key,
+            "awardedXp": amount,
+            "batch": batch_label,
+        }
+        if issuer_name:
+            details["issuerName"] = issuer_name
+        session.execute(
+            insert(AcademyHomeworkNotification)
+            .values(
+                id=inserted_id,
+                organization_id=actor.organization_id,
+                learner_id=actor.id,
+                title=title[:240],
+                event_type="COURSE_XP",
+                details=details,
+            )
+            .on_conflict_do_nothing(index_elements=["id"])
+        )
+    return amount if inserted_id else 0
 
 
 def award_assessment(session, actor, row, chapter, task, amount):
@@ -253,13 +279,7 @@ def award_assessment(session, actor, row, chapter, task, amount):
 def settle(session, actor, row, state):
     if row.scope == "academy":
         return  # The series award is issued only when the super administrator approves completion.
-    videos = [m for m in row.live["materials"] if m["kind"] == "video"]
-    complete = (
-        all(state["watches"].get(m["id"], {}).get("completed") for m in videos)
-        if videos
-        else all(m["id"] in state["opened"] for m in row.live["materials"])
-    )
-    if complete:
+    if progress(row.live, state, scope=row.scope)["status"] == "passed":
         award(session, actor, row, "series-completion", row.live["title"], row.live["rewardXp"])
 
 
@@ -318,8 +338,6 @@ def edit_command(session, actor, row, b):
             task = next((item for item in tasks if item["id"] == task_id), None)
             if not task:
                 fail("本章未配置这项作业。")
-            if row.scope == "academy" and task.get("feishuQuizSet"):
-                fail("这份作业由飞书表单同步，请完成表单后查看作业反馈。", 409)
             previous = assessment_answer(cs, task_id)
             if not previous or previous.get("status") == "returned":
                 if row.scope == "academy" and b.get("submissionRevision", 0) != (previous or {}).get("revision", 0):

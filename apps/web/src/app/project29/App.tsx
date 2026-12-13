@@ -10,7 +10,7 @@ import { explorationOnlyMessage, isCompanyModule } from "@/lib/learner-module-ac
 import CompanyLoginNotice from "@/app/project-ui/CompanyLoginNotice";
 import { phonePasswordError, confirmPhonePasswordError } from "@/lib/phone-password-validation";
 import { PhonePasswordField } from "../project-ui/PhonePasswordField";
-import { clientLoginErrorMessage, isFeishuClient, loginInsideFeishu } from "@/lib/feishu-client-login";
+import { clientLoginErrorMessage, isFeishuClient, loginInsideFeishu, openExternalUrl } from "@/lib/feishu-client-login";
 import { ExecutionDetail, ExecutionView, TaskCards, executionTasks } from "./ExecutionPages";
 import { UpdatedDashboard } from "./UpdatedDashboard";
 import { ModuleHub } from "./ModuleHub";
@@ -256,7 +256,7 @@ function ExperienceScreen() {
  }
  if (action === "task-link") {
    const url = task?.taskLink;
-   if (url) window.open(url, "_blank", "noopener,noreferrer");
+   if (url) (openExternalUrl ?? ((u: string) => window.open(u, "_blank", "noopener,noreferrer")))(url);
    else setNotice("当前任务暂无题目链接");
    return;
  }
@@ -268,7 +268,7 @@ function ExperienceScreen() {
    if (!material || !targetUrl || new URL(targetUrl).hostname === "example.feishu.cn") {
      setNotice("当前材料尚未配置真实内容，请联系管理员补充材料链接。"); return;
    }
-   window.open(targetUrl, "_blank", "noopener,noreferrer");
+   (openExternalUrl ?? ((u: string) => window.open(u, "_blank", "noopener,noreferrer")))(targetUrl);
    const key = completionKey(material.key);
    if (!materialCompleted(material) && experience && !savingMaterials.current.has(key)) {
      savingMaterials.current.add(key);

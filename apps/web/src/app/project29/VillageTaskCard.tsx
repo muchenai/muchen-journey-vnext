@@ -19,7 +19,7 @@ export function VillageTaskCard({ task, onOpen, locked=false }: { task: VillageT
     <button className="module-card-title" onClick={onOpen} disabled={locked}>{task.title}</button>
     <time className="module-small module-muted" dateTime={task.publishedAt}>{new Date(task.publishedAt).toLocaleString("zh-CN")}</time>
     <p className="module-card-description">{task.description}</p>
-    <div className="module-meta"><span>{task.category}</span><span>{task.level}</span><span>{estimatedTime(task.minutes)}</span><span>{task.review}</span></div>
+    <div className="module-meta"><span>{task.level}</span><span>{estimatedTime(task.minutes)}</span><span>{task.review}</span></div>
     <div className="module-reward-box">
       <div className="module-rewards">
         <div><small>经验值</small><strong>+{task.experience} XP</strong></div>
@@ -45,12 +45,19 @@ function VillageBadgeAllocations({ task }: { task: VillageTask }) {
 }
 
 export function VillageTaskRewards({ task }: { task: VillageTask }) {
+  const mode = task.completionMode
+  const heading = mode === "learning" ? "完成阅读后的奖励" : mode === "form" ? "任务完成奖励" : "审核通过后的奖励"
+  const note = mode === "learning"
+    ? "逐份打开或观看全部学习材料并确认完成后，立即发放经验值和分类型徽章点。"
+    : mode === "form"
+      ? "填写飞书表单并达到及格标准后，自动同步成绩并发放经验值和分类型徽章点。"
+      : "仅发放经验值和发布者配置的分类型徽章点。提交后仍需审核，不会提前发放。"
   return <>
-    <h3>审核通过后的奖励</h3>
+    <h3>{heading}</h3>
     <div className="module-task-reward-preview">
       <p>经验值：<strong>+{task.experience} XP</strong></p>
       <VillageBadgeAllocations task={task} />
-      <small>仅发放经验值和发布者配置的分类型徽章点。提交后仍需审核，不会提前发放。</small>
+      <small>{note}</small>
     </div>
   </>
 }

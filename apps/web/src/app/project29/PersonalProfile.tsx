@@ -1,5 +1,6 @@
 import { ProfileExchange } from "./ProfileExchange";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { xpArrivalNotificationEvent } from "@/lib/learner-notifications";
 import { ModuleIcon, ModulePanel } from "./ModuleShell";
 import { LearnerBack } from "./LearnerBack";
 import { AcademyFavoritesPreview } from "./AcademyLearning";
@@ -24,7 +25,7 @@ export function ExplorationProfile({ name, onBack }: { name: string; onBack: () 
   </div>;
 }
 
-export function PersonalProfile({name,onBack,onAcademy,onAcademyFavorites,onBadgeShop,onBadgeCatalog,onBadgeOwned}:{name:string;onBack:()=>void;onAcademy:()=>void;onAcademyFavorites:()=>void;onBadgeShop:()=>void;onBadgeCatalog:()=>void;onBadgeOwned:()=>void}){
+export function PersonalProfile({name,initialShowGrowth=false,onBack,onAcademy,onAcademyFavorites,onBadgeShop,onBadgeCatalog,onBadgeOwned}:{name:string;initialShowGrowth?:boolean;onBack:()=>void;onAcademy:()=>void;onAcademyFavorites:()=>void;onBadgeShop:()=>void;onBadgeCatalog:()=>void;onBadgeOwned:()=>void}){
   const [collection,setCollection]=useState<ProfileCollection|null>(null);
   const [error,setError]=useState("");
   const pending=useRef<AbortController|null>(null);
@@ -40,28 +41,30 @@ export function PersonalProfile({name,onBack,onAcademy,onAcademyFavorites,onBadg
     }).catch(failure=>{if(!controller.signal.aborted)setError(failure instanceof Error?failure.message:"成长数据读取失败，请重试。")})
       .finally(()=>{if(pending.current===controller)pending.current=null;});
   },[]);
-  useEffect(()=>{
-    const initial=window.setTimeout(refresh,0);
-    const check=()=>{if(!document.hidden)refresh();};
-    const timer=window.setInterval(check,30000);
-    window.addEventListener("focus",check);
-    document.addEventListener("visibilitychange",check);
-    return()=>{window.clearTimeout(initial);pending.current?.abort();pending.current=null;window.clearInterval(timer);window.removeEventListener("focus",check);document.removeEventListener("visibilitychange",check);};
-  },[refresh]);
   const refreshNow = useCallback(() => {
     pending.current?.abort();
     pending.current = null;
     refresh();
   }, [refresh]);
+  useEffect(()=>{
+    const initial=window.setTimeout(refresh,0);
+    const check=()=>{if(!document.hidden)refresh();};
+    const onXpArrival=()=>{if(!document.hidden)refreshNow();};
+    const timer=window.setInterval(check,30000);
+    window.addEventListener("focus",check);
+    window.addEventListener(xpArrivalNotificationEvent,onXpArrival);
+    document.addEventListener("visibilitychange",check);
+    return()=>{window.clearTimeout(initial);pending.current?.abort();pending.current=null;window.clearInterval(timer);window.removeEventListener("focus",check);window.removeEventListener(xpArrivalNotificationEvent,onXpArrival);document.removeEventListener("visibilitychange",check);};
+  },[refresh,refreshNow]);
   function applyWallet(wallet: ProfileWallet) {
     setCollection(current => current ? { ...current, wallet } : current);
     refreshNow();
   }
-  return <PersonalProfileView name={name} wallet={collection?.wallet??null} badges={collection?.badges??null} error={error} onExchanged={applyWallet} onRetry={refreshNow} onBack={onBack} onAcademy={onAcademy} onAcademyFavorites={onAcademyFavorites} onBadgeShop={onBadgeShop} onBadgeCatalog={onBadgeCatalog} onBadgeOwned={onBadgeOwned}/>;
+  return <PersonalProfileView name={name} initialShowGrowth={initialShowGrowth} wallet={collection?.wallet??null} badges={collection?.badges??null} error={error} onExchanged={applyWallet} onRetry={refreshNow} onBack={onBack} onAcademy={onAcademy} onAcademyFavorites={onAcademyFavorites} onBadgeShop={onBadgeShop} onBadgeCatalog={onBadgeCatalog} onBadgeOwned={onBadgeOwned}/>;
 }
 
-export function PersonalProfileView({name,wallet,badges,error,onRetry,onExchanged,onBack,onAcademy,onAcademyFavorites,onBadgeShop,onBadgeCatalog,onBadgeOwned}:{name:string;wallet:ProfileWallet|null;badges:Badge[]|null;error:string;onRetry:()=>void;onExchanged:(wallet:ProfileWallet)=>void;onBack:()=>void;onAcademy:()=>void;onAcademyFavorites:()=>void;onBadgeShop:()=>void;onBadgeCatalog:()=>void;onBadgeOwned:()=>void}){
-  const [showGrowth,setShowGrowth]=useState(false);
+export function PersonalProfileView({name,initialShowGrowth=false,wallet,badges,error,onRetry,onExchanged,onBack,onAcademy,onAcademyFavorites,onBadgeShop,onBadgeCatalog,onBadgeOwned}:{name:string;initialShowGrowth?:boolean;wallet:ProfileWallet|null;badges:Badge[]|null;error:string;onRetry:()=>void;onExchanged:(wallet:ProfileWallet)=>void;onBack:()=>void;onAcademy:()=>void;onAcademyFavorites:()=>void;onBadgeShop:()=>void;onBadgeCatalog:()=>void;onBadgeOwned:()=>void}){
+  const [showGrowth,setShowGrowth]=useState(initialShowGrowth);
   const xp=formatGrowthCount(wallet?.xp);
   const growth=profileGrowthLevel(wallet?.xp);
   const levelLabel=growth?`Lv.${growth.level} · ${growth.title}`:"成长等级 · —";

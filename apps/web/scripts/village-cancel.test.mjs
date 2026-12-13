@@ -141,3 +141,43 @@ test("a failed cancellation preserves active task and draft, while duplicate cli
   assert.match(latest.error, /不能取消/);
   assert.equal(h.posts.length, 1);
 });
+
+test("novice form and reading-only modes render dedicated learner controls without textareas", async () => {
+  const formTask = {
+    ...task,
+    completionMode: "form",
+    assessmentTitle: "入职常识表单",
+    assessmentUrl: "https://zx6w57w0j34.feishu.cn/share/base/form/shrcnTestForm",
+    materials: [],
+    feishuResult: { result: "不及格", score: 50, submittedMs: 1796960000000 },
+    status: "returned",
+  };
+  const hForm = formHarness({ task: formTask, enableCompletionModes: true });
+  const formHtml = renderToStaticMarkup(hForm.render());
+  assert.doesNotMatch(formHtml, /<textarea\b/);
+  assert.match(formHtml, /入职常识表单/);
+  assert.match(formHtml, /不及格/);
+  assert.match(formHtml, /50/);
+  await button(hForm.render(), "刷新表单结果").props.onClick();
+  assert.deepEqual(hForm.calls, ["syncForm"]);
+
+  const readingTask = {
+    ...task,
+    completionMode: "learning",
+    materials: [
+      { name: "文档一", type: "link", url: "https://example.com/1", text: "" },
+      { name: "文档二", type: "link", url: "https://example.com/2", text: "" },
+    ],
+    openedMaterials: [0],
+    status: "active",
+  };
+  const hRead = formHarness({ task: readingTask, enableCompletionModes: true });
+  const partialTree = hRead.render();
+  assert.doesNotMatch(renderToStaticMarkup(partialTree), /<textarea\b/);
+  assert.equal(button(partialTree, "完成材料阅读，领取奖励 →").props.disabled, true);
+  const readyTree = hRead.render({ task: { ...readingTask, openedMaterials: [0, 1] } });
+  const finishBtn = button(readyTree, "完成材料阅读，领取奖励 →");
+  assert.equal(finishBtn.props.disabled, false);
+  await finishBtn.props.onClick();
+  assert.deepEqual(hRead.calls, ["completeLearning"]);
+});

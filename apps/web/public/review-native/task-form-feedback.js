@@ -5,7 +5,7 @@ const fieldSelectors = {
   weights: '.ratio-section',
   materials: '#material-dropzone',
   taskFiles: '#task-file-dropzone',
-  completionMode: '[data-field="completionMode"], [data-requires-task]:checked',
+  completionMode: '[data-field="completionMode"], [data-requires-task]:checked, [name="novice-completion-mode"]',
   difficulty: '#task-basics',
   reviewMode: '[name="review-mode"]',
   rubric: '#add-rubric',

@@ -1,5 +1,5 @@
 export type AcademySection = { id: string; title: string; chapterLevel?: boolean; materialIds: string[] };
-export type AcademyAssessment = { id: string; type?: "assignment" | "reflection"; prompt: string; xp: number; feishuQuizSet?: string; materialId?: string; links?: string[]; files?: { id: string; name: string; size: number; url: string }[] };
+export type AcademyAssessment = { id: string; type?: "assignment" | "reflection"; prompt: string; xp: number; feishuQuizSet?: string; materialId?: string; links?: string[]; linkTitles?: Record<string, string>; linkKinds?: Record<string, string>; files?: { id: string; name: string; size: number; url: string }[] };
 export type AcademyChapter = {
   id: string;
   title: string;
@@ -12,6 +12,7 @@ export type AcademyChapter = {
 export type ChapterSubmission = {
   text: string; time: string; awardedXp: number; links?: string[];
   revision?: number; status?: ReviewStatus; feedback?: string; xpFeedback?: string;
+  feishuResult?: { result: string; score?: number; correctCount?: number };
   files?: { id: string; name: string; size: number; url: string }[];
 };
 export const reviewLabels = { sync_pending: "等待飞书结果", submitted: "待作业审核", returned: "待修改", awaiting_xp: "作业已通过", passed: "已完成" } as const;
@@ -47,19 +48,20 @@ export function assessmentPassed(submission?: ChapterSubmission) {
 }
 
 export function chapterCompleted(chapter: AcademyChapter, row: ChapterStatus | undefined, learned: Set<string>, village = false) {
-  return (!village || !!row?.reflection)
-    && chapter.sections.every(section => section.materialIds.every(id => learned.has(id)))
+  void village;
+  return chapter.sections.every(section => section.materialIds.every(id => learned.has(id)))
     && chapterAssessments(chapter).every(item => assessmentPassed(submittedWork(row, item.id)));
 }
 
 export function academyOverallPercent(materialCount: number, materialPercent: number, chapters: AcademyChapter[], states: Record<string, ChapterStatus>, village = false) {
+  void village;
   let total = materialCount;
   let earned = materialCount * materialPercent / 100;
   for (const chapter of chapters) {
     const row = states[chapter.id];
     const assessments = chapterAssessments(chapter);
-    total += Number(village) + assessments.length;
-    earned += Number(village && !!row?.reflection) + assessments.filter(item => assessmentPassed(submittedWork(row, item.id))).length;
+    total += assessments.length;
+    earned += assessments.filter(item => assessmentPassed(submittedWork(row, item.id))).length;
   }
   return total ? Math.floor(100 * earned / total + 1e-9) : 0;
 }

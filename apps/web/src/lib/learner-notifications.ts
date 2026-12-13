@@ -20,9 +20,26 @@ type AcademyNotification = NotificationRecord & {
   awardedXp?: number;
 } & ({ workId: string; chapterId?: string } | { chapterId: string; assessmentId: string; learningRevision: number });
 
-export type LearnerNotification = AcademyNotification | ReviewNotification;
+export type ExperienceNotification = NotificationRecord & {
+  source: "EXPERIENCE";
+  eventType: "XP_CREDITED";
+  kind?: "COURSE_XP";
+  scope?: "academy" | "village";
+  courseId?: string;
+  courseTitle?: string;
+  awardKey?: string;
+  batch: string;
+  awardedXp: number;
+  points?: number;
+  issuerName?: string;
+};
+
+export type LearnerNotification = AcademyNotification | ExperienceNotification | ReviewNotification;
 
 export function learnerNotificationHref(item: LearnerNotification) {
+  if (item.source === "EXPERIENCE") {
+    return "/app?" + new URLSearchParams({ view: "village", section: "profile", growth: "1" });
+  }
   if (item.source !== "ACADEMY") return `/app/tasks/${encodeURIComponent(item.assignmentId)}?view=review`;
   const params = new URLSearchParams({view:"academy", course:item.courseId});
   if ("workId" in item) {
@@ -38,6 +55,9 @@ export function learnerNotificationHref(item: LearnerNotification) {
 }
 
 export function notificationStatus(item: LearnerNotification) {
+  if (item.source === "EXPERIENCE") {
+    return `经验已到账 · +${(item.awardedXp ?? 0).toLocaleString("zh-CN")} 经验`;
+  }
   if (item.source !== "ACADEMY") return item.decision === "PASS" ? (item.source === "AI" ? "AI 评测已通过" : "审核已通过") : "已退回，请修改";
   switch (item.eventType) {
     case "SUBMITTED": return "作业提交成功 · 待审核";
@@ -48,6 +68,7 @@ export function notificationStatus(item: LearnerNotification) {
 }
 
 export const homeworkNotificationEvent = "journey-homework-submitted";
+export const xpArrivalNotificationEvent = "journey-xp-credited";
 
 export type LearnerNotificationPage = {
   items: LearnerNotification[];

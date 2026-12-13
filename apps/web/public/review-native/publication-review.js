@@ -1,9 +1,9 @@
 import { estimatedTime } from "./learning-duration.js";
 import {taskSummaryLabel} from './task-field-limits.js?v=20261208-summary-label-v2';
 import {departmentLabel} from './publishing-departments.js';
-import { escapeHtml as e, rewardBreakdown, BADGES, getReviewCamp } from './core.js?v=20261208-summary-label-v2';
+import { escapeHtml as e, rewardBreakdown, BADGES, getReviewCamp } from './core.js?v=20261213-novice-completion';
 import { localMaterialUrl } from './exploration-material-files.js';
-import {explorationTaskFiles, requiresTaskAssessment, taskCompletionLabel, explorationTestLink} from './exploration-completion.js?v=20261202-file-tasks-reviews';
+import {explorationTaskFiles, requiresTaskAssessment, taskCompletionLabel, explorationTestLink, noviceCompletionMode, noviceFormLink} from './exploration-completion.js?v=20261213-novice-completion';
 
 const labels = { pending: '待审核', approved: '已通过', rejected: '已退回' };
 const text = value => String(value ?? '');
@@ -72,11 +72,15 @@ export function createPublicationReviewController({ store, service, ui }) {
     const taskFiles = explorationTaskFiles(task);
     const assessment = requiresTaskAssessment(task);
     const testLink=explorationTestLink(task);
+    const noviceMode=noviceCompletionMode(task);
+    const formLink=noviceFormLink(task);
+    const formTitle=String(task.assessmentTitle||'').trim()||'填写任务表单';
     const rubricFiles = Array.isArray(task.rubricAttachments) ? task.rubricAttachments : [];
     const dimensions = Array.isArray(task.rubric) ? task.rubric : [];
-    return `<div class="pub-task-meta"><span>所属营地<strong>${e(campName(task))}</strong></span>${exploration?`<span>是否需要学员提交成果<strong>${assessment?'需要':'不需要'}</strong></span><span>完成方式<strong>${e(taskCompletionLabel(task))}</strong></span>`:`<span>发布部门<strong>${e(departmentLabel(task.publishingDepartment))}</strong></span><span>任务难度<strong>${e(task.difficulty || '—')}</strong></span><span>预计耗时<strong>${estimatedTime(task.minutes)}</strong></span>`}</div>
+    return `<div class="pub-task-meta"><span>所属营地<strong>${e(campName(task))}</strong></span>${exploration?`<span>是否需要学员提交成果<strong>${assessment?'需要':'不需要'}</strong></span><span>完成方式<strong>${e(taskCompletionLabel(task))}</strong></span>`:`<span>发布部门<strong>${e(departmentLabel(task.publishingDepartment))}</strong></span><span>任务难度<strong>${e(task.difficulty || '—')}</strong></span><span>预计耗时<strong>${estimatedTime(task.minutes)}</strong></span><span>完成方式<strong>${e(taskCompletionLabel(task))}</strong></span>`}</div>
       <section class="pub-detail-section"><h3>${taskSummaryLabel(task)}</h3><p class="pub-summary">${e(task.summary || '未填写'+taskSummaryLabel(task))}</p></section>
       <section class="pub-detail-section"><h3>学习材料 <small>${materials.length}</small></h3>${materialRows(materials)}</section>
+      ${!exploration&&noviceMode==='form'?`<section class="pub-detail-section"><h3>飞书表单</h3><p class="pub-summary">${e(formTitle)}</p>${formLink?`<p><a class="text-btn" href="${e(formLink)}" target="_blank" rel="noopener noreferrer">打开飞书表单链接 ↗</a></p>`:'<p class="pub-muted">未填写有效表单链接</p>'}</section>`:''}
       ${exploration&&(assessment||taskFiles.length)?`<section class="pub-detail-section"><h3>任务文件 <small>${taskFiles.length}</small></h3>${materialRows(taskFiles, materials.length)}${testLink?`<p><a class="text-btn" href="${e(testLink)}" target="_blank" rel="noopener noreferrer">${assessment ? '打开培训测试链接' : '查看原测试链接'} ↗</a></p>`:''}</section>`:''}
       ${exploration?'':`<section class="pub-detail-section"><h3>任务奖励</h3><div class="pub-reward-summary"><span><strong>${count(rewards.xp)}</strong> 经验值</span><span><strong>${count(rewards.totalPoints)}</strong> 徽章点</span><span>发布后可直接领取</span></div><div class="pub-reward-list">${(rewards.allocations || []).map(item => `<div><span>${e(BADGES.find(badge => badge.id === item.id)?.category || item.name || item.id)}徽章点 <small>${count(item.weight)}%</small></span><strong>${count(item.points)} 点</strong></div>`).join('')}</div></section>`}
       ${assessment?`<section class="pub-detail-section"><h3>学员答案审核方式</h3><p class="pub-summary">${task.reviewMode === 'ai' ? 'AI 自测' : '人工审核'}</p></section>`:''}

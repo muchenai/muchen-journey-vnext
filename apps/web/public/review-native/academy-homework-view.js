@@ -1,6 +1,6 @@
 import { escapeHtml as e } from './core.js?v=20261030-member-action-spacing';
 
-import {assignmentMaterials, fileLimit, homeworkLink} from './assignment-materials.js';
+import {assignmentMaterials, fileLimit, homeworkLink} from './assignment-materials.js?v=20261211-named-brief-links';
 import {reviewerField, reviewerIssue} from './assignment-reviewer.js';
 export {fileLimit, homeworkLink};
 import {reviewCourses, reviewPublishers, reviewRows, reviewAction, stages, typeLabel} from './academy-homework-reviews.js?v=20261210-feishu-results';
@@ -12,8 +12,11 @@ const option = (id,label,selected) => `<option value="${e(id)}"${id===selected?'
 const table = (heads,rows) => `<div class="ac-table-wrap"><table class="ac-table aw-table"><thead><tr>${heads.map(t=>`<th scope="col">${t}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
 const notEmpty = text => `<div class="ac-empty">${text}</div>`;
 
-export function homeworkResources(text,links,files,filePath='homework-files') {
-  const anchors=links.map(homeworkLink).filter(Boolean).map(link=>`<li><a href="${e(link)}" target="_blank" rel="noopener noreferrer">${e(link)}</a></li>`).join('');
+export function homeworkResources(text,links,files,filePath='homework-files',linkTitles={}) {
+  const anchors=links.map(homeworkLink).filter(Boolean).map(link=>{
+    const label=(linkTitles?.[link]||'').trim() || link;
+    return `<li><a href="${e(link)}" target="_blank" rel="noopener noreferrer">${e(label)}</a></li>`;
+  }).join('');
   const downloads=files.map(file=>`<li>${file.id?`<a href="/api/review-native/${filePath}/${encodeURIComponent(file.id)}" download>${e(file.name)}</a>`:e(file.name)} <small class="ac-muted">${sizeLabel(file.size)}</small></li>`).join('');
   return `<section class="hw-resources">${text?`<p class="aw-preserve">${e(text)}</p>`:''}${downloads?`<strong>附件</strong><ul>${downloads}</ul>`:''}${anchors?`<strong>云端链接</strong><ul>${anchors}</ul>`:''}</section>`;
 }
@@ -57,12 +60,12 @@ export function homeworkList(data,filter,error,courseId='',publisherId='') {
   const groups=new Map();
   for(const row of rows) {if(!groups.has(row.courseId))groups.set(row.courseId,[]);groups.get(row.courseId).push(row);}
   const html=[...groups].map(([id,entries])=>`<details class="hw-course-group" open><summary><strong>${e(entries[0].courseTitle)}</strong> · ${entries.length} 份${history?'记录':'待审核作业'}</summary>${table(['学员','作业','指定审核人','飞书结果','审核状态','操作'],entries.map(row=>`<tr><td>${e(row.learnerName)}</td><td>${e(row.title)}<small class="ac-row-summary">${e(row.chapterTitle || '整门课程')} · ${typeLabel(row.type)}</small></td>
-    <td>${e(row.reviewerName || '课程负责人')}</td><td class="aw-preserve">${e(row.submission.feishuResult?.result || '—')}</td><td>${stages[row.submission.status] || '—'}</td>
+    <td>${e(row.reviewerName || '课程负责人')}</td><td class="aw-preserve">${e(row.submission.feishuResult?.result || '—')}</td><td>${row.submission.feishuResult && row.submission.status === 'returned' ? '未合格' : (stages[row.submission.status] || '—')}</td>
     <td><button type="button" class="ac-btn ac-btn-ghost" data-hw-entry="${e(row.key)}">${history?'查看记录':reviewAction(row.submission.status)}</button></td></tr>`).join(''))}</details>`).join('');
   const emptyScope=publisherId?'当前筛选条件下':courseId?'这门课程':'';
   const sync=data.resultsSync;
-  const syncNotice=sync?`<div class="ac-notice"><span>${e(sync.error || (!sync.enabled?'飞书成绩自动同步尚未开启。':sync.lastSuccessAt?'最近同步：'+new Date(sync.lastSuccessAt).toLocaleString('zh-CN'):'等待首次同步'))}</span> <button type="button" class="ac-btn ac-btn-secondary" data-hw-sync ${sync.enabled?'':'disabled'}>同步飞书成绩</button></div>`:'';
-  return notice+toolbar+syncNotice+'<p class="ac-muted">逐项审核作业；学员学完材料且全部作业通过后，进入「课程完成审核」统一发放课程经验。</p>'+(html || notEmpty(emptyScope+(history?'暂无审核记录':'暂无待审核的作业')));
+  const syncNotice=sync?.enabled?`<div class="ac-notice"><span>${e(sync.error || (sync.lastSuccessAt?'最近同步：'+new Date(sync.lastSuccessAt).toLocaleString('zh-CN'):'等待首次同步'))}</span> <button type="button" class="ac-btn ac-btn-secondary" data-hw-sync>同步飞书成绩</button></div>`:'';
+  return notice+toolbar+syncNotice+'<p class="ac-muted">飞书表单及格自动计为该项作业合格（无需逐项审核）；学员学完材料且全部作业合格后，进入「课程完成审核」审核整套课程并统一发放经验。</p>'+(html || notEmpty(emptyScope+(history?'暂无审核记录':'暂无待审核的作业')));
 }
 export function homeworkManager(data) {
   const rows=data.works.map(work=>{
@@ -88,8 +91,7 @@ export function homeworkEditor(work,data) {
       <fieldset class="hw-brief"><legend>布置内容</legend><p class="ac-muted">文字、附件和云端链接可单独使用，也可组合布置。</p>
       <label class="ac-field">作业要求（文字）<textarea name="text" maxlength="8000" rows="3" placeholder="写下题目、操作步骤或交付要求">${e(work.text)}</textarea></label>
       ${assignmentMaterials()}</fieldset>
-      <div class="hw-columns"><label class="ac-field">关联飞书套题<input name="feishuQuizSet" maxlength="240" value="${e(work.feishuQuizSet || '')}" placeholder="填写成绩记录中的完整套题名称"><small>每份作业对应不同套题；留空使用平台提交。</small></label>
-      ${reviewerField(work,data.reviewers)}</div>
+      ${reviewerField(work,data.reviewers)}
       <small class="ac-muted">指定审核人批阅本作业，课程经验在整课完成审核后统一发放。</small>
       <fieldset class="hw-brief"><legend>接收学员</legend><div class="hw-options">
       <label><input name="scope" type="radio" value="all" ${work.scope==='all'?'checked':''}> 全部课程学员</label>
@@ -106,6 +108,6 @@ export function homeworkDetail(work) {
   const rows=work.recipients.map(p=>`<tr><td>${e(p.name)}</td><td>${e(stageLabel(p))}</td><td>${work.canReview!==false && p.submission?`<button type="button" class="ac-btn ac-btn-ghost" data-hw-review="${e(p.id)}">${reviewAction(p.submission.status)}</button>`:'—'}</td></tr>`).join('');
   return `<h2>${e(work.title)}</h2><p class="ac-muted">${courseLabel(work)} · ${typeLabel(work.type)} · ${Number(work.xp)} 经验 · ${reviewLabel(work)}</p><div class="ac-modal-body">
     <p>作业审核人 · ${e(work.reviewerName || '沿用原审核流程')}</p>
-    ${homeworkResources(work.text,work.links,work.files)}<h3>接收名单与提交进度</h3>${rows?table(['学员','作业状态','操作'],rows):notEmpty('暂无接收记录')}</div>
+    ${homeworkResources(work.text,work.links,work.files,'homework-files',work.linkTitles)}<h3>接收名单与提交进度</h3>${rows?table(['学员','作业状态','操作'],rows):notEmpty('暂无接收记录')}</div>
     <footer class="ac-modal-footer"><button type="button" class="ac-btn ac-btn-secondary" data-aw-close>关闭</button></footer>`;
 }

@@ -400,7 +400,8 @@ class _TaskContentFields(BaseModel):
     publishingDepartment: PublishingDepartment | Literal["公司通用常识", ""] = ""
     difficulty: Literal["入门", "进阶", "挑战", ""] = "入门"
     order: int | None = Field(default=None, ge=1, le=9999)
-    completionMode: Literal["learning", "assessment", "checkin"] | None = None
+    completionMode: Literal["learning", "assessment", "checkin", "form"] | None = None
+    assessmentTitle: str = Field(default="", max_length=160)
     assessmentUrl: str = Field(default="", max_length=2048)
     requirements: list[str] = Field(default_factory=list, max_length=20)
     unlockTaskPoints: int = Field(default=0, strict=True, ge=0, le=1000000)
@@ -447,6 +448,22 @@ class _TaskContentFields(BaseModel):
             return self
         if self.taskFiles:
             raise ValueError("任务文件仅支持探索营任务")
+        if self.completionMode == "checkin":
+            raise ValueError("新手村任务不支持签退模式")
+        self.assessmentTitle = self.assessmentTitle.strip()
+        if self.completionMode in ("form", "learning"):
+            self.reviewMode = "manual"
+            self.rubric, self.rubricAttachments = [], []
+            if self.completionMode == "learning":
+                self.assessmentUrl, self.assessmentTitle = "", ""
+        else:
+            self.assessmentUrl, self.assessmentTitle = "", ""
+        if self.assessmentUrl:
+            from urllib.parse import urlparse
+            parsed = urlparse(self.assessmentUrl.strip())
+            if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+                raise ValueError("表单链接需要有效 HTTPS 地址")
+            self.assessmentUrl = self.assessmentUrl.strip()
         if self.difficulty not in PRESETS or len(self.materials) > 12 or any(
             len(m.name) > 160 or (m.size > 2097152 and not m.url.startswith("exploration-material:")) for m in self.materials):
             raise ValueError("新手村材料或难度不符合要求")
@@ -564,6 +581,10 @@ def task_content_for_publish(content):
             raise ApiError(422, "VALIDATION_FAILED", "请至少选择一种奖励点数类型。")
         if any(b.weight == 0 for b in d.badges) or sum(b.weight for b in d.badges) != 100:
             raise ApiError(422, "VALIDATION_FAILED", "每种徽章点占比须为 1 至 100 的整数，合计须为 100%。")
+        if d.completionMode == "learning" and not d.materials:
+            raise ApiError(422, "VALIDATION_FAILED", "只完成材料阅读的任务请至少添加一份学习材料。")
+        if d.completionMode == "form" and not d.assessmentUrl:
+            raise ApiError(422, "VALIDATION_FAILED", "请填写飞书表单链接。")
     if d.reviewMode == "ai":
         prepare_ai_rubric(d.model_dump(mode="json"))
     criteria = ["按照学习材料完成任务，提交可核验的答案与依据。" if d.materials else "按照任务说明完成任务，提交可核验的答案与依据。"]
@@ -574,6 +595,15 @@ def task_content_for_publish(content):
         "estimated_duration_minutes": 5, "required": False} for i,m in enumerate(d.materials)]
     handout = exploration and d.completionMode == "learning" and bool(d.taskFiles)
     deliverables = ["提交任务答案或可访问的飞书文档链接"]
+    if not exploration and d.completionMode == "learning":
+        criteria = ["逐份打开并阅读或观看全部学习材料后，在任务详情中确认完成。"]
+        deliverables = ["在任务详情中完成全部学习材料阅读。"]
+    elif not exploration and d.completionMode == "form":
+        criteria = ["阅读任务说明及学习材料后，填写飞书表单并达到及格标准。" if d.materials else "阅读任务说明后，填写飞书表单并达到及格标准。"]
+        deliverables = ["提交飞书表单并达到及格标准。"]
+        materials.append({"key": "assessment-entry", "title": d.assessmentTitle or "飞书表单链接", "kind": "HTTPS_LINK",
+            "source_label": "任务表单入口", "url": d.assessmentUrl, "body": None,
+            "estimated_duration_minutes": 5, "required": False})
     if handout:
         criteria = ["阅读任务讲义后，在任务详情中点击完成任务。"]
         deliverables = ["在任务详情中确认完成。"]

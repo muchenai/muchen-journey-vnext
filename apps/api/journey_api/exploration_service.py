@@ -294,6 +294,9 @@ def ensure_assessment_submission(session, assignment):
     work = session.scalar(select(ExplorationWork).where(ExplorationWork.assignment_id == assignment.id,
         ExplorationWork.organization_id == assignment.organization_id))
     if work is None:
+        published = session.get(PublishedTaskContent, assignment.task_version_id)
+        if published and published.content.get("camp") == "novice" and published.content.get("completionMode") in ("learning", "form"):
+            raise ApiError(409, "INVALID_STATE_TRANSITION", "本任务请填写飞书表单或完成材料阅读，无需在平台提交文字作业。")
         return
     published = session.get(PublishedTaskContent, assignment.task_version_id)
     if published and completion_mode(published.content) != "assessment":

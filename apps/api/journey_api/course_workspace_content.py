@@ -111,7 +111,7 @@ def canonical_material(raw, asset_for):
     return result
 
 
-def chapter_list(value, materials, publish, coursework_asset=None, existing_chapters=()):
+def chapter_list(value, materials, publish, coursework_asset=None, existing_chapters=(), *, village=False):
     chapters = []
     valid = {m["id"] for m in materials}
     videos = {m["id"] for m in materials if m["kind"] == "video"}
@@ -151,7 +151,7 @@ def chapter_list(value, materials, publish, coursework_asset=None, existing_chap
         if publish and not any(s["materialIds"] for s in sections):
             fail("请为每章添加学习材料。")
         tasks = validate_assessments(ch, videos.intersection(mid for s in sections for mid in s["materialIds"]),
-                                     publish, coursework_asset, prior_tasks)
+                                     publish, coursework_asset, prior_tasks, village=village)
         legacy = {task["id"]: task for task in tasks}
         chapters.append(
             dict(
@@ -185,7 +185,7 @@ def assignment_type(value):
     return value
 
 
-def validate_assessments(chapter, material_ids, publish, coursework_asset, prior_tasks):
+def validate_assessments(chapter, material_ids, publish, coursework_asset, prior_tasks, *, village=False):
     from journey_api.content_assets import MAX_COURSEWORK_SIZE
 
     rows = []
@@ -197,6 +197,18 @@ def validate_assessments(chapter, material_ids, publish, coursework_asset, prior
             fail("同一章的作业编号不能重复。")
         seen.add(uid)
         links = [safe_url(link) for link in items(item.get("links", []), 8)]
+        raw_titles = item.get("linkTitles") or {}
+        if not isinstance(raw_titles, dict):
+            fail("链接名称格式无效。")
+        link_titles = {}
+        for url in links:
+            link_title = text(raw_titles.get(url), 240)
+            if link_title:
+                link_titles[url] = link_title
+        raw_kinds = item.get("linkKinds") or {}
+        if not isinstance(raw_kinds, dict):
+            fail("链接类型格式无效。")
+        link_kinds = {url: raw_kinds[url] for url in links if raw_kinds.get(url) in ("link", "form", "document")}
         files = []
         file_ids = set()
         size = 0
@@ -212,15 +224,17 @@ def validate_assessments(chapter, material_ids, publish, coursework_asset, prior
             if size > MAX_COURSEWORK_SIZE:
                 fail("每份作业的附件合计最多 4 MB。", 413)
             files.append(dict(id=str(asset.id), name=asset.name, size=asset.size))
-        # Legacy settings come only from the stored question. New Academy work is chapter-wide,
-        # graded by the course owner and earns experience through course completion.
+        # Legacy settings come only from the stored question. New Academy and Village course work is chapter-wide
+        # and earns experience through course completion.
         settings = prior_tasks.get((chapter["id"], uid), {}) if coursework_asset else item
+        xp_value = integer(item["xp"]) if (village and "xp" in item) else integer(settings.get("xp", 0))
         row = dict(id=uid, prompt=text(item.get("prompt"), 4000, publish and not (files or links)),
-                   xp=integer(settings.get("xp", 0)))
+                   xp=xp_value)
         if coursework_asset is not None:
             from journey_api.academy_results import binding
             row["feishuQuizSet"] = binding(item)
-            row["xp"] = 0
+            if not village:
+                row["xp"] = 0
             row["type"] = assignment_type(item.get("type", "assignment"))
             if settings.get("reviewerId"):
                 row["reviewerId"] = settings["reviewerId"]
@@ -228,6 +242,10 @@ def validate_assessments(chapter, material_ids, publish, coursework_asset, prior
                     row["reviewerName"] = settings["reviewerName"]
         if links:
             row["links"] = links
+            if link_titles:
+                row["linkTitles"] = link_titles
+            if link_kinds:
+                row["linkKinds"] = link_kinds
         if files:
             row["files"] = files
         if settings.get("materialId") and (not coursework_asset or settings["materialId"] in material_ids):
@@ -307,8 +325,8 @@ def edition(session, actor, row, input_course, rights, publish):
         minutes=integer(v.get("minutes"), 1, 100000),
         rewardXp=integer(v.get("rewardXp", 20)),
         cover=cover,
-        chapters=chapter_list(v.get("chapters"), mats, publish, None if village else asset_for,
-                              [*live.get("chapters", []), *previous.get("chapters", [])] if not village else ()),
+        chapters=chapter_list(v.get("chapters"), mats, publish, asset_for,
+                              [*live.get("chapters", []), *previous.get("chapters", [])], village=village),
         materials=mats,
         author=previous.get("author", {"id": str(actor.id), "name": actor.display_name}),
         revision=previous.get("revision", 0) + 1,
@@ -395,7 +413,7 @@ def presented(course, *, staff):
     for chapter in result["chapters"]:
         chapter["assessments"] = chapter_assessments(chapter)
         for task in chapter["assessments"]:
-            if result.get("scope") == "academy":
+            if result.get("scope") in ("academy", "village"):
                 task.setdefault("type", "assignment")
             for file in task.get("files", []):
                 file["url"] = base + file["id"]

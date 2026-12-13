@@ -188,3 +188,114 @@ def test_saving_update_and_creating_another_task_preserves_live_catalog(setup):
         'reviewed_by':published['authorId'],'verified_material_urls':['https://example.com/material']}))
     items=assert_ok(other_pair[0].get('/api/v1/me/novice/tasks'))['items']
     assert {task_id,new_id}<={item['id'] for item in items}
+
+
+def test_novice_reading_only_mode_requires_all_materials_and_credits_wallet(setup):
+    staff, learner, _, published, data = setup
+    reading_id = str(uuid.uuid4())
+    reading_data = {**data, 'title': '新手村只读材料任务', 'completionMode': 'learning',
+                    'rewardRulesVersion': 4, 'xp': 80, 'badges': [{'id': 'project', 'weight': 100}]}
+    no_mat = {**reading_data, 'materials': []}
+    empty_draft = assert_ok(staff[0].put(f'/api/v1/review-admin/tasks/{reading_id}',
+        headers={'X-CSRF-Token': staff[1]}, json={'id': reading_id, 'expected_revision': 0, 'content': no_mat}))
+    assert post(staff, f'review-admin/tasks/{reading_id}/publish',
+        {'expected_revision': empty_draft['revision'], 'reviewed_by': published['authorId'],
+         'verified_material_urls': []}).status_code == 422
+
+    saved = assert_ok(staff[0].put(f'/api/v1/review-admin/tasks/{reading_id}',
+        headers={'X-CSRF-Token': staff[1]},
+        json={'id': reading_id, 'expected_revision': empty_draft['revision'], 'content': reading_data}))
+    live = assert_ok(post(staff, f'review-admin/tasks/{reading_id}/publish',
+        {'expected_revision': saved['revision'], 'reviewed_by': published['authorId'],
+         'verified_material_urls': ['https://example.com/material']}))
+    before_wallet = assert_ok(learner[0].get('/api/v1/me/novice/tasks'))['wallet']
+    claimed = claim(learner, reading_id, live['versionId'])
+    assert claimed['completionMode'] == 'learning'
+    assert claimed['review'] == '只完成材料阅读'
+    assert claimed['openedMaterials'] == []
+    # Raw text submission is rejected for reading-only tasks.
+    assert post(learner, f"me/assignments/{claimed['assignmentId']}/submissions",
+        {'expected_revision': claimed['revision'], 'body': 'x' * 50}).status_code == 409
+    # Cannot finish before reading all 3 materials.
+    assert post(learner, f'me/novice/tasks/{reading_id}/complete-reading',
+        {'expected_revision': claimed['revision']}).status_code == 409
+    for idx in range(len(reading_data['materials'])):
+        updated = assert_ok(post(learner, f'me/novice/tasks/{reading_id}/materials/{idx}/read', {}))
+        assert idx in updated['openedMaterials']
+    done = assert_ok(post(learner, f'me/novice/tasks/{reading_id}/complete-reading',
+        {'expected_revision': claimed['revision']}))
+    assert done['status'] == 'completed'
+    after_wallet = assert_ok(learner[0].get('/api/v1/me/novice/tasks'))['wallet']
+    assert after_wallet['xp'] == before_wallet['xp'] + 80
+    assert after_wallet['badgeBalances']['project'] == before_wallet['badgeBalances']['project'] + 8
+
+
+def test_novice_feishu_form_mode_syncs_grades_and_credits_wallet(setup):
+    from types import SimpleNamespace
+    from journey_api.academy_results import ingest
+    from journey_api.models import ExternalIdentity
+    from journey_api.review_admin_routes import directory_subject
+
+    staff, learner, _, published, data = setup
+    form_id = str(uuid.uuid4())
+    form_url = 'https://zx6w57w0j34.feishu.cn/share/base/form/shrcnNoviceFormTest01'
+    form_data = {**data, 'title': '新手村飞书表单任务', 'completionMode': 'form',
+                 'assessmentTitle': '入职常识测试', 'assessmentUrl': form_url,
+                 'materials': [], 'rewardRulesVersion': 4, 'xp': 60,
+                 'badges': [{'id': 'project', 'weight': 100}]}
+    saved = assert_ok(staff[0].put(f'/api/v1/review-admin/tasks/{form_id}',
+        headers={'X-CSRF-Token': staff[1]}, json={'id': form_id, 'expected_revision': 0, 'content': form_data}))
+    live = assert_ok(post(staff, f'review-admin/tasks/{form_id}/publish',
+        {'expected_revision': saved['revision'], 'reviewed_by': published['authorId'],
+         'verified_material_urls': [form_url]}))
+    before_wallet = assert_ok(learner[0].get('/api/v1/me/novice/tasks'))['wallet']
+    claimed = claim(learner, form_id, live['versionId'])
+    assert claimed['completionMode'] == 'form'
+    assert claimed['review'] == '写表单'
+    assert claimed['assessmentUrl'] == form_url
+    assert claimed['assessmentTitle'] == '入职常识测试'
+
+    open_id = 'ou_' + uuid.uuid4().hex[:24]
+    with SessionLocal.begin() as db:
+        learner_uid = db.scalar(select(Enrollment.learner_id).join(Assignment,
+            Assignment.enrollment_id == Enrollment.id).where(Assignment.id == uuid.UUID(claimed['assignmentId'])))
+        existing_feishu = db.scalar(select(ExternalIdentity).where(
+            ExternalIdentity.organization_id == ORGANIZATION_ID,
+            ExternalIdentity.user_id == learner_uid,
+            ExternalIdentity.provider == 'FEISHU',
+            ExternalIdentity.revoked_at.is_(None)))
+        if existing_feishu:
+            open_id = existing_feishu.subject.split(':', 1)[-1]
+        else:
+            db.add(ExternalIdentity(id=uuid.uuid4(), organization_id=ORGANIZATION_ID, user_id=learner_uid,
+                provider='FEISHU', subject=directory_subject(open_id)))
+
+    settings = SimpleNamespace(feishu_learner_organization_id=ORGANIZATION_ID)
+    form_map = {'shrcnNoviceFormTest01': '新员工入职常识套题'}
+    failed_record = {'record_id': 'recNoviceFail01', 'fields': {
+        '套题': '新员工入职常识套题', '提交人': [{'id': open_id}],
+        '结果': '不及格', '总分': 45, '提交时间': 1_893_456_000_000,
+    }}
+    with SessionLocal() as db:
+        res1 = ingest(db, settings, [failed_record], form_quiz_sets=form_map)
+    assert res1['updated'] == 1
+    after_fail = read(learner, form_id)
+    assert after_fail['status'] == 'returned'
+    assert after_fail['feishuResult']['result'] == '不及格'
+    assert after_fail['feishuResult']['score'] == 45
+    assert assert_ok(learner[0].get('/api/v1/me/novice/tasks'))['wallet']['xp'] == before_wallet['xp']
+
+    passed_record = {'record_id': 'recNovicePass02', 'fields': {
+        '套题': '新员工入职常识套题', '提交人': [{'id': open_id}],
+        '结果': '及格', '总分': 95, '提交时间': 1_893_456_060_000,
+    }}
+    with SessionLocal() as db:
+        res2 = ingest(db, settings, [passed_record], form_quiz_sets=form_map)
+    assert res2['updated'] == 1
+    after_pass = read(learner, form_id)
+    assert after_pass['status'] == 'completed'
+    assert after_pass['feishuResult']['result'] == '及格'
+    assert after_pass['feishuResult']['score'] == 95
+    after_wallet = assert_ok(learner[0].get('/api/v1/me/novice/tasks'))['wallet']
+    assert after_wallet['xp'] == before_wallet['xp'] + 60
+    assert after_wallet['badgeBalances']['project'] == before_wallet['badgeBalances']['project'] + 6

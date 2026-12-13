@@ -12,6 +12,6 @@
 .academy-homework .homework-text { white-space:pre-wrap; margin:0; }
 .academy-homework .coursework-fields { display:grid; gap:12px; margin:0; padding:8px 0; min-width:0; border:0; }
 .academy-homework .coursework-fields button { justify-self:start; }
-.academy-homework .homework-detail a { color:var(--m-cyan,#69d7ef); text-decoration:underline; }
+.academy-homework .homework-detail a:not(.homework-material-btn) { color:var(--m-cyan,#69d7ef); text-decoration:underline; }
 .academy-homework small { color:var(--m-muted,#afc3db); }
-.academy-homework ul { padding-left:20px; margin:4px 0; }
+.academy-homework ul:not(.homework-materials) { padding-left:20px; margin:4px 0; }

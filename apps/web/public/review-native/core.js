@@ -1,7 +1,7 @@
 import {isMaterialLink} from './material-validation.js';
 import {validateTaskFieldLimits as fieldLimits, issueMessage, taskSummaryLabel} from './task-field-limits.js?v=20261208-summary-label-v2';
 import {isTaskCategory as isPublishingDepartment} from './publishing-departments.js';
-import { EXPLORATION_COMPLETION_MODES, requiresTaskAssessment, explorationTaskResourceErrors } from './exploration-completion.js?v=20261202-file-tasks-reviews';
+import { EXPLORATION_COMPLETION_MODES, NOVICE_COMPLETION_MODES, noviceCompletionMode, validAssessmentUrl, requiresTaskAssessment, explorationTaskResourceErrors } from './exploration-completion.js?v=20261213-novice-completion';
 import {rubricDimensionErrors} from './rubric-policy.js?v=20261118-document-rubric';
 /** JOURNEY prototype domain model. All persistence stays in this browser. */
 export const BADGES = Object.freeze([
@@ -188,7 +188,9 @@ export function validateTask(task = {}, issue = issueMessage) {
   if (text(task.summary).length < 10) errors.push(issue('summary', `${taskSummaryLabel(task)}至少需要 10 个字，当前 ${text(task.summary).length} 个字`));
   const exploration = getReviewCamp({}, task) === 'exploration';
   const assessment = requiresTaskAssessment(task);
+  const noviceMode = noviceCompletionMode(task);
   if(exploration&&task.completionMode!=null&&!EXPLORATION_COMPLETION_MODES.some(mode=>mode.id===task.completionMode))errors.push(issue('completionMode', '请选择有效的任务完成方式'));
+  if(!exploration&&task.completionMode!=null&&task.completionMode!=='assessment'&&!NOVICE_COMPLETION_MODES.some(mode=>mode.id===task.completionMode))errors.push(issue('completionMode', '请选择有效的任务完成方式'));
   if (exploration && task.order != null && (!Number.isInteger(task.order) || task.order < 1 || task.order > 9999)) errors.push(issue('order', '任务排序需为 1～9999 的整数'));
   if (!exploration && task.rewardRulesVersion === 4 && (!Number.isInteger(task.xp) || task.xp < 0 || task.xp > 1000000)) errors.push(issue('xp', '任务奖励经验值应为 0 至 1,000,000 的整数'));
   if (!exploration && !isPublishingDepartment(task.publishingDepartment)) errors.push(issue('publishingDepartment', '请选择发布部门'));
@@ -201,6 +203,7 @@ export function validateTask(task = {}, issue = issueMessage) {
   const materials = Array.isArray(task.materials) ? task.materials : [];
   if (exploration && materials.length > 20) errors.push(issue('materials', '每个任务最多添加 20 份材料'));
   if (exploration&&assessment&&!materials.length) errors.push(issue('materials', '请至少添加一份学习材料'));
+  if (!exploration&&noviceMode==='learning'&&!materials.length) errors.push(issue('materials', '只完成材料阅读的任务请至少添加一份学习材料'));
   materials.forEach((material, index) => {
     if (!text(material.name)) errors.push(issue('materials', `请填写材料 ${index + 1} 的名称`, index));
     const nameLimit = exploration && material.type !== 'link' ? 240 : 160;
@@ -209,8 +212,13 @@ export function validateTask(task = {}, issue = issueMessage) {
     if (material.type === 'link' && !isMaterialLink(material.url)) errors.push(issue('materials', `材料 ${index + 1} 需填写有效的 HTTPS 链接，不能包含账号或密码`, index));
   });
   errors.push(...explorationTaskResourceErrors(task, issue));
-  if (!exploration&&!['manual', 'ai'].includes(task.reviewMode)) errors.push(issue('reviewMode', '请选择人工审核或 AI 自测'));
-  if (!exploration&&task.reviewMode === 'ai') {
+  if (!exploration&&noviceMode==='form') {
+    if (!text(task.assessmentUrl)) errors.push(issue('assessmentUrl', '请填写飞书表单链接'));
+    else if (!validAssessmentUrl(task.assessmentUrl)) errors.push(issue('assessmentUrl', '飞书表单链接需为有效的 HTTPS 地址，不能包含账号或密码'));
+    if (text(task.assessmentTitle).length > 160) errors.push(issue('assessmentTitle', '表单名称不能超过 160 字'));
+  }
+  if (!exploration&&assessment&&!['manual', 'ai'].includes(task.reviewMode)) errors.push(issue('reviewMode', '请选择人工审核或 AI 自测'));
+  if (!exploration&&assessment&&task.reviewMode === 'ai') {
     errors.push(...rubricDimensionErrors(task, issue));
     if (!isNumeric(task.passScore) || Number(task.passScore) < 0 || Number(task.passScore) > 100) errors.push(issue('passScore', '通过分数需在 0～100 分之间'));
     else if (Math.abs(Number(task.passScore) * 100 - Math.round(Number(task.passScore) * 100)) > 0.0000001) errors.push(issue('passScore', '通过分数最多保留两位小数'));

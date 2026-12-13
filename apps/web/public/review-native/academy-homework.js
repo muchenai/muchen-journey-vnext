@@ -1,6 +1,6 @@
 import {escapeHtml as e} from './core.js?v=20261030-member-action-spacing';
-import {chapterOptions,homeworkDetail,homeworkEditor,homeworkIssue,homeworkList,homeworkManager,homeworkResources} from './academy-homework-view.js?v=20261210-feishu-results';
-import {bindAssignmentMaterials} from './assignment-materials.js';
+import {chapterOptions,homeworkDetail,homeworkEditor,homeworkIssue,homeworkList,homeworkManager,homeworkResources} from './academy-homework-view.js?v=20261211-auto-pass-feishu';
+import {bindAssignmentMaterials} from './assignment-materials.js?v=20261211-named-brief-links';
 
 import {reviewCommand, reviewCourses, reviewPublishers, reviewRows, standaloneReview, stages, typeLabel} from './academy-homework-reviews.js?v=20261210-feishu-results';
 const endpoint='/api/review-native/academy-homework';
@@ -93,7 +93,7 @@ export function createHomeworkAdmin({request,dialog,ui,isActive}) {
   }
   function edit(work) {
     if (!data || !data.canPublish) return;
-    const files=[...work.files], links=[...work.links];
+    const files=[...work.files], links=[...work.links], linkTitles={...(work.linkTitles||{})}, linkKinds={...(work.linkKinds||{})};
     launch(homeworkEditor(work,data),element=>{
       const form=element.querySelector('form'), f=form.elements;
       const selectedCourse=()=>data.courses.find(c=>c.id===f.courseId.value);
@@ -104,7 +104,7 @@ export function createHomeworkAdmin({request,dialog,ui,isActive}) {
         form.querySelector('[data-hw-count]').textContent='接收人数：'+(individual?selectedPeople().length:data.learners.length)+' 人';
       }
       const materials=bindAssignmentMaterials(form.querySelector('[data-brief-tools]'),{
-        links, files, draft:{}, addFiles:incoming=>files.push(...incoming),
+        links, linkTitles, linkKinds, files, draft:{}, addFiles:incoming=>files.push(...incoming),
       });
       f.chapterId.innerHTML=chapterOptions(selectedCourse(),work.chapterId);
       f.courseId.onchange=()=>{f.chapterId.innerHTML=chapterOptions(selectedCourse(),'');};
@@ -119,8 +119,8 @@ export function createHomeworkAdmin({request,dialog,ui,isActive}) {
         if (!materials.commitLink()) return;
         const intent=event.submitter?.value==='draft'?'draft':'publish';
         const payload={id:work.id,revision:work.revision,courseId:f.courseId.value,chapterId:f.chapterId.value||null,
-          title:f.title.value.trim(),text:f.text.value.trim(),links,reviewerId:f.reviewerId.value||null,
-          files,scope:f.scope.value,learnerIds:f.scope.value==='selected'?selectedPeople():[],xp:0,feishuQuizSet:f.feishuQuizSet.value.trim(),type:work.type||'assignment',reviewMode:'manual'};
+          title:f.title.value.trim(),text:f.text.value.trim(),links,linkTitles,linkKinds,reviewerId:f.reviewerId.value||null,
+          files,scope:f.scope.value,learnerIds:f.scope.value==='selected'?selectedPeople():[],xp:0,feishuQuizSet:work.feishuQuizSet||'',type:work.type||'assignment',reviewMode:'manual'};
         const issue=homeworkIssue(payload,intent,data.reviewers);
         if (issue) {setError(element,issue);return;}
         if(intent==='draft') save(element,payload,intent); else confirm(payload);
@@ -141,7 +141,7 @@ export function createHomeworkAdmin({request,dialog,ui,isActive}) {
     const chapter=course?.chapters.find(c=>c.id===work.chapterId);
     const reviewer=data.reviewers.find(person=>person.id===work.reviewerId);
     launch(`<h2>确认布置作业</h2><div class="ac-modal-body"><h3>${e(work.title)}</h3><p class="ac-muted">${e(course?.title)} · ${e(chapter?.title||'整门课程')} · ${typeLabel(work.type)} · ${work.xp} 经验</p>
-      <p>作业审核人 · ${e(reviewer?.name)}</p>${homeworkResources(work.text,work.links,work.files)}
+      <p>作业审核人 · ${e(reviewer?.name)}</p>${homeworkResources(work.text,work.links,work.files,'homework-files',work.linkTitles)}
       <h3>接收学员（${people.length}）</h3><p class="hw-names">${people.map(p=>e(p.name)).join('、')||'当前没有可接收此作业的学员。'}</p>
       <p class="ac-muted">布置后，学员可在 AI 学院的「我的作业」查看。</p></div><p class="ac-inline-error" role="alert" data-hw-error></p>
       <footer class="ac-modal-footer"><button type="button" class="ac-btn ac-btn-secondary" data-hw-back>返回修改</button><button type="button" class="ac-btn ac-btn-primary" data-hw-confirm ${people.length?'':'disabled'}>确认布置</button></footer>`,element=>{

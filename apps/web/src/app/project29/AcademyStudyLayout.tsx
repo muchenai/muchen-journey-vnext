@@ -2,7 +2,7 @@
 
 import { estimatedTime } from "../../../public/review-native/learning-duration.js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { academyMaterialNames, academyVideoProgressPercent } from "@/lib/academy-learning-media";
+import { academyMaterialNames, academyVideoProgressPercent, handleExternalAnchorClick } from "@/lib/academy-learning-media";
 import { completionStageLabel, DEFAULT_SERIES_XP } from "@/lib/academy-chapters";
 import { videoTime } from "./academyVideoProgress";
 import { AcademyCourseCover, academyArtworkIndex } from "./AcademyCourseCover";
@@ -31,6 +31,7 @@ type LayoutProps = {
   favoriteBusy: boolean;
   favoriteError?: string;
   actionLabel: string;
+  launchHref?: string;
   onStart: () => void;
   onPreviewVideo?: () => void;
   children: ReactNode;
@@ -45,7 +46,7 @@ function ProgressMeter({ label, percent }: { label: string; percent: number }) {
   </div>;
 }
 
-export function AcademyStudyLayout({ villageCourse, course, overallPercent, completedMaterialCount, videoLearning, onClose, onFavorite, favoriteBusy, favoriteError, actionLabel, onStart, onPreviewVideo, children, sectionLinks = [], tab, onTab }: LayoutProps) {
+export function AcademyStudyLayout({ villageCourse, course, overallPercent, completedMaterialCount, videoLearning, onClose, onFavorite, favoriteBusy, favoriteError, actionLabel, launchHref, onStart, onPreviewVideo, children, sectionLinks = [], tab, onTab }: LayoutProps) {
   const overview = { id: "academy-course-overview", label: "课程介绍" };
   const hasOverview = Boolean(onTab || course.summary);
   const sections = hasOverview ? [overview, ...sectionLinks] : sectionLinks;
@@ -122,7 +123,9 @@ export function AcademyStudyLayout({ villageCourse, course, overallPercent, comp
             {course.enhanced && <p className="study-reward">{villageCourse && !course.required ? "任务奖励" : "整套课程奖励"} <b>{course.rewardXp ?? DEFAULT_SERIES_XP} 经验</b> · {course.seriesRewardSettled ? "已结算" : !villageCourse ? "学完材料、完成布置给你的作业后，由超级管理员核准结课并发放整课经验" : course.materials?.some(m => m.kind === "video") ? (villageCourse && !course.required ? "看完本任务的全部视频后一次发放" : "看完所有章节的全部视频后一次发放") : "学完全部材料后一次发放"}</p>}
           </div>
           <div className="study-hero-actions">
-            <button type="button" className="study-launch" onClick={onStart}>{actionLabel}<span aria-hidden="true">→</span></button>
+            {launchHref
+              ? <a href={launchHref} target="_blank" rel="noopener noreferrer" className="study-launch" onClick={event => handleExternalAnchorClick(event, launchHref, onStart)}>{actionLabel}<span aria-hidden="true">→</span></a>
+              : <button type="button" className="study-launch" onClick={onStart}>{actionLabel}<span aria-hidden="true">→</span></button>}
             <button type="button" className="study-favorite" aria-pressed={course.favorite} disabled={favoriteBusy} onClick={onFavorite}>
               <ModuleIcon file={course.favorite ? "b5cc7" : "cdc4e"} size={17} />{course.favorite ? "已收藏" : "收藏课程"}
             </button>
@@ -145,10 +148,10 @@ export function AcademyStudyLayout({ villageCourse, course, overallPercent, comp
             }} aria-controls={section.id} aria-current={(tab ?? activeSection) === section.id ? "location" : undefined}
             onClick={() => onTab ? onTab(section.id) : goToSection(section.id)}>{section.label}</button>)}
         </nav>}
-        {hasOverview && <section role={tab?"tabpanel":undefined} aria-labelledby={tab?"go-"+overview.id:undefined} hidden={!!tab && tab !== overview.id} id={overview.id} className="academy-study-section" tabIndex={-1}>
+        {hasOverview && <section role={tab?"tabpanel":undefined} aria-labelledby={tab?"go-"+overview.id:undefined} hidden={!!tab && tab !== overview.id} id={overview.id} className="academy-study-section academy-overview-section" tabIndex={-1}>
           {!onTab && <h2>{overview.label}</h2>}
-          {!course.summary && <p>暂无课程介绍。</p>}
-          {course.summary && <p className="academy-study-content">{course.summary}</p>}
+          {!course.summary && <p className="academy-overview-box is-empty">暂无课程介绍。</p>}
+          {course.summary && <p className="academy-study-content academy-overview-box">{course.summary}</p>}
         </section>}
         {children}
       </div>

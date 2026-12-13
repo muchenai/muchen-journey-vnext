@@ -240,7 +240,7 @@ test('project30 task cards use canonical badge allocations, not task points or f
     assert.ok(html.includes(label),label);
     assert.match(html,/产品开发徽章点/);assert.match(html,/财法合规徽章点/);
     assert.match(html,/\+8 点/);assert.match(html,/\+7 点/);
-    assert.doesNotMatch(html,/7\.5|任务点|示例发布|50%/);
+    assert.doesNotMatch(html,/7\.5|任务点|示例发布|50%|<span>产品开发<\/span>/);
   }
 });
 
@@ -291,6 +291,15 @@ test('academy notifications distinguish a receipt, a revision, approval and XP a
   assert.deepEqual(Object.fromEntries(link(returned).searchParams),{view:'academy',course:'c-1',studyTab:'academy-chapter-assignments',studyChapter:'chapter_2',studyAssessment:'assignment_3',studyRevision:'4'});
   assert.deepEqual(Object.fromEntries(link(work).searchParams),{view:'academy',course:'c-1',studyTab:'academy-course-assignments',studyWork:'work-1'});
   assert.equal(learnerNotificationHref({assignmentId:'id-9',source:'HUMAN'}),'/app/tasks/id-9?view=review');
+  const xpGrant={id:'xp-1',source:'EXPERIENCE',eventType:'XP_CREDITED',batch:'12 月入职培训',taskTitle:'完成线下实操考核',awardedXp:150,points:15,issuerName:'宗思颖',reviewedAt:'2026-12-10T03:00:00Z',readAt:null};
+  const xpHtml=renderToStaticMarkup(React.createElement(ReviewNotificationPanel,{...props,unread:1,items:[xpGrant]}));
+  for(const label of ['经验发放 · 12 月入职培训','完成线下实操考核','经验已到账 · +150 经验','发放人 · 宗思颖'])assert.ok(xpHtml.includes(label),`missing ${label}`);
+  assert.match(xpHtml,/data-decision="XP_CREDITED"/);
+  assert.deepEqual(Object.fromEntries(link(xpGrant).searchParams),{view:'village',section:'profile',growth:'1'});
+  const courseXp={id:'cxp-1',source:'EXPERIENCE',eventType:'XP_CREDITED',kind:'COURSE_XP',scope:'academy',courseId:'c-9',courseTitle:'AI核心实训',batch:'AI 学院完课奖励',taskTitle:'AI核心实训',awardedXp:30,issuerName:'负责人',reviewedAt:'2026-12-13T10:00:00Z',readAt:null};
+  const courseXpHtml=renderToStaticMarkup(React.createElement(ReviewNotificationPanel,{...props,unread:1,items:[courseXp]}));
+  for(const label of ['AI 学院完课奖励','AI核心实训','经验已到账 · +30 经验','审核发放 · 负责人'])assert.ok(courseXpHtml.includes(label),`missing ${label}`);
+  assert.deepEqual(Object.fromEntries(link(courseXp).searchParams),{view:'village',section:'profile',growth:'1'});
 });
 const data={assignmentId:'a1',status:'IN_PROGRESS',revision:3,taskVersion:2,title:'真实任务',purpose:'学习',shortDescription:'学习',learnerOutcome:'记录',referenceMaterials:[],estimatedMinutes:10,stageKind:'DAY_0',stageKey:'DAY-0',stagePosition:1,currentAssignmentId:'a1',currentStagePosition:1,allowedCommands:['submit'],materials:[],draftBody:'',completedStages:0,totalStages:8,reviewerDisplayName:'真实审核员',latestSubmissionBody:null,latestSubmissionVersion:null,latestSubmissionCreatedAt:null,latestFeedback:null,latestFeedbackAt:null,pendingReviewAssignmentId:null,activityRecords:[],reviewFeedback:[],journeyTasks:Array.from({length:8},(_,i)=>({assignmentId:'a'+(i+1),position:i+1,status:i===0?'CURRENT':'LOCKED',assignmentStatus:i===0?'IN_PROGRESS':'AVAILABLE',title:executionTasks[i].title,shortDescription:''}))};
 const value={initialScreen:'dashboard',learnerName:'真实姓名',experience:data,joinPhase:'feishu',joinError:'',configurableExploration:false};

@@ -1,4 +1,4 @@
-import { chapterAssignments, currentChapter, currentSection } from './academy-chapters.js?v=20261210-feishu-results';
+import { chapterAssignments, currentChapter, currentSection } from './academy-chapters.js?v=20261213-village-course-homework';
 
 const inRange = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
 const length = value => Array.from(value || '').length;
@@ -34,10 +34,9 @@ export function courseIssues(editor, publish) {
       if (editor.assignmentLinkDrafts?.get(task)?.url?.trim()) {
         add(field+' [data-brief-url]', '请点击「添加链接」，或取消尚未添加的地址。', chapterId);
       }
-      if (publish && !task.prompt.trim() && !(editor.scope==='academy' && (task.links?.length || task.files?.length))) {
-        add(field+' [data-assessment-prompt]', editor.scope==='academy' ? '请填写作业要求，或添加云文档、图片或文件。' : '请填写作业题目与要求。', chapterId);
+      if (publish && !task.prompt.trim() && !(task.links?.length || task.files?.length)) {
+        add(field+' [data-assessment-prompt]', '请填写作业要求，或添加云文档、图片或文件。', chapterId);
       }
-      if (editor.scope === 'village' && !inRange(task.xp,0,1000000)) add(field+' [data-assessment-xp]', '作业经验须为 0 至 1000000 的整数。', chapterId);
     }
   }
   return issues;
