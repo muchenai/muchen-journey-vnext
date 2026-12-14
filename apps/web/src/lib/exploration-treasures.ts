@@ -22,7 +22,13 @@ export type ExplorationTreasureDrop = {
   acknowledgedAt: string | null;
 };
 
-export type ExplorationGraduation = {
+export type GraduationWindow = {
+  timeOpen?: boolean;
+  serverNow?: string;
+  nextTimeChangeAt?: string;
+};
+
+export type ExplorationGraduation = GraduationWindow & {
   status: "LOCKED" | "AVAILABLE" | "READY" | "MIGRATED" | "NOT_REQUIRED";
   code: string | null;
   unlockedAt: string | null;

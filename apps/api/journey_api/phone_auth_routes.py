@@ -52,6 +52,7 @@ from journey_api.sms import SmsDeliveryError, VolcengineSmsClient
 router = APIRouter(prefix="/api/v1")
 PHONE_PATTERN = re.compile(r"^1[3-9]\d{9}$")
 LOCAL_CODE = "123456"
+PHONE_SOURCE_LIMIT = 300  # Per operation per five minutes, across numbers.
 
 
 class StrictModel(BaseModel):
@@ -137,6 +138,17 @@ def normalized_phone(value: str) -> str:
         phone = phone[3:]
     if not PHONE_PATTERN.fullmatch(phone):
         raise ApiError(422, "PHONE_INVALID", "请输入正确的中国大陆手机号。")
+    return phone
+
+
+def rate_limited_phone(request: Request, value: str, *, scope: str, message: str, limit: int = 10) -> str:
+    phone = normalized_phone(value)
+    secret = get_settings().session_secret
+    # Classmates share the Web proxy. Limit each normalized number first, then
+    # retain a separate, higher ceiling against bulk requests across numbers.
+    enforce_auth_limit(request, scope=scope, secret=secret, phone=phone, limit=limit, message=message)
+    enforce_auth_limit(request, scope=f"{scope}.bulk", secret=secret, limit=PHONE_SOURCE_LIMIT,
+                       message="当前手机验证请求较多，请稍后再试。")
     return phone
 
 
@@ -275,14 +287,10 @@ def login_with_password(
     settings = get_settings()
     if not settings.password_login_enabled:
         raise ApiError(503, "PASSWORD_LOGIN_DISABLED", "手机号密码登录尚未启用。")
-    enforce_auth_limit(
-        request,
-        scope="password.login",
-        secret=settings.session_secret,
-        limit=10,
+    phone = rate_limited_phone(
+        request, command.phone, scope="password.login",
         message="登录尝试次数过多，请稍后再试。",
     )
-    phone = normalized_phone(command.phone)
     password = validate_password(command.password)
     subject = phone_subject(phone)
     organization_id = lock_learner_organization(session)
@@ -338,9 +346,8 @@ def verified_password_change(
     settings = get_settings()
     if not settings.password_login_enabled or not settings.phone_otp_enabled:
         raise ApiError(503, "PASSWORD_LOGIN_DISABLED", "手机注册及密码重置尚未启用。")
-    enforce_auth_limit(request, scope="password.verify", secret=settings.session_secret,
-                       limit=10, message="验证尝试次数过多，请稍后再试。")
-    phone = normalized_phone(command.phone)
+    phone = rate_limited_phone(request, command.phone, scope="password.verify",
+                               message="验证尝试次数过多，请稍后再试。")
     password = validate_password(command.password)
     subject = phone_subject(phone)
     organization_id = lock_learner_organization(session)
@@ -420,14 +427,10 @@ def request_phone_code(
     settings = get_settings()
     if not settings.phone_otp_enabled:
         raise ApiError(503, "PHONE_LOGIN_DISABLED", "手机验证码登录尚未启用。")
-    enforce_auth_limit(
-        request,
-        scope="phone.request-code",
-        secret=settings.session_secret,
-        limit=10,
+    phone = rate_limited_phone(
+        request, command.phone, scope="phone.request-code",
         message="验证码获取次数过多，请稍后再试。",
     )
-    phone = normalized_phone(command.phone)
     subject = phone_subject(phone)
     # This also serializes cooldown checks and sends for the same account.
     lock_learner_organization(session)
@@ -531,14 +534,10 @@ def verify_phone_code(
     settings = get_settings()
     if not settings.phone_otp_enabled:
         raise ApiError(503, "PHONE_LOGIN_DISABLED", "手机验证码登录尚未启用。")
-    enforce_auth_limit(
-        request,
-        scope="phone.verify-code",
-        secret=settings.session_secret,
-        limit=20,
+    phone = rate_limited_phone(
+        request, command.phone, scope="phone.verify-code", limit=20,
         message="验证码校验次数过多，请稍后再试。",
     )
-    phone = normalized_phone(command.phone)
     subject = phone_subject(phone)
     if settings.password_login_enabled:
         raise ApiError(409, "PASSWORD_LOGIN_REQUIRED", "请使用密码登录，或先通过验证码注册、重置密码。")
@@ -624,28 +623,30 @@ def get_completion_code(
     )
     if temporary_identity is None:
         return envelope(request, {"status": "NOT_REQUIRED", "code": None})
-    # Dynamic exploration issues its code only after the explicit graduation
-    # action. Existing codes and their redemption lifetime remain authoritative.
-    from journey_api.exploration_models import ExplorationWork
-    existing_code = session.scalar(select(CompletionCode).where(CompletionCode.user_id == actor.learner_record_id,
-        CompletionCode.organization_id == actor.organization_id))
-    if existing_code:
-        if existing_code.used_at:
-            return envelope(request, {"status": "MIGRATED", "code": None})
-        return envelope(request, {"status": "READY", "code": decrypt_completion_code(existing_code.code_ciphertext),
-            "expires_at": existing_code.expires_at})
+    # The legacy reader must obey the same daily window for both newly
+    # issued and existing codes, including those from the dynamic catalog.
     from journey_api.auth import get_learner_actor
-    from journey_api.exploration_service import catalog, treasure_view
+    from journey_api.exploration_models import ExplorationWork
+    from journey_api.exploration_service import catalog, graduation_time_window, lock_catalog, treasure_view
 
     learner = get_learner_actor(actor)
+    lock_catalog(session, learner)
+    existing_code = session.scalar(select(CompletionCode).where(CompletionCode.user_id == actor.learner_record_id,
+        CompletionCode.organization_id == actor.organization_id))
+    if existing_code and existing_code.used_at:
+        return envelope(request, {"status": "MIGRATED", "code": None})
     if catalog(session, learner) or session.scalar(select(ExplorationWork.assignment_id).where(
             ExplorationWork.organization_id == learner.organization_id,
             ExplorationWork.user_id == learner.id).limit(1)):
         # This legacy reader cannot issue a new code for a dynamic learner.
         # The explicit unlock action checks the same graduation projection.
         graduation = treasure_view(session, learner, settle=False)["graduation"]
+        window = {key: graduation[key] for key in ("timeOpen", "serverNow", "nextTimeChangeAt")}
+        if existing_code and graduation["status"] == "READY":
+            return envelope(request, {"status": "READY", "code": graduation["code"],
+                "expires_at": existing_code.expires_at, **window})
         return envelope(request, {"status": "LOCKED", "completed": graduation["completedTasks"],
-            "total": graduation["totalTasks"], "code": None})
+            "total": graduation["totalTasks"], "code": None, **window})
     enrollment = session.scalar(
         select(Enrollment)
         .where(
@@ -656,17 +657,19 @@ def get_completion_code(
         .order_by(Enrollment.id)
     )
     if enrollment is None:
-        return envelope(request, {"status": "LOCKED", "completed": 0, "total": 0, "code": None})
+        return envelope(request, {"status": "LOCKED", "completed": 0, "total": 0, "code": None,
+            **graduation_time_window()})
     total, completed = session.execute(
         select(
             func.count(Assignment.id),
             func.count(Assignment.id).filter(Assignment.status == AssignmentStatus.COMPLETED),
         ).where(Assignment.enrollment_id == enrollment.id)
     ).one()
-    if total == 0 or completed < total:
+    window = graduation_time_window()
+    if total == 0 or completed < total or not window["timeOpen"]:
         return envelope(
             request,
-            {"status": "LOCKED", "completed": completed, "total": total, "code": None},
+            {"status": "LOCKED", "completed": completed, "total": total, "code": None, **window},
         )
     row = session.scalar(
         select(CompletionCode).where(CompletionCode.user_id == actor.learner_record_id).with_for_update()
@@ -689,7 +692,7 @@ def get_completion_code(
         session.commit()
     return envelope(
         request,
-        {"status": "READY", "code": decrypt_completion_code(row.code_ciphertext), "expires_at": row.expires_at},
+        {"status": "READY", "code": decrypt_completion_code(row.code_ciphertext), "expires_at": row.expires_at, **window},
     )
 
 

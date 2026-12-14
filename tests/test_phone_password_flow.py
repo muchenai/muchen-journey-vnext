@@ -95,7 +95,8 @@ def test_phone_identity_only_accesses_exploration_and_its_shared_personal_views(
 
 
 @pytest.mark.parametrize("staff_role", [None, Role.REVIEWER, Role.OPERATOR])
-def test_completion_code_preserves_corporate_account_and_retires_phone_login(password_provider, staff_role, monkeypatch):
+def test_completion_code_preserves_corporate_account_and_retires_phone_login(
+        password_provider, staff_role, monkeypatch, graduation_clock):
     source, credentials = register("password-graduate")
     source_id = uuid.UUID(assert_ok(source.get("/api/v1/session"))["user_id"])
     assignment_id = assert_ok(source.get("/api/v1/me/current-action"))["resource_id"]
@@ -200,7 +201,31 @@ def test_completion_code_preserves_corporate_account_and_retires_phone_login(pas
         assert session.scalar(select(LearningMaterialCompletion.id).where(LearningMaterialCompletion.learner_id == source_id)) is not None
 
 
-def test_one_code_cannot_be_claimed_by_two_corporate_accounts(password_provider):
+def test_legacy_graduation_code_cannot_be_created_or_seen_before_beijing_opening(password_provider, graduation_clock):
+    source, _ = register("graduation-time-window")
+    source_id = uuid.UUID(assert_ok(source.get("/api/v1/session"))["user_id"])
+    with SessionLocal.begin() as session:
+        enrollment = session.scalar(select(Enrollment).where(Enrollment.learner_id == source_id))
+        for assignment in session.scalars(select(Assignment).where(Assignment.enrollment_id == enrollment.id)):
+            assignment.status = AssignmentStatus.COMPLETED
+
+    def get_code(utc):
+        graduation_clock(utc)
+        return assert_ok(source.get("/api/v1/me/completion-code"))
+
+    before = get_code("2026-12-13T05:59:59Z")
+    assert before["status"] == "LOCKED" and before["code"] is None and not before["timeOpen"]
+    assert before["completed"] == before["total"] > 0
+    with SessionLocal() as session:
+        assert session.scalar(select(CompletionCode.id).where(CompletionCode.user_id == source_id)) is None
+    issued = get_code("2026-12-13T06:00:00Z")
+    assert issued["status"] == "READY" and issued["timeOpen"] and issued["code"].startswith("MJ-")
+    assert get_code("2026-12-13T15:59:59Z")["code"] == issued["code"]
+    assert get_code("2026-12-13T16:00:00Z")["code"] is None
+    assert get_code("2026-12-14T06:30:00Z")["code"] == issued["code"]
+
+
+def test_one_code_cannot_be_claimed_by_two_corporate_accounts(password_provider, graduation_clock):
     from concurrent.futures import ThreadPoolExecutor
     source, _ = register("claim-race")
     source_id = uuid.UUID(assert_ok(source.get("/api/v1/session"))["user_id"])

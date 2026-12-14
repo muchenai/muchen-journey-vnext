@@ -5,6 +5,7 @@ import { ExplorationTaskBackground, ExplorationTaskBack, ExplorationTaskPanel, E
 import { ExplorationLearningMaterial } from "./ExplorationLearningMaterial";
 import { ExplorationLearningActions, ExplorationAssessmentActions, ExplorationAssessmentEntry } from "./ExplorationLearningActions";
 import type { ExplorationTreasures } from "@/lib/exploration-treasures";
+import { useGraduationWindow } from "./useGraduationWindow";
 import { isVillageTaskClaimed, type VillageTask, type VillageTaskCommand } from "./useVillageTasks";
 import { canOpenExplorationTask, explorationTaskProgress, explorationStatusLabels, handleExplorationExternalLinkClick, hasExplorationReferenceFiles, needsExplorationClaim } from "./explorationTaskState";
 import "./explorationTaskHall.css";
@@ -35,7 +36,7 @@ export function useExplorationTasks(enabled = true) {
   const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [treasures, setTreasures] = useState<ExplorationTreasures>(noTreasures);
+  const [snapshot, setTreasures] = useState<ExplorationTreasures>(noTreasures);
   const writing = useRef(false);
   const generation = useRef(0);
   const currentTasks = useRef(tasks);
@@ -74,7 +75,13 @@ export function useExplorationTasks(enabled = true) {
     window.addEventListener("focus", check);
     document.addEventListener("visibilitychange", check);
     return () => { ++generation.current; refreshInFlight.current = null; clearInterval(timer); window.removeEventListener("focus", check); document.removeEventListener("visibilitychange", check); };
-  }, [refresh]);
+  }, [enabled, refresh]);
+
+  const graduation = snapshot.graduation;
+  const timeOpen = useGraduationWindow(graduation, refresh);
+  const treasures = graduation?.timeOpen && !timeOpen
+    ? { ...snapshot, graduation: { ...graduation, timeOpen: false, code: null } }
+    : snapshot;
 
   function beginWriting() {
     writing.current = true;
@@ -126,13 +133,13 @@ export function useExplorationTasks(enabled = true) {
     finally { finishWriting(); }
   }
   async function unlockGraduation() {
-    if (!enabled || writing.current) return false;
+    if (!enabled || writing.current || !timeOpen || graduation?.status !== "AVAILABLE") return false;
     beginWriting();
     try {
       const response = await fetch("/api/learner/exploration", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ command: "unlockGraduation", key: crypto.randomUUID() }) });
       const result = await response.json();
       if (!response.ok) throw new Error(failureMessage(result.error, "毕业码暂时无法解锁，请重试。"));
-      if (!Array.isArray(result.treasures?.items) || !Array.isArray(result.treasures?.pendingDrops) || result.treasures.graduation?.status !== "READY" || typeof result.treasures.graduation.code !== "string" || !result.treasures.graduation.code.trim()) throw new Error("暂未确认毕业码，请重试解锁。");
+      if (!Array.isArray(result.treasures?.items) || !Array.isArray(result.treasures?.pendingDrops) || result.treasures.graduation?.timeOpen !== true || result.treasures.graduation.status !== "READY" || typeof result.treasures.graduation.code !== "string" || !result.treasures.graduation.code.trim()) throw new Error("暂未确认毕业码，请重试解锁。");
       setTreasures(result.treasures);
       return true;
     } catch (error) { setError(error instanceof Error ? error.message : "毕业码解锁失败，请重试。"); return false; }
@@ -410,7 +417,7 @@ export function ExplorationTaskHall({ identity, searchQuery = "", initialTaskId,
 
     <section className="ex-welcome-grid" aria-label="探索营学习概览">
       <div className="ex-hero"><div className="ex-hero-copy"><span className="ex-eyebrow">EXPLORE · LEARN · BELONG</span><h2>每一次探索，<br />都让你更靠近沐晨。</h2><p>选择一份任务，阅读材料、留下思考，<br />让理解成为行动的起点。</p><button className="ex-primary" type="button" disabled={!nextTask || exploration.loading} onClick={() => nextTask && openTask(nextTask)}>{allCompleted ? "回顾我的探索" : inProgress.length ? "继续我的探索" : "开始第一份任务"}<span aria-hidden="true">↗</span></button></div><div className="ex-orbit" aria-hidden="true"><i /><i /><i /><span className="ex-orbit-star">✦</span><div className="ex-orbit-core"><span>MUCHEN</span><strong>JOURNEY</strong><small>你的下一种可能</small></div><span className="ex-orbit-dot" /><span className="ex-orbit-label">A BRIGHTER YOU</span></div></div>
-      <div className="ex-progress-card"><div className="ex-progress-heading"><span>我的探索进度</span><strong>{completed}<small> / {total}</small></strong></div><div className="ex-progress-track" role="progressbar" aria-label="探索任务完成进度" aria-valuenow={completed} aria-valuemin={0} aria-valuemax={total || 1}><span style={{ width: `${progress}%` }} /></div><p>阅读任务学完即可完成。作答提交后可继续下一关，人工审核通过后本关计为完成。</p><div className="ex-progress-numbers"><div><strong>{inProgress.length}</strong><span>进行中</span></div><div><strong>{pending}</strong><span>待审核</span></div><div><strong>{completed}</strong><span>已完成</span></div></div><div className="ex-process"><span>打开学习</span><i>→</i><span>完成全部已发布任务</span><i>→</i><span>解锁毕业码</span></div></div>
+      <div className="ex-progress-card"><div className="ex-progress-heading"><span>我的探索进度</span><strong>{completed}<small> / {total}</small></strong></div><div className="ex-progress-track" role="progressbar" aria-label="探索任务完成进度" aria-valuenow={completed} aria-valuemin={0} aria-valuemax={total || 1}><span style={{ width: `${progress}%` }} /></div><p>阅读任务学完即可完成。作答提交后可继续下一关，人工审核通过后本关计为完成。</p><div className="ex-progress-numbers"><div><strong>{inProgress.length}</strong><span>进行中</span></div><div><strong>{pending}</strong><span>待审核</span></div><div><strong>{completed}</strong><span>已完成</span></div></div><div className="ex-process"><span>打开学习</span><i>→</i><span>完成全部已发布任务</span><i>→</i><span>14:00 起领取毕业码</span></div></div>
     </section>
 
     <section className="ex-catalog" aria-labelledby="ex-catalog-title">

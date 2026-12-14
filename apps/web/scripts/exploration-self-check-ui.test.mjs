@@ -29,7 +29,7 @@ function load(file, dependencies, globals = {}) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   }).outputText);
   const source = compiled.get(file);
-  vm.runInNewContext(source, { window: { setTimeout(callback) { callback(); return 0; } }, clearTimeout() {}, module: loadedModule, exports: loadedModule.exports, URL, require: name => name === './explorationTaskState' ? load('explorationTaskState.ts', {}) : ({ 'react/jsx-runtime': jsxRuntime, './useCanvasDialogBounds': { useCanvasDialogBounds: () => true }, ...dependencies })[name] ?? {}, ...globals });
+  vm.runInNewContext(source, { window: { setTimeout(callback) { callback(); return 0; } }, clearTimeout() {}, module: loadedModule, exports: loadedModule.exports, URL, require: name => name === './useGraduationWindow' ? load('useGraduationWindow.ts', dependencies, globals) : name === './explorationTaskState' ? load('explorationTaskState.ts', {}) : ({ 'react/jsx-runtime': jsxRuntime, './useCanvasDialogBounds': { useCanvasDialogBounds: () => true }, ...dependencies })[name] ?? {}, ...globals });
   return loadedModule.exports;
 }
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
@@ -43,6 +43,45 @@ function find(node, predicate) {
   if (predicate(node)) return node;
   return find(node.props?.children, predicate);
 }
+test('graduation refreshes at 14:00 and redacts the issued code at midnight even if the refresh fails', async () => {
+  let timer, delay, posts = 0, offline = false;
+  let graduation = { status: 'AVAILABLE', timeOpen: false, serverNow: '2026-12-13T05:59:59Z', nextTimeChangeAt: '2026-12-13T06:00:00Z' };
+  const h = hooks();
+  const { useExplorationTasks } = load('ExplorationTaskHall.tsx', { react: h.react }, {
+    crypto: { randomUUID: () => 'unlock-test' },
+    fetch: async (_url, options) => {
+      if (offline) throw Error('offline');
+      if (options.method === 'POST') {
+        posts++;
+        graduation = { ...graduation, status: 'READY', code: 'MJ-TEST0000', serverNow: '2026-12-13T15:59:58Z' };
+      }
+      return response({ items: [], treasures: { items: [], pendingDrops: [], graduation } });
+    },
+    window: { setTimeout(callback, ms) { timer = callback; delay = ms; return 1; }, clearTimeout() {}, setInterval: () => 1, addEventListener() {}, removeEventListener() {} },
+    document: { hidden: false, addEventListener() {}, removeEventListener() {} }, clearInterval() {},
+  });
+  const render = () => { const flow = h.render(() => useExplorationTasks(true)); h.commit(); return flow; };
+  render();
+  await settle();
+  assert.equal(await render().unlockGraduation(), false);
+  assert.equal(posts, 0);
+  assert.equal(delay, 1000);
+  graduation = { status: 'AVAILABLE', timeOpen: true, serverNow: '2026-12-13T06:00:00Z', nextTimeChangeAt: '2026-12-13T16:00:00Z' };
+  timer();
+  await settle();
+  assert.equal(await render().unlockGraduation(), true);
+  assert.equal(posts, 1);
+  assert.equal(render().treasures.graduation.code, 'MJ-TEST0000');
+  assert.equal(delay, 2000);
+  offline = true;
+  timer();
+  await settle();
+  assert.equal(render().treasures.graduation.timeOpen, false);
+  assert.equal(render().treasures.graduation.code, null);
+  assert.equal(await render().unlockGraduation(), false);
+  h.unmount();
+});
+
 test('exploration cancellation never sends a write or changes the claimed task or saved answer', async () => {
   for (const extra of [{ reviewMode: 'AI' }, { reviewMode: 'HUMAN' }, { completionMode: 'learning' }, { completionMode: 'checkin' }]) {
     const h = hooks(), posts = [], current = { ...task, ...extra };

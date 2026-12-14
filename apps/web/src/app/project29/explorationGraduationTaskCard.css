@@ -4,5 +4,9 @@
 .exploration-graduation-task-card.journey-task-active .journey-task-status { color: #7cf0e5; }
 .exploration-graduation-task-card .journey-task-number { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .exploration-graduation-task-card .journey-task-description { max-width: 100%; }
-.exploration-graduation-task-code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #9cf4e3; font: 500 12px/19px Consolas, monospace; letter-spacing: .6px; }
+.exploration-graduation-task-code { margin-left: 12px; white-space: nowrap; color: #9cf4e3; font: 600 15px/19px Consolas, monospace; letter-spacing: .6px; user-select: all; }
+.eotl-task-scroll .exploration-graduation-task-card:disabled { cursor: not-allowed; border-color: #405e77; }
+.exploration-graduation-task-card:disabled :is(.journey-task-status, .journey-task-footer strong, .exploration-graduation-task-icon) { color: #9db7c9; }
+.graduation-invitation { color: #a6bfd4; font-size: 12px; line-height: 1.7; }
+.graduation-invitation strong { color: #f3d593; font-weight: 600; }
 .exploration-graduation-task-card:focus-visible { outline: 2px solid #86f7ff; outline-offset: 3px; }

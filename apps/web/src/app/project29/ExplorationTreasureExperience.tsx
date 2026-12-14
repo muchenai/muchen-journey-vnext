@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { TREASURE_CATALOG, type ExplorationTreasureDrop, type ExplorationTreasures } from "@/lib/exploration-treasures";
+import { GraduationInvitation } from "./ExplorationGraduationTaskCard";
 import "./explorationTreasureExperience.css";
 
 type TreasureId = ExplorationTreasureDrop["treasureId"];
@@ -58,9 +59,10 @@ function TreasureChest({ stage }: { stage: Reveal["stage"] }) {
   </div>;
 }
 
-export function ExplorationTreasureExperience({ treasures, collectionOpen, onCollectionClose, canReveal = true, busy = false, onAcknowledge, onUnlockGraduation, presentedDrop, onDropSettled }: {
+export function ExplorationTreasureExperience({ treasures, collectionOpen, onCollectionClose, focusGraduation = false, canReveal = true, busy = false, onAcknowledge, onUnlockGraduation, presentedDrop, onDropSettled }: {
   treasures: ExplorationTreasures;
   collectionOpen: boolean;
+  focusGraduation?: boolean;
   onCollectionClose: () => void;
   canReveal?: boolean;
   busy?: boolean;
@@ -84,11 +86,12 @@ export function ExplorationTreasureExperience({ treasures, collectionOpen, onCol
   const [copied, setCopied] = useState(false);
   const unlockingRef = useRef(false);
   const graduation = treasures.graduation;
-  const graduationReady = graduation?.status === "READY" && !!graduation.code;
+  const timeOpen = graduation?.timeOpen === true;
+  const graduationReady = timeOpen && graduation?.status === "READY" && !!graduation.code;
   const graduationMigrated = graduation?.status === "MIGRATED";
   const graduationFormalAccount = graduation?.status === "NOT_REQUIRED";
   const graduationAccountMessage = graduationMigrated ? "历史数据已迁移至公司飞书账号。" : "当前为公司飞书账号，无需使用毕业码。";
-  const canUnlockGraduation = graduation?.status === "AVAILABLE" && !!onUnlockGraduation;
+  const canUnlockGraduation = timeOpen && graduation?.status === "AVAILABLE" && !!onUnlockGraduation;
   const mode = reveal ? "reveal" : collectionOpen ? "collection" : null;
   const selected = treasures.items.find(item => item.treasureId === selectedId);
   const selectedTreasure = TREASURE_CATALOG.find(item => item.id === selectedId);
@@ -112,6 +115,11 @@ export function ExplorationTreasureExperience({ treasures, collectionOpen, onCol
     } else if (!mode && element?.open) { element.close(); focusBeforeOpen.current?.focus(); }
     if (mode) element?.querySelector<HTMLButtonElement>(".treasure-primary")?.focus();
   }, [mode]);
+  useEffect(() => {
+    if (mode === "collection" && focusGraduation) {
+      dialog.current?.querySelector(".treasure-graduation")?.scrollIntoView({ block: "nearest" });
+    }
+  }, [mode, focusGraduation, graduationReady]);
   useEffect(() => () => { dialog.current?.close(); focusBeforeOpen.current?.focus(); }, []);
   useEffect(() => {
     if (reveal?.stage !== "opening") return;
@@ -203,9 +211,27 @@ export function ExplorationTreasureExperience({ treasures, collectionOpen, onCol
         <footer className="treasure-collection-footer">
           <div className="treasure-footer-info"><p>集齐 4 件后停止掉落，已获得的宝藏会一直保留。</p><button type="button" className="treasure-preview-button" disabled={unlocking || busy} onClick={() => { setError(""); setReveal({ drop: null, preview: true, stage: "sealed" }); }}>预览掉落效果 <span aria-hidden="true">↗</span></button></div>
           <div className="treasure-graduation" data-status={graduationMigrated || graduationFormalAccount ? graduation?.status : graduationReady ? "READY" : canUnlockGraduation ? "AVAILABLE" : "LOCKED"}>
-            <div className="treasure-graduation-heading"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m3 8 9-4 9 4-9 4-9 4Zm4 2v6c3 3 7 3 10 0v-6M21 8v8" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /></svg><strong>探索营毕业码</strong><span>{graduationMigrated ? "迁移完成" : graduationFormalAccount ? "正式账号" : graduationReady ? "已解锁" : canUnlockGraduation ? "待解锁" : "未解锁"}</span></div>
-            {graduationMigrated || graduationFormalAccount ? <p className="treasure-graduation-hint">{graduationAccountMessage}</p> : graduationReady ? <><code className="treasure-graduation-code" aria-label="探索营毕业码" tabIndex={0}>{graduation?.code}</code><p className="treasure-graduation-hint">专属毕业码 · 请妥善保管</p><button type="button" className="treasure-graduation-copy" onClick={() => void copyGraduationCode()}>{copied ? "已复制" : "复制毕业码"}<span aria-hidden="true">↗</span></button><span className="treasure-graduation-feedback" role="status">{copied ? "毕业码已复制" : ""}</span></> : <><p className="treasure-graduation-hint" id="treasure-graduation-hint">{canUnlockGraduation ? "全部任务均已完成，可以解锁毕业码。" : graduation?.blockReason || "当前已发布的探索营任务全部显示「已完成」后，即可解锁毕业码。"}</p><button type="button" className="treasure-graduation-unlock" disabled={!canUnlockGraduation || busy || unlocking} aria-describedby="treasure-graduation-hint" aria-busy={unlocking} onClick={() => void unlockGraduation()}><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="4" y="8" width="12" height="9" rx="2" stroke="currentColor" strokeWidth="1.4" /><path d="M6.5 8V5.5a3.5 3.5 0 0 1 7 0V8m-3.5 4v2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>{unlocking ? "正在解锁…" : "解锁毕业码"}<span aria-hidden="true">→</span></button></>}
-            {graduationError && <p className="treasure-graduation-error" role="alert">{graduationError}</p>}
+            <div className="treasure-graduation-heading"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m3 8 9-4 9 4-9 4-9 4Zm4 2v6c3 3 7 3 10 0v-6M21 8v8" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /></svg><strong>探索营毕业码</strong><span>{graduationMigrated ? "迁移完成" : graduationFormalAccount ? "正式账号" : !timeOpen ? "未开放" : graduationReady ? "已解锁" : canUnlockGraduation ? "待解锁" : "未解锁"}</span></div>
+            {graduationMigrated || graduationFormalAccount ? <p className="treasure-graduation-hint">{graduationAccountMessage}</p> : <>
+              {graduationReady ? <>
+                <code className="treasure-graduation-code" aria-label="探索营毕业码" tabIndex={0}>{graduation.code}</code>
+                <p className="treasure-graduation-hint">专属毕业码 · 请妥善保管</p>
+                <button type="button" className="treasure-graduation-copy" onClick={() => void copyGraduationCode()}>{copied ? "已复制" : "复制毕业码"}<span aria-hidden="true">↗</span></button>
+                <span className="treasure-graduation-feedback" role="status">{copied ? "毕业码已复制" : ""}</span>
+              </> : <>
+                <p className="treasure-graduation-hint" id="treasure-graduation-hint">
+                  {canUnlockGraduation ? "全部任务均已完成，可以解锁毕业码。" : (timeOpen && graduation?.blockReason) || "完成所有已发布任务后，每天北京时间 14:00 起可领取毕业码。"}
+                </p>
+                <button type="button" className="treasure-graduation-unlock" disabled={!canUnlockGraduation || busy || unlocking}
+                  aria-describedby="treasure-graduation-hint" aria-busy={unlocking} onClick={() => void unlockGraduation()}>
+                  <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="4" y="8" width="12" height="9" rx="2" stroke="currentColor" strokeWidth="1.4" /><path d="M6.5 8V5.5a3.5 3.5 0 0 1 7 0V8m-3.5 4v2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
+                  {graduation?.timeOpen === false ? "14:00 开放领取" : unlocking ? "正在解锁…" : "解锁毕业码"}
+                  {canUnlockGraduation && <span aria-hidden="true">→</span>}
+                </button>
+              </>}
+              <GraduationInvitation />
+              {timeOpen && graduationError && <p className="treasure-graduation-error" role="alert">{graduationError}</p>}
+            </>}
           </div>
         </footer>
       </section>}

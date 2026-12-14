@@ -381,8 +381,12 @@ test('existing password login, registration and reset are retained',()=>{
   assert.doesNotMatch(html,/本地预览可填写|验证码登录接口尚未接入/);
 });
 test('graduation card uses actual server code and does not invent completion',()=>{
-  const html=inside(React.createElement(TaskCards),{...data,completionCode:{status:'READY',code:'REAL-CODE'}});
+  const html=inside(React.createElement(TaskCards),{...data,completionCode:{status:'READY',timeOpen:true,code:'REAL-CODE'}});
   assert.match(html,/探索营毕业码/);assert.match(html,/REAL-CODE/);assert.match(html,/复制毕业码/);
+  const before=inside(React.createElement(TaskCards),{...data,completionCode:{status:'READY',timeOpen:false,code:'OLD-CODE'}});
+  assert.doesNotMatch(before,/OLD-CODE|复制毕业码/);
+  assert.match(before,/14:00 开放领取/);
+  assert.match(before,/14:10前扫码进群/);
 });
 test('submitted evidence stays read-only and existing revision actions remain',()=>{
   const html=inside(React.createElement(ExecutionView,{task:executionTasks[0],record:'真实证据',setRecord(){},readOnly:true,canRevise:true,submitDisabled:true,submitLabel:'已提交，等待审核'}));

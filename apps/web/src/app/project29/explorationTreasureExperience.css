@@ -22,12 +22,12 @@
 @media(max-width:750px){.exploration-treasure-dialog .treasure-collection-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.exploration-treasure-dialog .treasure-collection-footer{flex-direction:column;align-items:stretch;gap:17px}.treasure-footer-info{max-width:none}.treasure-graduation{min-width:0;max-width:none;width:100%;margin-left:0;align-self:stretch}}
 
-.exploration-treasure-dialog .treasure-graduation{width:310px;padding:14px 16px;border:1px solid #7963415c;border-radius:10px;background:linear-gradient(125deg,#e6bc6410,#14263d60);gap:9px}
+.exploration-treasure-dialog .treasure-graduation{width:364px;padding:14px 16px;border:1px solid #7963415c;border-radius:10px;background:linear-gradient(125deg,#e6bc6410,#14263d60);gap:9px;letter-spacing:normal;white-space:normal;scroll-margin-bottom:16px}
 .treasure-graduation-heading{display:flex;align-items:center;justify-content:flex-end;gap:8px;width:100%;color:#d5bd8f}
 .treasure-graduation-heading>svg{width:20px;height:20px;flex:none}
 .treasure-graduation-heading>strong{font-size:14px;font-weight:600}
 .treasure-graduation-heading>span{margin-left:auto;color:#7892a9;font-size:10px;white-space:nowrap}
-.exploration-treasure-dialog .treasure-graduation-hint{align-self:stretch;text-align:center;font-size:11px;line-height:1.8;color:#7695ae;overflow-wrap:anywhere}
+.exploration-treasure-dialog .treasure-graduation-hint{align-self:stretch;text-align:center;font-size:11px;line-height:1.8;color:#a6bfd4;overflow-wrap:anywhere;text-wrap:balance}
 .exploration-treasure-dialog .treasure-graduation-unlock,.exploration-treasure-dialog .treasure-graduation-copy{display:flex;align-items:center;justify-content:center;gap:11px;min-width:190px;min-height:40px;padding:8px 15px;border:1px solid #e3c88a;border-radius:6px;background:linear-gradient(110deg,#d4ad61,#f3d99c);color:#302a20;font-size:12px;font-weight:600;white-space:nowrap}
 .exploration-treasure-dialog .treasure-graduation-unlock,.exploration-treasure-dialog .treasure-graduation-copy{align-self:center}
 .treasure-graduation-unlock>svg{width:16px;height:16px;flex:none}
@@ -38,5 +38,8 @@
 .treasure-graduation-code:focus-visible{outline:1px solid #e7cd92;outline-offset:3px}
 .treasure-graduation-feedback{font-size:10px;color:#a6d5c0}
 .treasure-graduation-feedback:empty{display:none}
+.treasure-graduation .graduation-invitation{display:block;width:100%;text-align:center;border-top:1px solid #7963415c;padding-top:8px;text-wrap:balance;overflow-wrap:anywhere}
+.treasure-graduation .graduation-invitation>span{display:block}
+.treasure-graduation .graduation-invitation strong{white-space:nowrap}
 .exploration-treasure-dialog .treasure-graduation-error{font-size:11px;line-height:1.7;color:#e8b6a7}
 @media(max-width:600px){.exploration-treasure-dialog .treasure-graduation{width:100%;align-items:center;text-align:center}.treasure-graduation-heading{justify-content:flex-start}}

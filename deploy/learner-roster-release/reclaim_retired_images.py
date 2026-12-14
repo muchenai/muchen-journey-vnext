@@ -3,7 +3,7 @@
 Strictly preserves:
 - Every database backup and every release directory (0 mutations under backups/ or releases/).
 - Every running or stopped container and its image ancestry.
-- The 3-release rollback chain (c0fbe24, 8f89379, aafa77b) and all their parent images.
+- The rollback chain (20b10f6, c0fbe24, 8f89379, aafa77b) and all their parent images.
 """
 import datetime as dt
 import hashlib
@@ -18,8 +18,9 @@ import sys
 import urllib.request
 
 ROOT = Path('/srv/journey-next-production/canary')
-EXPECTED_RELEASE = 'c0fbe24438846fcde89ac81297648c59ef90a087'
+EXPECTED_RELEASE = '20b10f63f78438afe95cc87e6487bfe764d7a3d5'
 KEEP_CHAIN = (
+    EXPECTED_RELEASE,
     'c0fbe24438846fcde89ac81297648c59ef90a087',
     '8f89379261a45baa5de3356353faa7d34b5ff787',
     'aafa77bee610ffbd0bd2634c1971585bfed82219',
@@ -189,7 +190,7 @@ def main(active_remote=''):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         health()
         current = (ROOT / 'current').resolve()
-        assert (ROOT / 'current').is_symlink() and current == ROOT / 'releases' / (EXPECTED_RELEASE + '-archive-reset'), 'CURRENT_CHANGED'
+        assert (ROOT / 'current').is_symlink() and current == ROOT / 'releases' / (EXPECTED_RELEASE + '-learner-roster'), 'CURRENT_CHANGED'
         services_before = list_containers()
         assert services_before and all(r['state'] == 'running' for r in services_before), 'SERVICE_NOT_RUNNING'
         free_before = shutil.disk_usage(ROOT).free
