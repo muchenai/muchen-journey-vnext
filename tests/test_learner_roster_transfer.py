@@ -10,6 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('learner_roster_upload', ROOT / 'deploy/learner-roster-release/transfer.py')
 resume = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(resume)
+prep_spec = importlib.util.spec_from_file_location('learner_roster_resume_prepared', ROOT / 'deploy/learner-roster-release/resume_prepared.py')
+resume_prepared = importlib.util.module_from_spec(prep_spec)
+prep_spec.loader.exec_module(resume_prepared)
 CANDIDATE = 'a' * 40
 REMOTE = '/srv/journey-next-production/canary/exploration-runs/1234-1-activate'
 
@@ -63,6 +66,8 @@ def test_workflow_preserves_approval_and_artifact_checks():
     assert "source['run_attempt']==1" in workflow
     assert "source['conclusion'] in ('failure','cancelled','timed_out')" in workflow
     assert 'exploration-runs/$RESUME_RUN-1-activate' in workflow
+    assert 'deploy/learner-roster-release/resume_prepared.py' in workflow
+    assert 'schema-upgrade-prepared.json' in workflow
 
 
 def test_resume_reuses_only_matching_chunks_of_the_same_package(tmp_path):
@@ -107,3 +112,53 @@ def test_inventory_probe_retries_only_ssh_transport_disconnects():
             sleep=lambda _: None,
         )
     assert len(fail_calls) == 1
+
+
+def test_prepared_resume_validates_scripts_manifest_and_interrupted_backup(tmp_path):
+    pkg = tmp_path.resolve() / 'pkg'
+    pkg.mkdir()
+    hashes = {}
+    for name in resume_prepared.EXPECTED_SCRIPTS:
+        (pkg / name).write_bytes(name.encode())
+        hashes[name] = hashlib.sha256(name.encode()).hexdigest()
+    resume_prepared.verify_remote_package(pkg, hashes)
+
+    (pkg / 'extra.py').write_bytes(b'nope')
+    with pytest.raises(AssertionError, match='UNEXPECTED_REMOTE_PACKAGE_ENTRIES'):
+        resume_prepared.verify_remote_package(pkg, hashes)
+    (pkg / 'extra.py').unlink()
+
+    original = {
+        'candidate': CANDIDATE,
+        'package_run_id': '49300131067',
+        'migrations': {'from': '0073_mall_exchange_delivery', 'to': '0073_mall_exchange_delivery'},
+        'images': {'api': 'sha256:' + '1' * 64, 'web': 'sha256:' + '2' * 64, 'dbrestore': 'ghcr.io/x@sha256:' + '3' * 64},
+        'old_images': {},
+    }
+    old_images = {'api': 'sha256:' + '4' * 64, 'web': 'sha256:' + '5' * 64}
+    prepared = {
+        **original,
+        'images': {**original['images'], 'api': 'sha256:' + '6' * 64, 'web': 'sha256:' + '7' * 64},
+        'old_images': old_images,
+    }
+    resume_prepared.validate_prepared_manifest(
+        prepared, original, old_images, candidate=CANDIDATE, package_run_id='49300131067', activated=False
+    )
+    with pytest.raises(AssertionError, match='ALREADY_ACTIVATED'):
+        resume_prepared.validate_prepared_manifest(
+            prepared, original, old_images, candidate=CANDIDATE, package_run_id='49300131067', activated=True
+        )
+
+    backup = tmp_path.resolve() / 'backup'
+    backup.mkdir()
+    (backup / 'before.json').write_text('{}')
+    (backup / 'restored.json').write_text('{}')
+    (backup / 'migration-rehearsal.json').write_text('{}')
+    (backup / 'canary.dump').write_bytes(b'temp-dump')
+    resume_prepared.verify_and_sanitize_interrupted_backup(backup)
+    assert not (backup / 'canary.dump').exists()
+    assert (backup / 'migration-rehearsal.json').exists()
+
+    (backup / 'curriculum-initialization.json').write_text('{}')
+    with pytest.raises(AssertionError, match='PAST_PRE_SWITCH_BOUNDARY'):
+        resume_prepared.verify_and_sanitize_interrupted_backup(backup)
