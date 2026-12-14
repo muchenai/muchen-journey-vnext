@@ -11,12 +11,16 @@ on:
         description: Exact reviewed application build commit SHA
         type: string
         required: false
-        default: '20b10f63f78438afe95cc87e6487bfe764d7a3d5'
+        default: '83317617d3d121a1bd0cda7fb716ff562f5d0c8e'
       package_run:
         description: Successful Mainline Candidate Gate run for candidate_commit
         type: string
         required: false
-        default: '49137554283'
+        default: '49220005314'
+      resume_run:
+        description: Optional interrupted upload run ID for this exact application build (first attempt only)
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -42,6 +46,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CANDIDATE_INPUT: ${{ inputs.candidate_commit }}
           PACKAGE_RUN: ${{ inputs.package_run }}
+          RESUME_RUN: ${{ inputs.resume_run }}
         run: |
           python3 - <<'PY'
           import json,os,pathlib,re,urllib.request
@@ -56,8 +61,20 @@ jobs:
           assert run['status']=='completed' and run['conclusion']=='success'
           assert run['head_sha']==p['candidate'] and run['head_branch']=='main' and run['event']=='push'
           assert run['name']=='Mainline Candidate Gate'
+          source_id=os.environ['RESUME_RUN'].strip()
+          if source_id:
+            assert re.fullmatch('[1-9][0-9]*',source_id)
+            source_req=urllib.request.Request(url.rsplit('/',1)[0]+'/'+source_id,headers=req.headers)
+            with urllib.request.urlopen(source_req,timeout=30) as response:
+              source=json.load(response)
+            assert str(source['id'])==source_id and source['run_attempt']==1
+            assert source['path']=='.github/workflows/learner-roster-release.yml'
+            assert source['event']=='workflow_dispatch' and source['head_branch']=='main'
+            assert source['head_sha']==candidate and source['status']=='completed'
+            assert source['conclusion'] in ('failure','cancelled','timed_out')
           with open(os.environ['GITHUB_OUTPUT'],'a') as f:
             f.write('run='+p['package_run_id']+'\ncandidate='+p['candidate']+'\n')
+            f.write('resume='+source_id+'\n')
           PY
       - name: Check out the immutable original application candidate when triggered from ops-only commit
         if: steps.pin.outputs.candidate != github.sha
@@ -116,6 +133,7 @@ jobs:
           BACKUP_KEY: ${{ secrets.WP15_BACKUP_KEY }}
           PACKAGE_DIR: ${{ runner.temp }}/offline-package
           CANDIDATE: ${{ steps.pin.outputs.candidate }}
+          RESUME_RUN: ${{ steps.pin.outputs.resume }}
         run: |
           set -euo pipefail
           umask 077
@@ -155,8 +173,13 @@ jobs:
             done
             return "$rc"
           }
-          ssh_pre_activation init_remote /dev/null "test \"\$(hostname)\" = journey-next-staging && install -d -m 0700 '$REMOTE_PACKAGE'"
-          ssh_pre_activation reclaim_images deploy/learner-roster-release/reclaim_retired_images.py "python3 - '$REMOTE_PACKAGE'" | tee -a "$RUNNER_TEMP/journey-activation.txt"
+          if [[ -n "$RESUME_RUN" ]]; then
+            [[ "$RESUME_RUN" =~ ^[1-9][0-9]*$ ]]
+            export REMOTE_PACKAGE="/srv/journey-next-production/canary/exploration-runs/$RESUME_RUN-1-activate"
+          else
+            ssh_pre_activation init_remote /dev/null "test \"\$(hostname)\" = journey-next-staging && install -d -m 0700 '$REMOTE_PACKAGE'"
+            ssh_pre_activation reclaim_images deploy/learner-roster-release/reclaim_retired_images.py "python3 - '$REMOTE_PACKAGE'" | tee -a "$RUNNER_TEMP/journey-activation.txt"
+          fi
           required="$(python3 -c 'import json,os,pathlib; m=json.loads((pathlib.Path(os.environ["PACKAGE_DIR"])/"manifest.json").read_text()); n=m["disk_budget"]["transfer"]; assert isinstance(n,int) and 0<n<=100*1024**3; print(n)')"
           ssh_pre_activation disk_space deploy/academy-release/disk_space.py "python3 - TRANSFER '$required'" | tee -a "$RUNNER_TEMP/journey-activation.txt"
           python3 deploy/learner-roster-release/transfer.py | tee -a "$RUNNER_TEMP/journey-activation.txt"
