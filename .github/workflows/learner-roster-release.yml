@@ -4,13 +4,19 @@ on:
   workflow_dispatch:
     inputs:
       expected_commit:
-        description: Exact reviewed learner and administrator release commit
+        description: Exact reviewed release or ops-only commit on main
         type: string
         required: true
+      candidate_commit:
+        description: Exact reviewed application build commit SHA
+        type: string
+        required: false
+        default: '20b10f63f78438afe95cc87e6487bfe764d7a3d5'
       package_run:
-        description: Successful Mainline Candidate Gate run for this exact commit
+        description: Successful Mainline Candidate Gate run for candidate_commit
         type: string
-        required: true
+        required: false
+        default: '49137554283'
 
 permissions:
   contents: read
@@ -34,11 +40,13 @@ jobs:
         id: pin
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CANDIDATE_INPUT: ${{ inputs.candidate_commit }}
           PACKAGE_RUN: ${{ inputs.package_run }}
         run: |
           python3 - <<'PY'
           import json,os,pathlib,re,urllib.request
-          p={'candidate':os.environ['GITHUB_SHA'],'package_run_id':os.environ['PACKAGE_RUN']}
+          candidate=(os.environ.get('CANDIDATE_INPUT') or os.environ['GITHUB_SHA']).strip()
+          p={'candidate':candidate,'package_run_id':os.environ['PACKAGE_RUN'].strip()}
           assert re.fullmatch('[0-9]+',p['package_run_id'])
           assert re.fullmatch('[0-9a-f]{40}',p['candidate'])
           url='https://api.github.com/repos/'+os.environ['GITHUB_REPOSITORY']+'/actions/runs/'+p['package_run_id']
@@ -51,6 +59,16 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'],'a') as f:
             f.write('run='+p['package_run_id']+'\ncandidate='+p['candidate']+'\n')
           PY
+      - name: Check out the immutable original application candidate when triggered from ops-only commit
+        if: steps.pin.outputs.candidate != github.sha
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ steps.pin.outputs.candidate }}
+          path: original-candidate
+          persist-credentials: false
+      - name: Verify the original source pin
+        if: steps.pin.outputs.candidate != github.sha
+        run: test "$(git -C original-candidate rev-parse HEAD)" = "${{ steps.pin.outputs.candidate }}"
       - name: Download the successful pinned application build
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
         with:
@@ -65,7 +83,12 @@ jobs:
           CANDIDATE: ${{ steps.pin.outputs.candidate }}
           PACKAGE_RUN: ${{ steps.pin.outputs.run }}
           RELEASE_PROFILE: learner-roster
-        run: python3 deploy/dynamic-exploration-release/package.py
+        run: |
+          if [[ -d original-candidate ]]; then
+            python3 original-candidate/deploy/dynamic-exploration-release/package.py
+          else
+            python3 deploy/dynamic-exploration-release/package.py
+          fi
       - name: Identify temporary runner ingress
         id: runner
         run: |
@@ -92,27 +115,52 @@ jobs:
           MIGRATION_PASSWORD: ${{ secrets.WP08_MIGRATION_DB_PASSWORD }}
           BACKUP_KEY: ${{ secrets.WP15_BACKUP_KEY }}
           PACKAGE_DIR: ${{ runner.temp }}/offline-package
+          CANDIDATE: ${{ steps.pin.outputs.candidate }}
         run: |
           set -euo pipefail
           umask 077
           export SSH_KEY="$RUNNER_TEMP/journey-activation-key"
           export SSH_KNOWN="$RUNNER_TEMP/journey-activation-known"
+          export SSH_MUX="$RUNNER_TEMP/jmux"
           export ACTIVATION_PAYLOAD="$RUNNER_TEMP/journey-activation-payload.json"
           export REMOTE_PACKAGE="/srv/journey-next-production/canary/exploration-runs/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-activate"
-          trap 'rm -f "$SSH_KEY" "$SSH_KNOWN" "$ACTIVATION_PAYLOAD"' EXIT
+          trap 'ssh -O exit -o ControlPath="$SSH_MUX" "root@$JOURNEY_HOST" 2>/dev/null || true; rm -f "$SSH_KEY" "$SSH_KNOWN" "$ACTIVATION_PAYLOAD" "$SSH_MUX"' EXIT
           printf '%s\n' "$DEPLOY_KEY" > "$SSH_KEY"
           python3 - <<'PY'
           import json,os,pathlib
           pathlib.Path(os.environ['ACTIVATION_PAYLOAD']).write_text(json.dumps({
             'migration_password':os.environ['MIGRATION_PASSWORD'],'backup_key':os.environ['BACKUP_KEY']}))
           PY
-          opts=(-i "$SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$SSH_KNOWN")
+          opts=(-i "$SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=25 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o ControlMaster=auto -o ControlPath="$SSH_MUX" -o ControlPersist=600 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$SSH_KNOWN")
           [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
-          ssh "${opts[@]}" "root@$JOURNEY_HOST" "test \"\$(hostname)\" = journey-next-staging && test ! -e '$REMOTE_PACKAGE' && install -d -m 0700 '$REMOTE_PACKAGE'"
-          ssh "${opts[@]}" "root@$JOURNEY_HOST" "python3 - '$REMOTE_PACKAGE'" < deploy/learner-roster-release/reclaim_retired_images.py | tee -a "$RUNNER_TEMP/journey-activation.txt"
+          sleep 4
+          ssh_pre_activation() {
+            local stage="$1"
+            local stdin_file="$2"
+            local remote_cmd="$3"
+            local rc=0
+            for attempt in $(seq 1 25); do
+              set +e
+              ssh "${opts[@]}" "root@$JOURNEY_HOST" "$remote_cmd" < "$stdin_file"
+              rc=$?
+              set -e
+              if [[ "$rc" -eq 0 ]]; then
+                return 0
+              fi
+              if [[ "$rc" -ne 255 || "$attempt" -eq 25 ]]; then
+                return "$rc"
+              fi
+              echo "{\"step\":\"SSH_HANDSHAKE_RETRY\",\"stage\":\"$stage\",\"attempt\":$attempt,\"rc\":$rc}" >> "$RUNNER_TEMP/journey-activation.txt"
+              sleep $(( 3 + (attempt % 5) * 2 ))
+            done
+            return "$rc"
+          }
+          ssh_pre_activation init_remote /dev/null "test \"\$(hostname)\" = journey-next-staging && install -d -m 0700 '$REMOTE_PACKAGE'"
+          ssh_pre_activation reclaim_images deploy/learner-roster-release/reclaim_retired_images.py "python3 - '$REMOTE_PACKAGE'" | tee -a "$RUNNER_TEMP/journey-activation.txt"
           required="$(python3 -c 'import json,os,pathlib; m=json.loads((pathlib.Path(os.environ["PACKAGE_DIR"])/"manifest.json").read_text()); n=m["disk_budget"]["transfer"]; assert isinstance(n,int) and 0<n<=100*1024**3; print(n)')"
-          ssh "${opts[@]}" "root@$JOURNEY_HOST" "python3 - TRANSFER '$required'" < deploy/academy-release/disk_space.py | tee -a "$RUNNER_TEMP/journey-activation.txt"
+          ssh_pre_activation disk_space deploy/academy-release/disk_space.py "python3 - TRANSFER '$required'" | tee -a "$RUNNER_TEMP/journey-activation.txt"
           python3 deploy/learner-roster-release/transfer.py | tee -a "$RUNNER_TEMP/journey-activation.txt"
+          ssh_pre_activation verify_mux /dev/null "test \"\$(hostname)\" = journey-next-staging"
           ssh "${opts[@]}" "root@$JOURNEY_HOST" "cd '$REMOTE_PACKAGE' && sha256sum -c SHA256SUMS && python3 activate.py" < "$ACTIVATION_PAYLOAD" | tee -a "$RUNNER_TEMP/journey-activation.txt"
       - name: Close and verify the exact runner SSH rule
         if: always() && steps.runner.outputs.cidr != ''

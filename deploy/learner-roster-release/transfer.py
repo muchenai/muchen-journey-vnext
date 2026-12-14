@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = 'c0fbe24438846fcde89ac81297648c59ef90a087-archive-reset'
@@ -32,30 +33,52 @@ def remote_probe(names, remote, candidate):
             .replace("'academy-results-'+", "'learner-roster-'+"))
 
 
+def run_inventory_probe(run_ssh, probe_source, *, attempts=15, sleep=time.sleep):
+    """Retry only SSH transport disconnects (rc 255); fail closed on precondition errors."""
+    for attempt in range(1, attempts + 1):
+        result = run_ssh(probe_source)
+        if result.returncode == 0:
+            return json.loads(result.stdout)
+        if result.returncode != 255 or attempt == attempts:
+            raise ValueError('REMOTE_UPLOAD_PRECONDITION')
+        print(json.dumps({'step': 'INVENTORY_SSH_RETRY', 'attempt': attempt, 'rc': result.returncode}), flush=True)
+        sleep(3 + (attempt % 4) * 2)
+    raise ValueError('REMOTE_UPLOAD_PRECONDITION')
+
+
 def main():
     package = Path(os.environ['PACKAGE_DIR'])
     manifest = json.loads((package / 'manifest.json').read_text())
-    candidate = os.environ['GITHUB_SHA']
+    candidate = os.environ.get('CANDIDATE') or os.environ['GITHUB_SHA']
     assert manifest['candidate'] == candidate and manifest['base_release'].endswith('/' + BASE), 'RELEASE_PIN'
     remote = os.environ['REMOTE_PACKAGE']
     files = sorted(package.iterdir())
     options = ['-i', os.environ['SSH_KEY'], '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes',
-               '-o', 'ConnectTimeout=20', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3',
+               '-o', 'ConnectTimeout=25', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4',
                '-o', 'StrictHostKeyChecking=accept-new', '-o', 'UserKnownHostsFile=' + os.environ['SSH_KNOWN']]
+    mux = os.environ.get('SSH_MUX', '').strip()
+    if mux:
+        options.extend(['-o', 'ControlMaster=auto', '-o', 'ControlPath=' + mux, '-o', 'ControlPersist=600'])
+
+    probe_script = remote_probe([p.name for p in files], remote, candidate)
 
     def inventory():
-        result = subprocess.run(['ssh', *options, 'root@' + os.environ['JOURNEY_HOST'], 'python3 -'],
-            input=remote_probe([p.name for p in files], remote, candidate), text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
-        if result.returncode:
-            raise ValueError('REMOTE_UPLOAD_PRECONDITION')
-        return json.loads(result.stdout)
+        return run_inventory_probe(
+            lambda src: subprocess.run(
+                ['ssh', *options, 'root@' + os.environ['JOURNEY_HOST'], 'python3 -'],
+                input=src, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180,
+            ),
+            probe_script,
+        )
 
     resume = load('learner_roster_upload_retry', 'deploy/academy-results-release/resume_transfer.py')
     transfer = load('learner_roster_upload', 'deploy/exploration-release/transfer_package.py')
-    resume.resume_upload(files, inventory,
-        lambda pending: transfer.transfer_files(pending, os.environ['JOURNEY_HOST'], remote, options),
-        transfer.TransferError)
+    resume.resume_upload(
+        files, inventory,
+        lambda pending: transfer.transfer_files(pending, os.environ['JOURNEY_HOST'], remote, options, parallel=2),
+        transfer.TransferError,
+        attempts=15,
+    )
 
 
 if __name__ == '__main__':
