@@ -56,4 +56,35 @@ def test_workflow_preserves_approval_and_artifact_checks():
     assert 'RELEASE_PROFILE: learner-roster' in workflow
     assert 'python3 deploy/learner-roster-release/transfer.py' in workflow
     assert 'deploy/learner-roster-release/reclaim_retired_images.py' in workflow
+    assert 'ControlMaster=auto' in workflow
+    assert 'SSH_HANDSHAKE_RETRY' in workflow
     assert 'EXCHANGE_ENABLED' not in workflow
+
+
+def test_inventory_probe_retries_only_ssh_transport_disconnects():
+    from types import SimpleNamespace
+    calls = []
+    responses = [
+        SimpleNamespace(returncode=255, stdout='', stderr='Connection closed by port 22'),
+        SimpleNamespace(returncode=255, stdout='', stderr='Connection closed by port 22'),
+        SimpleNamespace(returncode=0, stdout='{"api.part0000": "' + 'b' * 64 + '"}', stderr=''),
+    ]
+    sleeps = []
+    result = resume.run_inventory_probe(
+        lambda src: (calls.append(src), responses.pop(0))[1],
+        'probe()',
+        attempts=5,
+        sleep=sleeps.append,
+    )
+    assert result == {'api.part0000': 'b' * 64}
+    assert len(calls) == 3 and len(sleeps) == 2
+
+    fail_calls = []
+    with pytest.raises(ValueError, match='REMOTE_UPLOAD_PRECONDITION'):
+        resume.run_inventory_probe(
+            lambda src: (fail_calls.append(src), SimpleNamespace(returncode=1, stdout='', stderr='ACTIVATION_ALREADY_STARTED'))[1],
+            'probe()',
+            attempts=5,
+            sleep=lambda _: None,
+        )
+    assert len(fail_calls) == 1
