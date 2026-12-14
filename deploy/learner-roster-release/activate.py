@@ -1,13 +1,13 @@
-"""Publish the daily graduation window and per-phone limits over the learner roster release."""
+"""Publish embedded Bilibili study player, chapter duration gates, and multi-select learner roster export."""
 import json
 import re
 
 from dynamic_release import Activation, SECRET_FILES, PACKAGE_FILES, event, execute
 from canary_schema_upgrade import COPY_FILES, ENV_FILES, ROOT, Upgrade, env_values, read_file, require
 
-BASE = "20b10f63f78438afe95cc87e6487bfe764d7a3d5"
-PRIOR = "c0fbe24438846fcde89ac81297648c59ef90a087"
-BASE_BUILD = "49137554283"
+BASE = "83317617d3d121a1bd0cda7fb716ff562f5d0c8e"
+PRIOR = "20b10f63f78438afe95cc87e6487bfe764d7a3d5"
+BASE_BUILD = "49220005314"
 SCHEMA = "0073_mall_exchange_delivery"
 RESTORE = "ghcr.io/muchenai/muchen-journey-vnext-dbrestore@sha256:1517ffbd8fdf7c4946535604bfa8df5299456b7749e5396c0edcbb345fe76d6a"
 

@@ -7,9 +7,9 @@ import { uploadAcademyAsset } from './academy-upload.js';
 import { bindCourseCover, renderCourseCover } from './academy-workspace-cover.js';
 import { bindCoursePreview } from './village-course-preview.js?v=20261213-village-course-homework';
 import { bindFieldFeedback, showFieldError } from './field-feedback.js';
-import { courseIssues, materialControl, saveErrorControl, sectionControl } from './academy-course-validation.js?v=20261213-village-course-homework';
+import { courseIssues, materialControl, saveErrorControl, sectionControl } from './academy-course-validation.js?v=20261214-study-duration';
 
-import { prepareChapters, currentChapter, currentSection, structureFields, captureStructure, bindStructure } from './academy-chapters.js?v=20261213-village-course-homework';
+import { prepareChapters, currentChapter, currentSection, structureFields, captureStructure, bindStructure } from './academy-chapters.js?v=20261214-study-duration';
 
 export function createEditor(course,scope='academy') {
   const editor = {

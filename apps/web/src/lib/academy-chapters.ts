@@ -5,6 +5,7 @@ export type AcademyChapter = {
   title: string;
   sections: AcademySection[];
   assessments?: AcademyAssessment[];
+  requiredSeconds?: number;
   exam?: string;
   homework?: string;
   homeworkXp?: number;
@@ -47,9 +48,35 @@ export function assessmentPassed(submission?: ChapterSubmission) {
   return !!submission && (!submission.status || submission.status === "passed" || submission.status === "awaiting_xp");
 }
 
-export function chapterCompleted(chapter: AcademyChapter, row: ChapterStatus | undefined, learned: Set<string>, village = false) {
+export function chapterStudiedSeconds(
+  chapter: AcademyChapter,
+  watches: Readonly<Record<string, { watchedSeconds?: number }>>,
+  linkSecondsById?: Readonly<Record<string, number>>,
+): number {
+  let total = 0;
+  for (const section of chapter.sections) {
+    for (const id of section.materialIds) {
+      if (watches[id]) total += Math.max(0, Math.floor(watches[id].watchedSeconds ?? 0));
+      else total += Math.max(0, Math.floor(linkSecondsById?.[id] ?? 0));
+    }
+  }
+  return total;
+}
+
+export function chapterDurationMet(
+  chapter: AcademyChapter,
+  watches: Readonly<Record<string, { watchedSeconds?: number }>>,
+  linkSecondsById?: Readonly<Record<string, number>>,
+): boolean {
+  const required = Math.max(0, Math.floor(chapter.requiredSeconds ?? 0));
+  if (required <= 0) return true;
+  return chapterStudiedSeconds(chapter, watches, linkSecondsById) >= required;
+}
+
+export function chapterCompleted(chapter: AcademyChapter, row: ChapterStatus | undefined, learned: Set<string>, village = false, durationMet = true) {
   void village;
-  return chapter.sections.every(section => section.materialIds.every(id => learned.has(id)))
+  return durationMet
+    && chapter.sections.every(section => section.materialIds.every(id => learned.has(id)))
     && chapterAssessments(chapter).every(item => assessmentPassed(submittedWork(row, item.id)));
 }
 

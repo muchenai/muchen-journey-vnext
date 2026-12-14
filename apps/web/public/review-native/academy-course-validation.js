@@ -1,4 +1,4 @@
-import { chapterAssignments, currentChapter, currentSection } from './academy-chapters.js?v=20261213-village-course-homework';
+import { chapterAssignments, currentChapter, currentSection } from './academy-chapters.js?v=20261214-study-duration';
 
 const inRange = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
 const length = value => Array.from(value || '').length;
@@ -19,6 +19,9 @@ export function courseIssues(editor, publish) {
   for (const chapter of c.chapters) {
     const chapterId = chapter.id;
     if (!chapter.title.trim() || length(chapter.title) > 150) add('[name=chapterTitle]', '请填写 1 至 150 字的章节名称。', chapterId);
+    if (chapter.requiredSeconds !== undefined && !inRange(chapter.requiredSeconds, 0, 3600000)) {
+      add('[name=chapterRequiredMinutes]', '请填写 0 至 60000 分钟的要求学习时长。', chapterId);
+    }
     const empty = chapter.sections.every(section => !section.materialIds.length);
     const needsChapterMaterial = empty && chapter.sections.every(section => section.chapterLevel);
     for (const section of chapter.sections) {
@@ -47,6 +50,7 @@ export function saveErrorControl(message, intent) {
   if (message.includes('课程标签')) return '[name=tags], [data-aw-tags], .ac-tag-options';
   if (message.includes('课程封面')) return '[data-aw-cover-upload]';
   if (message.includes('课程内容范围')) return '[name=requiredTopic]';
+  if (message.includes('要求学习时长')) return '[name=chapterRequiredMinutes]';
   if (/材料|视频时长|章节|小节/.test(message)) return materialControl;
   return `button[type="submit"][value="${intent}"]`;
 }

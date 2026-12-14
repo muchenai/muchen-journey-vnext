@@ -155,12 +155,15 @@ class FeishuDirectory(FeishuTenantClient):
     @staticmethod
     def _profile(user, departments):
         avatar = (user.get("avatar") or {}).get("avatar_72", "")
-        return {"open_id": user["open_id"], "name": user["name"],
-                "avatar": avatar if avatar.startswith("https://") else "",
-                "job_title": user.get("job_title") or "",
-                "employee_no": user.get("employee_no") or "",
-                "department_ids": sorted(set(user['department_ids'])) if 'department_ids' in user else None,
-                "departments": [departments.get(d, "公司成员") for d in user.get("department_ids", [])]}
+        result = {"open_id": user["open_id"], "name": user["name"],
+                  "avatar": avatar if avatar.startswith("https://") else "",
+                  "job_title": user.get("job_title") or "",
+                  "employee_no": user.get("employee_no") or "",
+                  "department_ids": sorted(set(user['department_ids'])) if 'department_ids' in user else None,
+                  "departments": [departments.get(d, "公司成员") for d in user.get("department_ids", [])]}
+        if user.get("user_id"):
+            result["user_id"] = str(user["user_id"])
+        return result
 
     def get_user(self, open_id):
         # Fresh provider lookup on every grant/reactivation; never trust a name,

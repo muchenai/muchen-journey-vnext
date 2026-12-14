@@ -194,6 +194,7 @@ def build_learner_roster_details(
             "name": profile.get("name") or person.display_name,
             "accountName": person.display_name,
             "employeeNo": profile.get("employee_no") or "",
+            "feishuId": profile.get("user_id") or profile.get("feishu_id") or profile.get("open_id") or "",
             "jobTitle": profile.get("job_title") or "",
             "departments": departments,
             "departmentPaths": department_paths,
