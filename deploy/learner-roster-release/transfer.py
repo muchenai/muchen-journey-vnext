@@ -1,4 +1,5 @@
 """Retry only verified package uploads; never retry activation or reset data."""
+import hashlib
 import importlib.util
 import json
 import os
@@ -46,6 +47,13 @@ def run_inventory_probe(run_ssh, probe_source, *, attempts=15, sleep=time.sleep)
     raise ValueError('REMOTE_UPLOAD_PRECONDITION')
 
 
+def verify_resume_package(package, uploaded):
+    # An interrupted upload must already contain the same build and file list.
+    for name in ('manifest.json', 'SHA256SUMS'):
+        if uploaded.get(name) != hashlib.sha256((package / name).read_bytes()).hexdigest():
+            raise ValueError('RESUME_PACKAGE_CHANGED')
+
+
 def main():
     package = Path(os.environ['PACKAGE_DIR'])
     manifest = json.loads((package / 'manifest.json').read_text())
@@ -63,13 +71,16 @@ def main():
     probe_script = remote_probe([p.name for p in files], remote, candidate)
 
     def inventory():
-        return run_inventory_probe(
+        uploaded = run_inventory_probe(
             lambda src: subprocess.run(
                 ['ssh', *options, 'root@' + os.environ['JOURNEY_HOST'], 'python3 -'],
                 input=src, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180,
             ),
             probe_script,
         )
+        if os.environ.get('RESUME_RUN'):
+            verify_resume_package(package, uploaded)
+        return uploaded
 
     resume = load('learner_roster_upload_retry', 'deploy/academy-results-release/resume_transfer.py')
     transfer = load('learner_roster_upload', 'deploy/exploration-release/transfer_package.py')

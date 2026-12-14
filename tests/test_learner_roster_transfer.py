@@ -59,6 +59,25 @@ def test_workflow_preserves_approval_and_artifact_checks():
     assert 'ControlMaster=auto' in workflow
     assert 'SSH_HANDSHAKE_RETRY' in workflow
     assert 'EXCHANGE_ENABLED' not in workflow
+    assert "source['head_sha']==candidate" in workflow
+    assert "source['run_attempt']==1" in workflow
+    assert "source['conclusion'] in ('failure','cancelled','timed_out')" in workflow
+    assert 'exploration-runs/$RESUME_RUN-1-activate' in workflow
+
+
+def test_resume_reuses_only_matching_chunks_of_the_same_package(tmp_path):
+    upload = resume.load('verified_resume', 'deploy/academy-results-release/resume_transfer.py')
+    files = [tmp_path / name for name in ('manifest.json', 'SHA256SUMS', 'web.part0001', 'web.part0002', 'web.part0003')]
+    for path in files:
+        path.write_bytes(path.name.encode())
+    inventory = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in files[:-1]}
+    inventory['web.part0002'] = '0' * 64
+    resume.verify_resume_package(tmp_path, inventory)
+    assert upload.files_to_send(files, inventory) == files[-2:]
+    for name in ('manifest.json', 'SHA256SUMS'):
+        for wrong in ('0' * 64, None):
+            with pytest.raises(ValueError, match='RESUME_PACKAGE_CHANGED'):
+                resume.verify_resume_package(tmp_path, {**inventory, name: wrong})
 
 
 def test_inventory_probe_retries_only_ssh_transport_disconnects():
