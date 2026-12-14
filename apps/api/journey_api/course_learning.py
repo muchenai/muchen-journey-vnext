@@ -52,7 +52,33 @@ def recorded_reflection(reflection):
             "score": None, "feedback": "本章心得已记录。", "awardedXp": reflection.get("awardedXp", 0)}
 
 
-def progress(c, state=None, *, scope=None):
+def merged_link_seconds(state, link_times=None):
+    merged = {}
+    if isinstance(state, dict) and isinstance(state.get("linkSeconds"), dict):
+        for mid, val in state["linkSeconds"].items():
+            if isinstance(val, (int, float)):
+                merged[mid] = max(0, int(val))
+    if isinstance(link_times, dict):
+        for mid, entry in link_times.items():
+            sec = entry[0] if isinstance(entry, tuple) else entry
+            if isinstance(sec, (int, float)):
+                merged[mid] = max(merged.get(mid, 0), max(0, int(sec)))
+    return merged
+
+
+def chapter_elapsed_seconds(chapter, watches, link_seconds=None):
+    total = 0
+    times = link_seconds or {}
+    for section in chapter.get("sections", ()):
+        for mid in section.get("materialIds", ()):
+            if mid in watches:
+                total += max(0, int(watches[mid].get("watchedSeconds") or 0))
+            else:
+                total += max(0, int(times.get(mid) or 0))
+    return total
+
+
+def progress(c, state=None, *, scope=None, link_times=None):
     village = (scope or c.get("scope")) == "village"
     data = state or new_state()
     watches = {
@@ -69,6 +95,7 @@ def progress(c, state=None, *, scope=None):
     for key, value in data["watches"].items():
         if key in watches:
             watches[key].update({k: v for k, v in value.items() if k != "session"})
+    link_seconds = merged_link_seconds(data, link_times)
     finished = [i for i, w in watches.items() if w["completed"]]
     opened = {m["id"] for m in c["materials"] if m["kind"] != "video" and m["id"] in data["opened"]}
     learned = opened.union(finished)
@@ -77,6 +104,7 @@ def progress(c, state=None, *, scope=None):
     earned = len(opened) + sum(min(1, w["watchedSeconds"] / w["durationSeconds"]) for w in watches.values())
     done = 0
     missing_work = False
+    all_durations_met = True
     for chapter in c["chapters"]:
         cs = states[chapter["id"]]
         cs.pop("assessmentReviewHistory", None)
@@ -86,7 +114,16 @@ def progress(c, state=None, *, scope=None):
         passed = sum(assessment_passed(answer) for answer in cs["assessments"].values())
         work_done = passed == len(tasks)
         missing_work |= not work_done
-        materials_done = all(mid in learned for section in chapter["sections"] for mid in section["materialIds"])
+        chapter_mids = [mid for section in chapter["sections"] for mid in section["materialIds"]]
+        req_sec = max(0, int(chapter.get("requiredSeconds") or 0))
+        chap_sec = chapter_elapsed_seconds(chapter, watches, link_seconds)
+        duration_met = req_sec <= 0 or chap_sec >= req_sec
+        all_durations_met &= duration_met
+        if req_sec > 0 and not duration_met:
+            opened_in_chapter = sum(1 for mid in chapter_mids if mid in opened)
+            if opened_in_chapter > 0:
+                earned = (earned - opened_in_chapter) + opened_in_chapter * min(1.0, chap_sec / req_sec)
+        materials_done = all(mid in learned for mid in chapter_mids) and duration_met
         if village:
             cs["reflection"] = recorded_reflection(cs.get("reflection"))
         else:
@@ -95,7 +132,7 @@ def progress(c, state=None, *, scope=None):
         earned += passed
         total += len(tasks)
     complete = done == len(c["chapters"])
-    ready = len(learned) == len(c["materials"])
+    ready = len(learned) == len(c["materials"]) and all_durations_met
     if complete:
         status = "passed"
     elif ready:
@@ -117,10 +154,10 @@ def progress(c, state=None, *, scope=None):
     )
 
 
-def reviewed_progress(course, state, scope, independent=(0, 0)):
+def reviewed_progress(course, state, scope, independent=(0, 0), *, link_times=None):
     from journey_api.course_completion_reviews import completion_status
 
-    result = progress(course, state, scope=scope)
+    result = progress(course, state, scope=scope, link_times=link_times)
     if scope == "academy":
         status = completion_status(result, state, independent)
         result["completionStatus"] = status
@@ -165,7 +202,7 @@ def course_view(row, state=None, *, favorite=False, settled=False, link_times=No
     c = presented(row.live, staff=False)
     if row.scope == "academy":
         c["chapterHomeworkIds"] = [ch["id"] for ch in c["chapters"] if ch["id"] in homework_chapters]
-    r = reviewed_progress(c, state, row.scope, independent)
+    r = reviewed_progress(c, state, row.scope, independent, link_times=link_times)
     # Keep the edition date independent of this learner's activity in catalog and study responses.
     r["progressUpdatedAt"] = r.pop("updatedAt")
     return {
@@ -331,6 +368,15 @@ def edit_command(session, actor, row, b):
         ids = [mid for sec in chapter["sections"] for mid in sec["materialIds"]]
         if not all(mid in state["opened"] or state["watches"].get(mid, {}).get("completed") for mid in ids):
             fail("请先学完本章全部材料。", 409)
+        req_sec = max(0, int(chapter.get("requiredSeconds") or 0))
+        if req_sec > 0:
+            from journey_api.course_link_time import link_totals
+            times = link_totals(session, actor.organization_id, row.scope, [row.id], [actor.id]).get(
+                (row.id, actor.id, c["learningRevision"])
+            )
+            chap_sec = chapter_elapsed_seconds(chapter, state.get("watches", {}), merged_link_seconds(state, times))
+            if chap_sec < req_sec:
+                fail("请先达到本章要求的学习时长，再完成课后任务。", 409)
         cs = state["chapters"].setdefault(chapter["id"], {"reflection": None})
         tasks = chapter_assessments(chapter)
         if b["command"] == "assessment":

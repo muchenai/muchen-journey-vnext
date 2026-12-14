@@ -508,3 +508,69 @@
   .village-required-list li { align-items: flex-start; flex-direction: column; gap: 12px; }
   .village-required-action { width: 100%; display: flex; align-items: center; justify-content: space-between; }
 }
+
+.village-bilibili-embed { display: grid; gap: 10px; margin: 4px 0; width: 100%; }
+.village-bilibili-embed > button { justify-self: start; }
+.village-bilibili-panel {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgb(107 174 217 / 32%);
+  background: rgb(8 22 40 / 88%);
+}
+.village-bilibili-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-size: 12.5px;
+}
+.village-bilibili-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-weight: 600;
+  color: #f4d394;
+  background: rgb(245 158 11 / 14%);
+  border: 1px solid rgb(251 191 36 / 35%);
+}
+.village-bilibili-status[data-active=true] {
+  color: #6ee7b7;
+  background: rgb(16 185 129 / 15%);
+  border-color: rgb(52 211 153 / 42%);
+}
+.village-bilibili-time { color: #c9def3; }
+.village-bilibili-time strong { color: #7cebf8; margin-inline-start: 3px; }
+.village-bilibili-lock {
+  padding: 2px 8px;
+  border-radius: 6px;
+  color: #9ec0de;
+  background: rgb(20 46 73 / 72%);
+  border: 1px solid rgb(107 174 217 / 24%);
+}
+.village-bilibili-reset { margin-inline-start: auto; min-height: 30px; padding: 3px 10px; font-size: 12px; }
+.village-bilibili-select {
+  max-width: 260px;
+  min-height: 30px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid rgb(107 174 217 / 36%);
+  background: #0d2238;
+  color: #e6f4ff;
+  font-size: 12px;
+}
+.village-bilibili-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  min-height: 240px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid rgb(107 174 217 / 26%);
+  background: #040b14;
+}
+.village-bilibili-frame { display: block; width: 100%; height: 100%; border: 0; background: #040b14; }
+.village-bilibili-hint { display: block; color: #93b0cb; font-size: 12px; line-height: 1.6; }

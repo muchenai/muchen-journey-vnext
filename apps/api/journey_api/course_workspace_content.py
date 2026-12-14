@@ -152,18 +152,24 @@ def chapter_list(value, materials, publish, coursework_asset=None, existing_chap
             fail("请为每章添加学习材料。")
         tasks = validate_assessments(ch, videos.intersection(mid for s in sections for mid in s["materialIds"]),
                                      publish, coursework_asset, prior_tasks, village=village)
+        raw_req_seconds = ch.get("requiredSeconds", 0)
+        if raw_req_seconds is None:
+            raw_req_seconds = 0
+        if type(raw_req_seconds) is not int or not 0 <= raw_req_seconds <= 3_600_000:
+            fail("要求学习时长超出可用范围。")
         legacy = {task["id"]: task for task in tasks}
-        chapters.append(
-            dict(
-                id=ch_id,
-                title=text(ch.get("title"), 150, True),
-                sections=sections,
-                assessments=tasks,
-                exam=legacy.get("exam", {}).get("prompt", ""),
-                homework=legacy.get("homework", {}).get("prompt", ""),
-                homeworkXp=legacy.get("homework", {}).get("xp", 0),
-            )
+        chapter_entry = dict(
+            id=ch_id,
+            title=text(ch.get("title"), 150, True),
+            sections=sections,
+            assessments=tasks,
+            exam=legacy.get("exam", {}).get("prompt", ""),
+            homework=legacy.get("homework", {}).get("prompt", ""),
+            homeworkXp=legacy.get("homework", {}).get("xp", 0),
         )
+        if raw_req_seconds > 0:
+            chapter_entry["requiredSeconds"] = raw_req_seconds
+        chapters.append(chapter_entry)
     if not chapters or valid != assigned:
         fail("请设置章节，并为每份材料选择所属章节。")
     return chapters
@@ -372,6 +378,8 @@ def study_signature(course):
         bindings = [(item["id"], item["feishuQuizSet"]) for item in tasks if item.get("feishuQuizSet")]
         if bindings:
             chapters[chapter["id"]] += (bindings,)
+        if chapter.get("requiredSeconds", 0) > 0:
+            chapters[chapter["id"]] += (("requiredSeconds", chapter["requiredSeconds"]),)
     return materials, chapters
 
 

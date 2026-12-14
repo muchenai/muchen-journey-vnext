@@ -3,7 +3,7 @@ import { publicationReward } from './publish-content-type.js?v=20261126-task-del
 import {taskAction, taskNumber, taskMaterialType} from './academy-task-label.js?v=20261126-task-delivery';
 import { escapeHtml as e } from './core.js?v=20261030-member-action-spacing';
 import { memberIdentity } from './member-access.js?v=20261126-progress-profile';
-export { learnerRoster, bindLearnerRoster } from './learner-roster.js?v=20261213-learner-roster';
+export { learnerRoster, bindLearnerRoster } from './learner-roster.js?v=20261214-roster-multi';
 
 const courseStates = { draft: '草稿', pending: '待审核', returned: '已退回', published: '已上架', unpublished: '已下架' };
 const studyStates = {completed:'已完成', learning:'学习中', not_started:'未学习'};

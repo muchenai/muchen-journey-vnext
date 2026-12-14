@@ -174,11 +174,14 @@ def test_snapshot_rejects_missing_or_unknown_department_membership(monkeypatch):
 
 
 def test_employee_number_is_taken_from_provider_not_account_id():
-    person=user('ou_not_a_number');person.update(employee_no='MCE0000004',job_title='项目经理')
+    person=user('ou_not_a_number');person.update(employee_no='MCE0000004',job_title='项目经理',user_id='f_user_004')
     profile=FeishuDirectory._profile(person,{'od-team':'开发部'})
     assert profile['employee_no']=='MCE0000004'
     assert profile['job_title']=='项目经理'
-    assert FeishuDirectory._profile(user('ou_not_a_number'),{})['employee_no']==''
+    assert profile['user_id']=='f_user_004'
+    plain=FeishuDirectory._profile(user('ou_not_a_number'),{})
+    assert plain['employee_no']==''
+    assert 'user_id' not in plain
 
 
 def test_snapshot_builds_full_department_path_without_extra_member_requests(monkeypatch):

@@ -69,8 +69,9 @@ function HomeworkQuestion({ work, showTitle }: {
   </div>;
 }
 
-export function AcademyHomework({ courseId, chapterId, targetWorkId, query="" }: {
+export function AcademyHomework({ courseId, chapterId, targetWorkId, query="", lockedChapterIds, courseLocked = false }: {
   courseId?: string; chapterId?: string; targetWorkId?: string; query?: string; onProgress?: () => void;
+  lockedChapterIds?: string[]; courseLocked?: boolean;
 }) {
   const [works,setWorks] = useState<Work[] | null>(null);
   const [filter,setFilter] = useState<"all"|Status>("all");
@@ -97,8 +98,10 @@ export function AcademyHomework({ courseId, chapterId, targetWorkId, query="" }:
     const timer=window.setInterval(visible,30000);
     return ()=>{window.clearTimeout(initial);request.current?.abort();window.clearInterval(timer);window.removeEventListener("focus",visible);document.removeEventListener("visibilitychange",visible);};
   },[refresh]);
+  const lockedSet = new Set(lockedChapterIds ?? []);
   const needle=query.trim().toLowerCase();
   const list=(works || []).filter(w=>(!courseId || w.courseId===courseId) && (!chapterId || w.chapterId===chapterId)
+    && (!w.chapterId ? !courseLocked : !lockedSet.has(w.chapterId))
     && (!targetWorkId || (w.id===targetWorkId && !!w.submission))
     && (!needle || [w.title,w.courseTitle,w.chapterTitle,w.text].join(" ").toLowerCase().includes(needle)));
   const visibleTarget = targetWorkId && list.length ? targetWorkId : undefined;

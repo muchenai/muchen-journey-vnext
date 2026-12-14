@@ -1,7 +1,7 @@
 import { escapeHtml as e } from './core.js?v=20261030-member-action-spacing';
-import { bindEditor, createEditor, renderCourseActions, renderEditor } from './academy-workspace-editor.js?v=20261213-village-course-homework';
+import { bindEditor, createEditor, renderCourseActions, renderEditor } from './academy-workspace-editor.js?v=20261214-study-duration';
 import { renderCoursePreview } from './village-course-preview.js?v=20261213-village-course-homework';
-import { bindLearnerRoster, chapterReflections, courseDetail, learnerRoster, permissions, renderWorkspace } from './academy-workspace-views.js?v=20261213-learner-roster';
+import { bindLearnerRoster, chapterReflections, courseDetail, learnerRoster, permissions, renderWorkspace } from './academy-workspace-views.js?v=20261214-roster-multi';
 import { createHomeworkAdmin } from './academy-homework.js?v=20261211-auto-pass-feishu';
 import { bindFieldFeedback, showFieldError } from './field-feedback.js';
 import { createCourseCompletions } from './academy-course-completions.js';

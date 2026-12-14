@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { parseBilibiliEmbed } from "@/lib/academy-learning-media";
 import { academyVideoProgressPercent, type AcademyWatchSnapshot } from "./academyVideoProgress";
 import { AcademyLegacyVideo } from "./AcademyLegacyVideo";
 import { AcademyStudyLayout } from "./AcademyStudyLayout";
@@ -49,6 +50,7 @@ export function AcademyLegacyStudyPage({ course, villageCourse, onClose, onProgr
   const overallPercent = course.completed ? 100 : Math.min(100, Math.max(0, Math.floor(course.progress),
     videoLearning ? academyVideoProgressPercent(videoLearning) : 0));
   const externalUrl = externalCourseUrl(course.url);
+  const embeddedBilibili = Boolean(externalUrl && parseBilibiliEmbed?.(externalUrl));
 
   async function complete() {
     if (busy || course.completed) return;
@@ -94,7 +96,7 @@ export function AcademyLegacyStudyPage({ course, villageCourse, onClose, onProgr
         <button type="button" className="module-secondary" disabled={busy || course.completed} onClick={complete}>
           {busy ? "正在保存…" : course.completed ? "已完成学习" : "我已完成学习"}
         </button>
-        {externalUrl && <p>课程在新窗口打开，阅读完成后回到这里记录学习状态。</p>}
+        {externalUrl && <p>{embeddedBilibili ? "课程视频已在页内受控学习框打开，停留在当前页面观看会自动累计学习时长；观看完成后请点击“我已完成学习”。" : "课程在新窗口打开，阅读完成后回到这里记录学习状态。"}</p>}
       </div>}
       {error && <p role="alert" className="academy-error">{error}</p>}
     </section>

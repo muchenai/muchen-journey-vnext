@@ -32,6 +32,66 @@ export function needsExplorationClaim(task: Pick<VillageTask, "status" | "claime
     && (task.status === "available" || task.claimed === false || task.assignmentId === null);
 }
 
+export type ExplorationBilibiliEmbed = {
+  embedUrl: string;
+  videoLabel: string;
+  page: number;
+};
+
+const EXPLORATION_BILIBILI_HOSTS = new Set([
+  "bilibili.com",
+  "www.bilibili.com",
+  "m.bilibili.com",
+  "player.bilibili.com",
+  "b23.tv",
+]);
+
+export function parseExplorationBilibiliEmbed(rawValue?: string | null): ExplorationBilibiliEmbed | null {
+  const trimmed = rawValue?.trim() ?? "";
+  if (!trimmed || /[\\\u0000-\u001f\s]/.test(trimmed) || trimmed.startsWith("/")) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+  } catch {
+    return null;
+  }
+  if (!["https:", "http:"].includes(parsed.protocol) || parsed.username || parsed.password) return null;
+  if (!EXPLORATION_BILIBILI_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+
+  const queryBvid = parsed.searchParams.get("bvid")?.trim() ?? "";
+  const pathBvid = parsed.pathname.match(/(?:^|\/)(?:video\/)?(BV[0-9A-Za-z]{10})(?:\/|$)/)?.[1] ?? "";
+  const bvid = /^BV[0-9A-Za-z]{10}$/.test(queryBvid) ? queryBvid : pathBvid;
+
+  const queryAid = parsed.searchParams.get("aid")?.trim() ?? "";
+  const pathAid = parsed.pathname.match(/(?:^|\/)(?:video\/)?av([1-9]\d{0,15})(?:\/|$)/i)?.[1] ?? "";
+  const aid = !bvid ? (/^[1-9]\d{0,15}$/.test(queryAid) ? queryAid : pathAid) : "";
+  if (!bvid && !aid) return null;
+
+  const rawPage = (parsed.searchParams.get("p") ?? parsed.searchParams.get("page") ?? "1").trim();
+  const page = /^[1-9]\d{0,3}$/.test(rawPage) ? Number(rawPage) : 1;
+  const rawCid = parsed.searchParams.get("cid")?.trim() ?? "";
+  const cid = /^[1-9]\d{0,15}$/.test(rawCid) ? rawCid : "";
+  const rawStart = parsed.searchParams.get("t")?.trim() ?? "";
+  const startSeconds = /^\d{1,6}(?:\.\d+)?$/.test(rawStart) && Number(rawStart) > 0 ? rawStart : "";
+
+  const params = new URLSearchParams();
+  if (bvid) params.set("bvid", bvid);
+  else params.set("aid", aid);
+  if (cid) params.set("cid", cid);
+  params.set("page", String(page));
+  if (startSeconds) params.set("t", startSeconds);
+  params.set("high_quality", "1");
+  params.set("danmaku", "0");
+  params.set("autoplay", "0");
+
+  const baseLabel = bvid || `av${aid}`;
+  return {
+    embedUrl: `https://player.bilibili.com/player.html?${params.toString()}`,
+    videoLabel: page > 1 ? `${baseLabel} · P${page}` : baseLabel,
+    page,
+  };
+}
+
 export function handleExplorationExternalLinkClick(
   event?: {
     defaultPrevented?: boolean;

@@ -7,19 +7,13 @@ const studyStageLabels = {
   not_started: '未学习',
 };
 
+const studyStageOrder = ['completed', 'pending_review', 'learning', 'not_started'];
+
 const studyStageTones = {
   completed: 'approved',
   pending_review: 'pending',
   learning: 'published',
   not_started: '',
-};
-
-const gradeTones = {
-  passed: 'approved',
-  failed: 'rejected',
-  pending: 'pending',
-  unsubmitted: '',
-  no_exam: '',
 };
 
 const formatDuration = seconds => {
@@ -42,9 +36,63 @@ const pill = (label, tone = '') =>
 const optionHtml = (value, label, selected = '') =>
   `<option value="${e(value)}"${value === selected ? ' selected' : ''}>${e(label)}</option>`;
 
+const learnerDepartmentText = learner =>
+  (learner.departmentPaths?.length ? learner.departmentPaths : learner.departments || []).filter(Boolean).join('；');
+
+export function normalizeFilters(raw = {}) {
+  let courseIds = [];
+  if (Array.isArray(raw.courseIds)) {
+    courseIds = raw.courseIds.map(v => String(v || '').trim()).filter(v => v && v !== 'all');
+  } else if (typeof raw.courseId === 'string' && raw.courseId.trim() && raw.courseId.trim() !== 'all') {
+    courseIds = [raw.courseId.trim()];
+  }
+
+  const studyStages = [];
+  const rawStages = Array.isArray(raw.studyStages)
+    ? raw.studyStages
+    : (typeof raw.studyStage === 'string' && raw.studyStage.trim() ? [raw.studyStage.trim()] : []);
+  for (const item of rawStages) {
+    const stage = String(item || '').trim();
+    if (!stage || stage === 'all') continue;
+    if (stage === 'studied') {
+      for (const s of ['completed', 'pending_review', 'learning']) {
+        if (!studyStages.includes(s)) studyStages.push(s);
+      }
+    } else if (!studyStages.includes(stage)) {
+      studyStages.push(stage);
+    }
+  }
+
+  return {
+    courseIds,
+    studyStages,
+    xpFilter: typeof raw.xpFilter === 'string' && raw.xpFilter.trim() ? raw.xpFilter.trim() : 'all',
+    viewMode: typeof raw.viewMode === 'string' && raw.viewMode.trim() ? raw.viewMode.trim() : 'detail',
+  };
+}
+
+export function formatMultiSummary(groupName, selectedValues, coursesMap = new Map()) {
+  if (groupName === 'courseId') {
+    if (!selectedValues.length) return { text: '全部课程', title: '全部课程' };
+    const names = selectedValues.map(id => coursesMap.get(id) || id);
+    const full = names.join('、');
+    if (names.length === 1) return { text: names[0], title: full };
+    if (names.length === 2 && full.length <= 16) return { text: full, title: full };
+    return { text: `已选 ${names.length} 门课程`, title: full };
+  }
+  if (!selectedValues.length) return { text: '全部学习状态', title: '全部学习状态' };
+  const labels = selectedValues.map(st => studyStageLabels[st] || st);
+  const full = labels.join('、');
+  if (labels.length <= 2) return { text: full, title: full };
+  return { text: `已选 ${labels.length} 种状态`, title: full };
+}
+
 export function normalizeRosterLearners(data) {
   if (Array.isArray(data?.learnerRosterDetails) && data.learnerRosterDetails.length) {
-    return data.learnerRosterDetails;
+    return data.learnerRosterDetails.map(person => ({
+      ...person,
+      feishuId: person.feishuId || '',
+    }));
   }
   const learners = data?.learners || [];
   if (!learners.length) return [];
@@ -81,21 +129,6 @@ export function normalizeRosterLearners(data) {
         chapterCount: Number(r.chapterCount) || 1,
         courseEarnedXp: 0,
         studyUpdatedAt: r.studyUpdatedAt || r.updatedAt || null,
-        workKey: `course:${r.courseId || ''}`,
-        workKind: 'no_exam',
-        chapterTitle: '',
-        workTitle: '无课后作业',
-        prompt: '',
-        gradeStatus: 'no_exam',
-        resultLabel: '免测验',
-        score: null,
-        correctCount: null,
-        attemptCount: 0,
-        answerText: '',
-        answerLinks: [],
-        answerFiles: [],
-        feedback: '',
-        submittedAt: null,
       };
     });
     return {
@@ -103,6 +136,7 @@ export function normalizeRosterLearners(data) {
       name: profile.name || person.name || '未命名学员',
       accountName: person.name || '',
       employeeNo: profile.employeeNo || '',
+      feishuId: person.feishuId || profile.userId || profile.user_id || profile.openId || profile.open_id || '',
       jobTitle: profile.jobTitle || '',
       departments: profile.departments || [],
       departmentPaths: profile.departmentPaths || [],
@@ -118,7 +152,7 @@ export function normalizeRosterLearners(data) {
   });
 }
 
-function expandDetailEntries(learners) {
+function expandCourseEntries(learners) {
   const entries = [];
   for (const learner of learners) {
     if (!learner.items?.length) {
@@ -133,147 +167,67 @@ function expandDetailEntries(learners) {
         chapterCount: 0,
         courseEarnedXp: 0,
         studyUpdatedAt: null,
-        workKind: 'none',
-        chapterTitle: '',
-        workTitle: '暂无做题记录',
-        prompt: '',
-        gradeStatus: 'unsubmitted',
-        resultLabel: '未作答',
-        score: null,
-        correctCount: null,
-        attemptCount: 0,
-        answerText: '',
-        answerLinks: [],
-        answerFiles: [],
-        feedback: '',
-        submittedAt: null,
       });
       continue;
     }
+    const seenCourses = new Map();
     for (const item of learner.items) {
-      entries.push({ learner, ...item });
+      const key = item.courseId || item.courseTitle || '';
+      const existing = seenCourses.get(key);
+      const itemTs = Date.parse(item.studyUpdatedAt || item.submittedAt || '') || 0;
+      if (!existing) {
+        seenCourses.set(key, {
+          learner,
+          courseId: item.courseId || '',
+          courseTitle: item.courseTitle || '课程',
+          percent: Math.max(0, Math.min(100, Math.round(Number(item.percent) || 0))),
+          studyStage: item.studyStage || 'not_started',
+          studySeconds: Math.max(0, Math.floor(Number(item.studySeconds) || 0)),
+          completedChapters: Number(item.completedChapters) || 0,
+          chapterCount: Number(item.chapterCount) || 0,
+          courseEarnedXp: Math.max(0, Math.floor(Number(item.courseEarnedXp) || 0)),
+          studyUpdatedAt: item.studyUpdatedAt || item.submittedAt || null,
+          _ts: itemTs,
+        });
+      } else if (itemTs > existing._ts) {
+        existing.studyUpdatedAt = item.studyUpdatedAt || item.submittedAt || existing.studyUpdatedAt;
+        existing._ts = itemTs;
+      }
+    }
+    for (const entry of seenCourses.values()) {
+      delete entry._ts;
+      entries.push(entry);
     }
   }
   return entries;
 }
 
-function matchScoreBand(score, band) {
-  if (band === 'all') return true;
-  const has = typeof score === 'number' && Number.isFinite(score);
-  if (band === 'has_score') return has;
-  if (band === 'no_score') return !has;
-  if (!has) return false;
-  if (band === '90_plus') return score >= 90;
-  if (band === '80_89') return score >= 80 && score < 90;
-  if (band === '60_79') return score >= 60 && score < 80;
-  if (band === 'under_60') return score < 60;
-  return true;
-}
-
-function matchEntry(entry, filters) {
-  const { learner } = entry;
-  if (filters.department !== 'all') {
-    const depts = learner.departments?.length ? learner.departments : learner.departmentPaths || [];
-    if (filters.department === 'unassigned') {
-      if (depts.length) return false;
-    } else if (!depts.some(d => d === filters.department || d.split('/').map(s => s.trim()).includes(filters.department))) {
-      return false;
-    }
-  }
-  if (filters.jobTitle !== 'all') {
-    if (filters.jobTitle === 'unassigned') {
-      if (learner.jobTitle) return false;
-    } else if (learner.jobTitle !== filters.jobTitle) {
-      return false;
-    }
-  }
-  if (filters.accountFilter !== 'all') {
-    if (filters.accountFilter === 'feishu_emp' && !(learner.accountType === 'feishu' && learner.employeeNo)) return false;
-    if (filters.accountFilter === 'feishu' && learner.accountType !== 'feishu') return false;
-    if (filters.accountFilter === 'trial' && learner.accountType !== 'trial') return false;
-    if (filters.accountFilter === 'no_emp' && Boolean(learner.employeeNo)) return false;
-  }
+function matchEntry(entry, rawFilters) {
+  const filters = normalizeFilters(rawFilters);
+  if (filters.courseIds.length > 0 && !filters.courseIds.includes(entry.courseId)) return false;
+  if (filters.studyStages.length > 0 && !filters.studyStages.includes(entry.studyStage)) return false;
   if (filters.xpFilter !== 'all') {
-    const earned = (entry.courseEarnedXp || learner.totalEarnedXp || 0) > 0;
+    const unfilteredScope = filters.courseIds.length === 0 && filters.studyStages.length === 0;
+    const earned = (filters.viewMode === 'summary' && unfilteredScope
+      ? (entry.learner.totalEarnedXp || entry.courseEarnedXp || 0)
+      : (entry.courseEarnedXp || 0)) > 0;
     if (filters.xpFilter === 'earned' && !earned) return false;
     if (filters.xpFilter === 'none' && earned) return false;
   }
-  if (filters.courseId !== 'all' && entry.courseId !== filters.courseId) return false;
-  if (filters.studyStage !== 'all' && entry.studyStage !== filters.studyStage) return false;
-  if (filters.workTitle !== 'all') {
-    if (filters.workTitle === 'has_work') {
-      if (entry.workKind === 'no_exam' || entry.workKind === 'none') return false;
-    } else if (filters.workTitle === 'no_exam') {
-      if (entry.workKind !== 'no_exam' && entry.workKind !== 'none') return false;
-    } else if (entry.workTitle !== filters.workTitle) {
-      return false;
-    }
-  }
-  if (filters.grade !== 'all') {
-    if (filters.grade === 'answered') {
-      if (!['passed', 'failed', 'pending'].includes(entry.gradeStatus)) return false;
-    } else if (entry.gradeStatus !== filters.grade) {
-      return false;
-    }
-  }
-  if (!matchScoreBand(entry.score, filters.scoreBand)) return false;
-  if (filters.q) {
-    const haystack = [
-      learner.name,
-      learner.accountName,
-      learner.employeeNo,
-      learner.jobTitle,
-      ...(learner.departmentPaths || []),
-      ...(learner.departments || []),
-      entry.courseTitle,
-      entry.chapterTitle,
-      entry.workTitle,
-      entry.prompt,
-      entry.answerText,
-      entry.feedback,
-      entry.resultLabel,
-      entry.score != null ? `${entry.score}分` : '',
-    ].filter(Boolean).join(' ').toLowerCase();
-    const terms = filters.q.toLowerCase().split(/\s+/).filter(Boolean);
-    if (!terms.every(term => haystack.includes(term))) return false;
-  }
   return true;
 }
 
-function compareNullableNumbers(a, b, desc = true) {
-  const aHas = typeof a === 'number' && Number.isFinite(a);
-  const bHas = typeof b === 'number' && Number.isFinite(b);
-  if (aHas !== bHas) return aHas ? -1 : 1;
-  if (!aHas) return 0;
-  return desc ? b - a : a - b;
-}
-
-function sortEntries(entries, sortBy) {
-  const copy = [...entries];
-  copy.sort((a, b) => {
-    if (sortBy === 'score_desc') {
-      const diff = compareNullableNumbers(a.score, b.score, true);
-      if (diff) return diff;
-    } else if (sortBy === 'score_asc') {
-      const diff = compareNullableNumbers(a.score, b.score, false);
-      if (diff) return diff;
-    } else if (sortBy === 'time_desc') {
-      const ta = Date.parse(a.submittedAt || a.studyUpdatedAt || '') || 0;
-      const tb = Date.parse(b.submittedAt || b.studyUpdatedAt || '') || 0;
-      if (tb !== ta) return tb - ta;
-    } else if (sortBy === 'progress_desc') {
-      if ((b.percent || 0) !== (a.percent || 0)) return (b.percent || 0) - (a.percent || 0);
-    } else if (sortBy === 'duration_desc') {
-      if ((b.studySeconds || 0) !== (a.studySeconds || 0)) return (b.studySeconds || 0) - (a.studySeconds || 0);
-    } else if (sortBy === 'emp_asc') {
-      const ea = a.learner.employeeNo || '\uffff';
-      const eb = b.learner.employeeNo || '\uffff';
-      const cmp = ea.localeCompare(eb, 'zh-CN', { numeric: true });
-      if (cmp) return cmp;
-    }
-    return (a.learner.name || '').localeCompare(b.learner.name || '', 'zh-CN');
+function sortEntries(entries) {
+  const stageRank = { completed: 0, pending_review: 1, learning: 2, not_started: 3 };
+  return [...entries].sort((a, b) => {
+    const ra = stageRank[a.studyStage] ?? 9;
+    const rb = stageRank[b.studyStage] ?? 9;
+    if (ra !== rb) return ra - rb;
+    if ((b.percent || 0) !== (a.percent || 0)) return (b.percent || 0) - (a.percent || 0);
+    const byName = (a.learner.name || '').localeCompare(b.learner.name || '', 'zh-CN');
+    if (byName !== 0) return byName;
+    return (a.courseTitle || '').localeCompare(b.courseTitle || '', 'zh-CN');
   });
-  return copy;
 }
 
 function renderPersonCell(learner) {
@@ -283,182 +237,147 @@ function renderPersonCell(learner) {
   const accountTag = learner.accountType === 'feishu'
     ? '<span class="ac-badge aw-roster-tag-feishu">飞书</span>'
     : '<span class="ac-badge">本地</span>';
-  const alias = learner.accountName && learner.accountName !== learner.name
-    ? `<small class="ac-row-summary">账号：${e(learner.accountName)}</small>`
-    : '';
-  return `<div class="aw-roster-person">${avatar}<div><div class="aw-roster-name-line"><strong>${e(learner.name)}</strong>${accountTag}</div>${alias}</div></div>`;
+  return `<div class="aw-roster-person">${avatar}<div><div class="aw-roster-name-line"><strong>${e(learner.name)}</strong>${accountTag}</div></div></div>`;
 }
 
-function renderDeptJobCell(learner) {
-  const dept = (learner.departmentPaths?.length ? learner.departmentPaths : learner.departments || []).join('；');
-  const job = learner.jobTitle || '';
-  if (!dept && !job) return '<span class="ac-muted">—</span>';
-  return `<div>${dept ? `<span>${e(dept)}</span>` : '<span class="ac-muted">未分配部门</span>'}${job ? `<small class="ac-row-summary">${e(job)}</small>` : ''}</div>`;
+function renderDeptCell(learner) {
+  const dept = learnerDepartmentText(learner);
+  if (!dept) return '<span class="ac-muted">—</span>';
+  return `<span>${e(dept)}</span>`;
 }
 
-function renderWorkDetail(entry) {
-  if (entry.workKind === 'no_exam' || entry.workKind === 'none') {
-    return `<span class="ac-muted">${e(entry.workTitle)}</span>`;
-  }
-  const kindLabel = entry.workKind === 'independent' ? '独立布置' : '章节作业';
-  const metaParts = [entry.chapterTitle, kindLabel];
-  if (entry.attemptCount > 1) metaParts.push(`已提交 ${entry.attemptCount} 次`);
-  const extraLines = [];
-  if (entry.prompt && entry.prompt !== entry.workTitle) {
-    extraLines.push(`<p><strong>题目要求：</strong>${e(entry.prompt)}</p>`);
-  }
-  if (entry.answerText && entry.answerText !== entry.resultLabel) {
-    extraLines.push(`<p class="aw-preserve"><strong>作答内容：</strong>${e(entry.answerText)}</p>`);
-  }
-  if (entry.answerLinks?.length) {
-    extraLines.push(`<p><strong>提交链接：</strong>${entry.answerLinks.filter(u => /^https?:\/\//i.test(u)).map(u => `<a href="${e(u)}" target="_blank" rel="noopener noreferrer">${e(u)}</a>`).join(' 、 ')}</p>`);
-  }
-  if (entry.answerFiles?.length) {
-    extraLines.push(`<p><strong>提交附件：</strong>${entry.answerFiles.map(e).join('、')}</p>`);
-  }
-  if (entry.feedback) {
-    extraLines.push(`<p><strong>审核评语：</strong>${e(entry.feedback)}</p>`);
-  }
-  const detailsHtml = extraLines.length
-    ? `<details class="aw-roster-details"><summary>查看做题详情</summary><div class="aw-roster-details-body">${extraLines.join('')}</div></details>`
-    : '';
-  return `<div class="aw-roster-work"><strong>${e(entry.workTitle)}</strong><small class="ac-row-summary">${e(metaParts.filter(Boolean).join(' · '))}</small>${detailsHtml}</div>`;
+function renderFeishuIdCell(learner) {
+  return learner.feishuId
+    ? `<code class="aw-roster-emp">${e(learner.feishuId)}</code>`
+    : '<span class="ac-muted">—</span>';
 }
 
 function renderDetailTable(entries) {
   if (!entries.length) {
-    return '<div class="ac-empty"><strong>没有符合当前筛选条件的学员或做题记录</strong><p>可调整上方筛选条件或点击「重置筛选」查看全部。</p></div>';
+    return '<div class="ac-empty"><strong>没有符合当前筛选条件的学员记录</strong><p>可调整上方筛选条件或点击「重置筛选」查看全部。</p></div>';
   }
-  const headings = ['学员姓名', '员工编号', '部门 / 职务', '所属课程 & 进度', '做题内容', '分数', '及格情况', '提交 / 最近学习'];
+  const headings = ['学员姓名', '员工编号', '飞书号', '部门', '所属课程', '课程学习状态', '经验获取', '最近学习'];
   const rows = entries.map(entry => {
     const { learner } = entry;
     const empHtml = learner.employeeNo ? `<code class="aw-roster-emp">${e(learner.employeeNo)}</code>` : '<span class="ac-muted">—</span>';
     const courseHtml = entry.courseId
-      ? `<div class="aw-roster-course"><strong>${e(entry.courseTitle)}</strong>
-          <div class="aw-roster-progress-line"><progress max="100" value="${entry.percent}"></progress><span>${entry.percent}%</span>${pill(studyStageLabels[entry.studyStage] || '未学习', studyStageTones[entry.studyStage] || '')}</div>
-          <small class="ac-row-summary">时长 ${formatDuration(entry.studySeconds)}${entry.courseEarnedXp > 0 ? ` · 已获 ${entry.courseEarnedXp} XP` : ''}</small></div>`
+      ? `<div class="aw-roster-course"><strong>${e(entry.courseTitle)}</strong></div>`
       : `<span class="ac-muted">${e(entry.courseTitle)}</span>`;
-    const hasScore = typeof entry.score === 'number' && Number.isFinite(entry.score);
-    const scoreHtml = hasScore
-      ? `<div class="aw-roster-score"><strong class="${entry.gradeStatus === 'failed' ? 'is-fail' : 'is-pass'}">${e(String(entry.score))} 分</strong>${entry.correctCount != null ? `<small class="ac-row-summary">答对 ${e(String(entry.correctCount))} 题</small>` : ''}</div>`
+    const statusHtml = entry.courseId
+      ? `<div>
+          <div class="aw-roster-progress-line">${pill(studyStageLabels[entry.studyStage] || '未学习', studyStageTones[entry.studyStage] || '')}<progress max="100" value="${entry.percent}"></progress><span>${entry.percent}%</span></div>
+          <small class="ac-row-summary">学习时长 ${formatDuration(entry.studySeconds)}</small>
+        </div>`
+      : pill('未学习', '');
+    const xpHtml = entry.courseEarnedXp > 0
+      ? pill(`已获 ${entry.courseEarnedXp} XP`, 'approved')
+      : '<span class="ac-muted">暂未获得</span>';
+    const timeHtml = entry.studyUpdatedAt
+      ? `<span>${e(formatTime(entry.studyUpdatedAt))}</span>`
       : '<span class="ac-muted">—</span>';
-    const gradeHtml = pill(entry.resultLabel || '未作答', gradeTones[entry.gradeStatus] || '');
-    const timeHtml = entry.submittedAt
-      ? `<div><span>${e(formatTime(entry.submittedAt))}</span><small class="ac-row-summary">交卷/提交</small></div>`
-      : entry.studyUpdatedAt
-        ? `<div><span>${e(formatTime(entry.studyUpdatedAt))}</span><small class="ac-row-summary">最近学习</small></div>`
-        : '<span class="ac-muted">—</span>';
     return `<tr>
       <td>${renderPersonCell(learner)}</td>
       <td>${empHtml}</td>
-      <td>${renderDeptJobCell(learner)}</td>
+      <td>${renderFeishuIdCell(learner)}</td>
+      <td>${renderDeptCell(learner)}</td>
       <td>${courseHtml}</td>
-      <td>${renderWorkDetail(entry)}</td>
-      <td>${scoreHtml}</td>
-      <td>${gradeHtml}</td>
+      <td>${statusHtml}</td>
+      <td>${xpHtml}</td>
       <td>${timeHtml}</td>
     </tr>`;
   }).join('');
   return `<div class="ac-table-wrap aw-roster-table-wrap"><table class="ac-table aw-table aw-roster-table"><thead><tr>${headings.map(h => `<th scope="col">${e(h)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
-function renderSummaryTable(entries, sortBy) {
-  if (!entries.length) {
-    return '<div class="ac-empty"><strong>没有符合当前筛选条件的学员</strong><p>可调整上方筛选条件或点击「重置筛选」查看全部。</p></div>';
-  }
+function summarizeLearners(entries) {
   const byLearner = new Map();
   for (const entry of entries) {
     const id = entry.learner.id;
     if (!byLearner.has(id)) {
       byLearner.set(id, {
         learner: entry.learner,
-        workItems: [],
-        scores: [],
-        passed: 0,
-        failed: 0,
-        pending: 0,
-        unsubmitted: 0,
+        entries: [],
+        completed: 0,
+        pendingReview: 0,
+        learning: 0,
+        notStarted: 0,
+        studySeconds: 0,
+        earnedXp: 0,
         latestTs: 0,
         latestIso: null,
       });
     }
     const group = byLearner.get(id);
-    if (entry.workKind !== 'no_exam' && entry.workKind !== 'none') {
-      group.workItems.push(entry);
-      if (entry.gradeStatus === 'passed') group.passed++;
-      else if (entry.gradeStatus === 'failed') group.failed++;
-      else if (entry.gradeStatus === 'pending') group.pending++;
-      else group.unsubmitted++;
-      if (typeof entry.score === 'number' && Number.isFinite(entry.score)) group.scores.push(entry.score);
+    if (entry.courseId) {
+      group.entries.push(entry);
+      if (entry.studyStage === 'completed') group.completed++;
+      else if (entry.studyStage === 'pending_review') group.pendingReview++;
+      else if (entry.studyStage === 'learning') group.learning++;
+      else group.notStarted++;
+      group.studySeconds += entry.studySeconds || 0;
+      group.earnedXp += entry.courseEarnedXp || 0;
     }
-    const ts = Date.parse(entry.submittedAt || entry.studyUpdatedAt || '') || 0;
+    const ts = Date.parse(entry.studyUpdatedAt || '') || 0;
     if (ts > group.latestTs) {
       group.latestTs = ts;
-      group.latestIso = entry.submittedAt || entry.studyUpdatedAt;
+      group.latestIso = entry.studyUpdatedAt;
     }
   }
-  const summaries = [...byLearner.values()].map(group => {
-    const avgScore = group.scores.length
-      ? Math.round((group.scores.reduce((a, b) => a + b, 0) / group.scores.length) * 10) / 10
-      : null;
-    const maxScore = group.scores.length ? Math.max(...group.scores) : null;
-    const avgPercent = group.learner.totalCourses
-      ? Math.round((group.learner.completedCourses / group.learner.totalCourses) * 100)
-      : 0;
-    return { ...group, avgScore, maxScore, avgPercent };
-  });
-  summaries.sort((a, b) => {
-    if (sortBy === 'score_desc') {
-      const diff = compareNullableNumbers(a.avgScore, b.avgScore, true);
-      if (diff) return diff;
-    } else if (sortBy === 'score_asc') {
-      const diff = compareNullableNumbers(a.avgScore, b.avgScore, false);
-      if (diff) return diff;
-    } else if (sortBy === 'time_desc' && b.latestTs !== a.latestTs) {
-      return b.latestTs - a.latestTs;
-    } else if (sortBy === 'progress_desc' && b.avgPercent !== a.avgPercent) {
-      return b.avgPercent - a.avgPercent;
-    } else if (sortBy === 'duration_desc' && (b.learner.totalStudySeconds || 0) !== (a.learner.totalStudySeconds || 0)) {
-      return (b.learner.totalStudySeconds || 0) - (a.learner.totalStudySeconds || 0);
-    } else if (sortBy === 'emp_asc') {
-      const ea = a.learner.employeeNo || '\uffff';
-      const eb = b.learner.employeeNo || '\uffff';
-      const cmp = ea.localeCompare(eb, 'zh-CN', { numeric: true });
-      if (cmp) return cmp;
-    }
+  return [...byLearner.values()].sort((a, b) => {
+    if (b.completed !== a.completed) return b.completed - a.completed;
+    if (b.learning !== a.learning) return b.learning - a.learning;
     return (a.learner.name || '').localeCompare(b.learner.name || '', 'zh-CN');
   });
+}
 
-  const headings = ['学员姓名', '员工编号', '部门 / 职务', '完课进度', '做题概况', '平均分 / 最高分', '及格情况汇总', '累计时长 & 经验'];
+function summaryStatusText(group, singleCourseSelected) {
+  if (!group.entries.length) return '未学习';
+  if (singleCourseSelected && group.entries.length === 1) {
+    return studyStageLabels[group.entries[0].studyStage] || '未学习';
+  }
+  const parts = [];
+  if (group.completed) parts.push(`已完课 ${group.completed} 门`);
+  if (group.pendingReview) parts.push(`待完课审核 ${group.pendingReview} 门`);
+  if (group.learning) parts.push(`学习中 ${group.learning} 门`);
+  if (group.notStarted) parts.push(`未学习 ${group.notStarted} 门`);
+  return parts.join(' / ') || '未学习';
+}
+
+function renderSummaryTable(entries, rawFilters) {
+  if (!entries.length) {
+    return '<div class="ac-empty"><strong>没有符合当前筛选条件的学员</strong><p>可调整上方筛选条件或点击「重置筛选」查看全部。</p></div>';
+  }
+  const filters = normalizeFilters(rawFilters);
+  const summaries = summarizeLearners(entries);
+  const singleCourse = filters.courseIds.length === 1;
+  const unfilteredScope = filters.courseIds.length === 0 && filters.studyStages.length === 0;
+  const headings = ['学员姓名', '员工编号', '飞书号', '部门', '课程学习状态', '累计学习时长', '经验获取', '最近学习'];
   const rows = summaries.map(g => {
     const { learner } = g;
     const empHtml = learner.employeeNo ? `<code class="aw-roster-emp">${e(learner.employeeNo)}</code>` : '<span class="ac-muted">—</span>';
-    const courseHtml = learner.totalCourses
-      ? `<div><strong>${learner.completedCourses} / ${learner.totalCourses} 门已完课</strong><small class="ac-row-summary">已开始 ${learner.startedCourses} 门</small></div>`
-      : '<span class="ac-muted">暂无课程</span>';
-    const titles = [...new Set(g.workItems.filter(w => w.gradeStatus !== 'unsubmitted').map(w => w.workTitle))];
-    const workSummary = g.workItems.length
-      ? `<div><strong>已答 ${g.passed + g.failed + g.pending} / ${g.workItems.length} 题</strong>${titles.length ? `<small class="ac-row-summary">${e(titles.slice(0, 2).join('、'))}${titles.length > 2 ? ` 等 ${titles.length} 项` : ''}</small>` : '<small class="ac-row-summary">暂未交卷</small>'}</div>`
-      : '<span class="ac-muted">无测验</span>';
-    const scoreHtml = g.avgScore != null
-      ? `<div class="aw-roster-score"><strong>均分 ${e(String(g.avgScore))}</strong><small class="ac-row-summary">最高 ${e(String(g.maxScore))} 分</small></div>`
-      : '<span class="ac-muted">—</span>';
     const badges = [];
-    if (g.passed) badges.push(pill(`及格 ${g.passed}`, 'approved'));
-    if (g.failed) badges.push(pill(`不及格 ${g.failed}`, 'rejected'));
-    if (g.pending) badges.push(pill(`待审 ${g.pending}`, 'pending'));
-    if (g.unsubmitted) badges.push(pill(`未答 ${g.unsubmitted}`, ''));
-    const gradeHtml = badges.length ? `<div class="aw-roster-badges">${badges.join('')}</div>` : '<span class="ac-muted">—</span>';
-    const timeXpHtml = `<div><strong>${formatDuration(learner.totalStudySeconds)}</strong><small class="ac-row-summary">${learner.totalEarnedXp > 0 ? `累计 ${learner.totalEarnedXp} XP · ` : ''}${g.latestIso ? formatTime(g.latestIso) : '暂无学习记录'}</small></div>`;
+    if (singleCourse && g.entries.length === 1) {
+      const st = g.entries[0].studyStage;
+      badges.push(pill(studyStageLabels[st] || '未学习', studyStageTones[st] || ''));
+    } else {
+      if (g.completed) badges.push(pill(`已完课 ${g.completed}`, 'approved'));
+      if (g.pendingReview) badges.push(pill(`待审核 ${g.pendingReview}`, 'pending'));
+      if (g.learning) badges.push(pill(`学习中 ${g.learning}`, 'published'));
+      if (g.notStarted) badges.push(pill(`未学习 ${g.notStarted}`, ''));
+    }
+    const statusHtml = badges.length ? `<div class="aw-roster-badges">${badges.join('')}</div>` : pill('未学习', '');
+    const xpTotal = g.earnedXp || (unfilteredScope ? learner.totalEarnedXp : 0) || 0;
+    const xpHtml = xpTotal > 0 ? pill(`已获 ${xpTotal} XP`, 'approved') : '<span class="ac-muted">暂未获得</span>';
+    const timeHtml = g.latestIso ? `<span>${e(formatTime(g.latestIso))}</span>` : '<span class="ac-muted">—</span>';
     return `<tr>
       <td>${renderPersonCell(learner)}</td>
       <td>${empHtml}</td>
-      <td>${renderDeptJobCell(learner)}</td>
-      <td>${courseHtml}</td>
-      <td>${workSummary}</td>
-      <td>${scoreHtml}</td>
-      <td>${gradeHtml}</td>
-      <td>${timeXpHtml}</td>
+      <td>${renderFeishuIdCell(learner)}</td>
+      <td>${renderDeptCell(learner)}</td>
+      <td>${statusHtml}</td>
+      <td><strong>${formatDuration(g.studySeconds || (unfilteredScope ? learner.totalStudySeconds : 0))}</strong></td>
+      <td>${xpHtml}</td>
+      <td>${timeHtml}</td>
     </tr>`;
   }).join('');
   return `<div class="ac-table-wrap aw-roster-table-wrap"><table class="ac-table aw-table aw-roster-table"><thead><tr>${headings.map(h => `<th scope="col">${e(h)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -466,152 +385,139 @@ function renderSummaryTable(entries, sortBy) {
 
 function renderStatsBar(filteredEntries, totalLearnersCount) {
   const matchedLearnerIds = new Set(filteredEntries.map(entry => entry.learner.id));
-  const examEntries = filteredEntries.filter(entry => entry.workKind !== 'no_exam' && entry.workKind !== 'none');
-  const passedCount = examEntries.filter(entry => entry.gradeStatus === 'passed').length;
-  const failedCount = examEntries.filter(entry => entry.gradeStatus === 'failed').length;
-  const pendingCount = examEntries.filter(entry => entry.gradeStatus === 'pending').length;
-  const gradedTotal = passedCount + failedCount;
-  const passRate = gradedTotal ? `${Math.round((passedCount / gradedTotal) * 100)}%` : '—';
-  const scores = examEntries.map(entry => entry.score).filter(s => typeof s === 'number' && Number.isFinite(s));
-  const avgScore = scores.length ? `${Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 10) / 10} 分` : '—';
-  const maxScore = scores.length ? `${Math.max(...scores)} 分` : '—';
+  const completedCount = filteredEntries.filter(entry => entry.studyStage === 'completed').length;
+  const learningCount = filteredEntries.filter(entry => entry.studyStage === 'learning' || entry.studyStage === 'pending_review').length;
+  const notStartedCount = filteredEntries.filter(entry => entry.studyStage === 'not_started').length;
+  const earnedEntries = filteredEntries.filter(entry => (entry.courseEarnedXp || 0) > 0);
+  const totalXp = earnedEntries.reduce((sum, entry) => sum + (entry.courseEarnedXp || 0), 0);
   return `<div class="aw-roster-stat"><span>命中人数 / 总学员</span><strong>${matchedLearnerIds.size} <small>/ ${totalLearnersCount} 人</small></strong></div>
-    <div class="aw-roster-stat"><span>做题及格 / 不及格</span><strong>${passedCount} 及格 · ${failedCount} 不及格 <small>${pendingCount ? `· ${pendingCount} 待审` : `· 及格率 ${passRate}`}</small></strong></div>
-    <div class="aw-roster-stat"><span>分数统计（有分项）</span><strong>均分 ${avgScore} <small>· 最高 ${maxScore}</small></strong></div>
-    <div class="aw-roster-stat"><span>当前匹配记录</span><strong>${filteredEntries.length} <small>条明细</small></strong></div>`;
+    <div class="aw-roster-stat"><span>课程学习状态分布</span><strong>${completedCount} 已完课 · ${learningCount} 学习中 <small>· ${notStartedCount} 未学习</small></strong></div>
+    <div class="aw-roster-stat"><span>经验获取统计</span><strong>${earnedEntries.length} 人次已获经验 <small>· 共 ${totalXp} XP</small></strong></div>
+    <div class="aw-roster-stat"><span>当前匹配记录</span><strong>${filteredEntries.length} <small>条课程记录</small></strong></div>`;
 }
 
-const defaultFilters = () => ({
-  q: '',
-  viewMode: 'detail',
-  grade: 'all',
-  scoreBand: 'all',
-  workTitle: 'all',
-  courseId: 'all',
-  department: 'all',
-  jobTitle: 'all',
-  studyStage: 'all',
-  accountFilter: 'all',
-  xpFilter: 'all',
-  sortBy: 'default',
-});
+function escapeCsvCell(raw) {
+  let text = String(raw ?? '').replace(/\r?\n/g, ' ').trim();
+  if (/^[=+\-@\t\r]/.test(text)) {
+    text = `'${text}`;
+  }
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+export function buildRosterCsv(entries, rawFilters, totalCourseCount = 1) {
+  const filters = normalizeFilters(rawFilters);
+  const header = ['姓名', '员工编号', '飞书号', '部门', '课程学习状态'].map(escapeCsvCell).join(',');
+  const singleCourse = filters.courseIds.length === 1 || (filters.courseIds.length === 0 && totalCourseCount <= 1);
+  const lines = [header];
+
+  if (filters.viewMode === 'summary') {
+    for (const group of summarizeLearners(entries)) {
+      const { learner } = group;
+      lines.push([
+        learner.name || '',
+        learner.employeeNo || '',
+        learner.feishuId || '',
+        learnerDepartmentText(learner),
+        summaryStatusText(group, singleCourse),
+      ].map(escapeCsvCell).join(','));
+    }
+  } else {
+    for (const entry of sortEntries(entries)) {
+      const { learner } = entry;
+      const stage = studyStageLabels[entry.studyStage] || '未学习';
+      const statusValue = !singleCourse && entry.courseId
+        ? `${entry.courseTitle}（${stage}）`
+        : stage;
+      lines.push([
+        learner.name || '',
+        learner.employeeNo || '',
+        learner.feishuId || '',
+        learnerDepartmentText(learner),
+        statusValue,
+      ].map(escapeCsvCell).join(','));
+    }
+  }
+  return '\uFEFF' + lines.join('\r\n');
+}
+
+function triggerCsvDownload(csvContent, courseLabel, container) {
+  if (typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof document === 'undefined') return;
+  const safeCourse = String(courseLabel || '全部课程').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').trim().slice(0, 50) || '全部课程';
+  const datePart = new Date().toISOString().slice(0, 10);
+  const filename = `学员名单-${safeCourse}-${datePart}.csv`;
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  const host = container || document.body;
+  host.appendChild(anchor);
+  try {
+    anchor.click();
+  } finally {
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+  }
+}
+
+function renderMultiDropdown(groupName, titleLabel, allLabel, options) {
+  const optionItems = options.map(([val, label]) =>
+    `<label class="aw-roster-multi-option"><input type="checkbox" name="${e(groupName)}" value="${e(val)}"><span>${e(label)}</span></label>`
+  ).join('');
+  return `<div class="aw-roster-filter">
+    <span>${e(titleLabel)}</span>
+    <details class="aw-roster-multi" data-roster-multi="${e(groupName)}">
+      <summary class="aw-roster-multi-trigger" aria-label="筛选${e(titleLabel)}">
+        <span class="aw-roster-multi-label" data-multi-label="${e(groupName)}" title="${e(allLabel)}">${e(allLabel)}</span>
+      </summary>
+      <div class="aw-roster-multi-menu" role="group" aria-label="${e(titleLabel)}多选列表">
+        <label class="aw-roster-multi-option is-all"><input type="checkbox" data-multi-all="${e(groupName)}" checked><span>${e(allLabel)}</span></label>
+        ${optionItems || '<div class="aw-roster-multi-empty">暂无可选项</div>'}
+      </div>
+    </details>
+  </div>`;
+}
 
 export function learnerRoster(data) {
   const learners = normalizeRosterLearners(data);
   if (!learners.length) {
     return `<h2>学员名单</h2><div class="ac-modal-body"><div class="ac-empty"><strong>暂无学员</strong></div></div>`;
   }
-  const allEntries = expandDetailEntries(learners);
+  const allEntries = expandCourseEntries(learners);
   const courses = new Map();
-  const works = new Set();
-  const departments = new Set();
-  const jobs = new Set();
-  for (const learner of learners) {
-    for (const d of learner.departments || []) if (d) departments.add(d);
-    if (!learner.departments?.length) {
-      for (const dp of learner.departmentPaths || []) {
-        const leaf = dp.split('/').map(s => s.trim()).filter(Boolean).at(-1);
-        if (leaf) departments.add(leaf);
-      }
-    }
-    if (learner.jobTitle) jobs.add(learner.jobTitle);
+  for (const c of data?.progressCourses || []) {
+    if (c?.id && c?.title) courses.set(c.id, c.title);
   }
   for (const entry of allEntries) {
     if (entry.courseId && entry.courseTitle) courses.set(entry.courseId, entry.courseTitle);
-    if (entry.workKind !== 'no_exam' && entry.workKind !== 'none' && entry.workTitle) works.add(entry.workTitle);
   }
 
-  return `<div class="aw-roster-heading"><h2>学员名单</h2><p class="ac-muted">支持按姓名、员工编号、部门、职务、课程、做题内容、分数段、及格状态、学习进度与账号类型多维组合筛选。</p></div>
+  const courseOptions = [...courses.entries()];
+  const stageOptions = studyStageOrder.map(stage => [stage, studyStageLabels[stage]]);
+
+  return `<div class="aw-roster-heading"><h2>学员名单</h2><p class="ac-muted">支持多选所属课程与课程学习状态，配合经验获取、展示维度筛选并一键导出名单。</p></div>
   <div class="ac-modal-body aw-roster-body" data-roster-root>
     <div class="aw-roster-stats" data-roster-stats>${renderStatsBar(allEntries, learners.length)}</div>
     <form class="aw-roster-filters" data-roster-filters>
-      <label class="aw-roster-filter aw-roster-search-field"><span>关键词搜索</span>
-        <input type="search" name="q" autocomplete="off" aria-label="搜索学员或做题记录" placeholder="搜索姓名、员工编号、部门、职务、课程或做题内容…"></label>
-      <label class="aw-roster-filter"><span>展示维度</span>
-        <select name="viewMode" aria-label="展示维度">
-          ${optionHtml('detail', '按做题与课程明细', 'detail')}
-          ${optionHtml('summary', '按学员汇总（一人一行）')}
-        </select></label>
-      <label class="aw-roster-filter"><span>及格情况</span>
-        <select name="grade" aria-label="筛选及格情况">
-          ${optionHtml('all', '全部及格情况', 'all')}
-          ${optionHtml('passed', '及格 / 已通过')}
-          ${optionHtml('failed', '不及格 / 待修改')}
-          ${optionHtml('pending', '待审核 / 同步中')}
-          ${optionHtml('unsubmitted', '未作答')}
-          ${optionHtml('answered', '全部已作答')}
-        </select></label>
-      <label class="aw-roster-filter"><span>分数区间</span>
-        <select name="scoreBand" aria-label="筛选分数区间">
-          ${optionHtml('all', '全部分数区间', 'all')}
-          ${optionHtml('90_plus', '90 分及以上（优秀）')}
-          ${optionHtml('80_89', '80 - 89 分（良好）')}
-          ${optionHtml('60_79', '60 - 79 分（及格段）')}
-          ${optionHtml('under_60', '60 分以下（低分段）')}
-          ${optionHtml('has_score', '有分数记录')}
-          ${optionHtml('no_score', '无分数记录')}
-        </select></label>
-      <label class="aw-roster-filter"><span>做题内容</span>
-        <select name="workTitle" aria-label="筛选做题内容">
-          ${optionHtml('all', '全部做题内容', 'all')}
-          ${optionHtml('has_work', '有课后作业 / 表单考试')}
-          ${optionHtml('no_exam', '无课后作业（纯学习）')}
-          ${[...works].sort((a, b) => a.localeCompare(b, 'zh-CN')).map(w => optionHtml(w, w)).join('')}
-        </select></label>
-      <label class="aw-roster-filter"><span>所属课程</span>
-        <select name="courseId" aria-label="筛选所属课程">
-          ${optionHtml('all', '全部课程', 'all')}
-          ${[...courses.entries()].map(([id, title]) => optionHtml(id, title)).join('')}
-        </select></label>
-      <label class="aw-roster-filter"><span>部门</span>
-        <select name="department" aria-label="筛选部门">
-          ${optionHtml('all', '全部部门', 'all')}
-          ${[...departments].sort((a, b) => a.localeCompare(b, 'zh-CN')).map(d => optionHtml(d, d)).join('')}
-          ${optionHtml('unassigned', '未分配部门')}
-        </select></label>
-      <label class="aw-roster-filter"><span>职务 / 岗位</span>
-        <select name="jobTitle" aria-label="筛选职务">
-          ${optionHtml('all', '全部职务', 'all')}
-          ${[...jobs].sort((a, b) => a.localeCompare(b, 'zh-CN')).map(j => optionHtml(j, j)).join('')}
-          ${optionHtml('unassigned', '未填写职务')}
-        </select></label>
-      <label class="aw-roster-filter"><span>课程学习状态</span>
-        <select name="studyStage" aria-label="筛选课程学习状态">
-          ${optionHtml('all', '全部学习状态', 'all')}
-          ${optionHtml('completed', '已完课')}
-          ${optionHtml('pending_review', '待课程完成审核')}
-          ${optionHtml('learning', '学习中')}
-          ${optionHtml('not_started', '未开始学习')}
-        </select></label>
-      <label class="aw-roster-filter"><span>账号与工号</span>
-        <select name="accountFilter" aria-label="筛选账号与工号">
-          ${optionHtml('all', '全部账号类型', 'all')}
-          ${optionHtml('feishu_emp', '飞书账号（有工号）')}
-          ${optionHtml('feishu', '飞书正式账号')}
-          ${optionHtml('trial', '本地 / 试用账号')}
-          ${optionHtml('no_emp', '无员工编号')}
-        </select></label>
+      ${renderMultiDropdown('courseId', '所属课程', '全部课程', courseOptions)}
+      ${renderMultiDropdown('studyStage', '课程学习状态', '全部学习状态', stageOptions)}
       <label class="aw-roster-filter"><span>经验获取</span>
         <select name="xpFilter" aria-label="筛选经验获取">
           ${optionHtml('all', '全部经验状态', 'all')}
           ${optionHtml('earned', '已获得课程经验')}
           ${optionHtml('none', '暂未获得经验')}
         </select></label>
-      <label class="aw-roster-filter"><span>排序方式</span>
-        <select name="sortBy" aria-label="选择排序方式">
-          ${optionHtml('default', '默认排序（姓名）', 'default')}
-          ${optionHtml('score_desc', '分数从高到低')}
-          ${optionHtml('score_asc', '分数从低到高')}
-          ${optionHtml('time_desc', '最近提交 / 学习时间')}
-          ${optionHtml('progress_desc', '学习进度从高到低')}
-          ${optionHtml('duration_desc', '学习时长从高到低')}
-          ${optionHtml('emp_asc', '员工编号排序')}
+      <label class="aw-roster-filter"><span>展示维度</span>
+        <select name="viewMode" aria-label="展示维度">
+          ${optionHtml('detail', '按课程学习明细', 'detail')}
+          ${optionHtml('summary', '按学员汇总（一人一行）')}
         </select></label>
-      <div class="aw-roster-filter aw-roster-reset-wrap">
+      <div class="aw-roster-actions-bar">
         <input type="reset" class="ac-btn ac-btn-secondary aw-roster-reset" value="重置筛选">
+        <input type="button" class="ac-btn ac-btn-primary aw-roster-export" data-roster-export value="导出学员名单">
       </div>
     </form>
-    <div data-roster-results>${renderDetailTable(sortEntries(allEntries, 'default'))}</div>
+    <div data-roster-results>${renderDetailTable(sortEntries(allEntries))}</div>
   </div>`;
 }
 
@@ -624,28 +530,134 @@ export function bindLearnerRoster(modal, data) {
   if (!form || !statsNode || !resultsNode) return;
 
   const learners = normalizeRosterLearners(data);
-  const allEntries = expandDetailEntries(learners);
-
-  function readFilters() {
-    const f = defaultFilters();
-    for (const key of Object.keys(f)) {
-      const control = form.elements.namedItem(key);
-      if (control && typeof control.value === 'string') f[key] = control.value.trim();
-    }
-    return f;
+  const allEntries = expandCourseEntries(learners);
+  const courses = new Map();
+  for (const c of data?.progressCourses || []) {
+    if (c?.id && c?.title) courses.set(c.id, c.title);
+  }
+  for (const entry of allEntries) {
+    if (entry.courseId && entry.courseTitle) courses.set(entry.courseId, entry.courseTitle);
   }
 
-  function update() {
+  function readMultiValues(groupName) {
+    if (typeof form.querySelectorAll === 'function') {
+      const boxes = [...form.querySelectorAll(`input[name="${groupName}"]`)];
+      if (boxes.length) {
+        return boxes.filter(box => box.checked).map(box => String(box.value || '').trim()).filter(Boolean);
+      }
+    }
+    const control = form.elements?.namedItem?.(groupName);
+    if (!control) return [];
+    if (Array.isArray(control.values)) {
+      return control.values.map(v => String(v || '').trim()).filter(v => v && v !== 'all');
+    }
+    if (typeof control.value === 'string' && control.value.trim() && control.value.trim() !== 'all') {
+      return [control.value.trim()];
+    }
+    return [];
+  }
+
+  function syncMultiGroup(groupName, changedTarget = null) {
+    if (typeof form.querySelector !== 'function' || typeof form.querySelectorAll !== 'function') return;
+    const allBox = form.querySelector(`[data-multi-all="${groupName}"]`);
+    const itemBoxes = [...form.querySelectorAll(`input[name="${groupName}"]`)];
+    if (allBox && itemBoxes.length) {
+      if (changedTarget === allBox) {
+        allBox.checked = true;
+        for (const box of itemBoxes) box.checked = false;
+      } else {
+        const checkedCount = itemBoxes.filter(box => box.checked).length;
+        allBox.checked = checkedCount === 0;
+      }
+    }
+    const selected = readMultiValues(groupName);
+    const labelNode = form.querySelector(`[data-multi-label="${groupName}"]`);
+    if (labelNode) {
+      const summary = formatMultiSummary(groupName, selected, courses);
+      labelNode.textContent = summary.text;
+      labelNode.title = summary.title;
+    }
+  }
+
+  function readFilters() {
+    const xpControl = form.elements?.namedItem?.('xpFilter');
+    const viewControl = form.elements?.namedItem?.('viewMode');
+    return normalizeFilters({
+      courseIds: readMultiValues('courseId'),
+      studyStages: readMultiValues('studyStage'),
+      xpFilter: xpControl && typeof xpControl.value === 'string' ? xpControl.value.trim() : 'all',
+      viewMode: viewControl && typeof viewControl.value === 'string' ? viewControl.value.trim() : 'detail',
+    });
+  }
+
+  function matchedEntries(filters) {
+    return allEntries.filter(entry => matchEntry(entry, filters));
+  }
+
+  function update(event) {
+    const target = event?.target || null;
+    if (target) {
+      const allGroup = target.getAttribute?.('data-multi-all');
+      if (allGroup) {
+        syncMultiGroup(allGroup, target);
+      } else if (target.name === 'courseId' || target.name === 'studyStage') {
+        syncMultiGroup(target.name, target);
+      }
+    } else {
+      syncMultiGroup('courseId');
+      syncMultiGroup('studyStage');
+    }
     const filters = readFilters();
-    const matched = allEntries.filter(entry => matchEntry(entry, filters));
+    const matched = matchedEntries(filters);
     statsNode.innerHTML = renderStatsBar(matched, learners.length);
     resultsNode.innerHTML = filters.viewMode === 'summary'
-      ? renderSummaryTable(matched, filters.sortBy)
-      : renderDetailTable(sortEntries(matched, filters.sortBy));
+      ? renderSummaryTable(matched, filters)
+      : renderDetailTable(sortEntries(matched));
+  }
+
+  if (typeof form.querySelectorAll === 'function') {
+    const multiDropdowns = [...form.querySelectorAll('[data-roster-multi]')];
+    for (const details of multiDropdowns) {
+      details.addEventListener?.('toggle', () => {
+        if (!details.open) return;
+        for (const other of multiDropdowns) {
+          if (other !== details && other.open) other.open = false;
+        }
+      });
+    }
+    modal.addEventListener?.('click', event => {
+      for (const details of multiDropdowns) {
+        if (details.open && typeof details.contains === 'function' && !details.contains(event.target)) {
+          details.open = false;
+        }
+      }
+    });
+  }
+
+  const exportControl = modal.querySelector('[data-roster-export]');
+  if (exportControl) {
+    exportControl.addEventListener('click', () => {
+      const filters = readFilters();
+      const matched = matchedEntries(filters);
+      const csv = buildRosterCsv(matched, filters, courses.size);
+      const courseLabel = filters.courseIds.length === 0
+        ? '全部课程'
+        : filters.courseIds.length === 1
+          ? (courses.get(filters.courseIds[0]) || '筛选课程')
+          : `已选${filters.courseIds.length}门课程`;
+      triggerCsvDownload(csv, courseLabel, modal);
+    });
   }
 
   form.addEventListener('submit', event => { event.preventDefault(); update(); });
   form.addEventListener('input', update);
   form.addEventListener('change', update);
-  form.addEventListener('reset', () => { setTimeout(update, 0); });
+  form.addEventListener('reset', () => {
+    if (typeof form.querySelectorAll === 'function') {
+      for (const details of form.querySelectorAll('[data-roster-multi]')) {
+        details.open = false;
+      }
+    }
+    setTimeout(() => update(), 0);
+  });
 }

@@ -15,6 +15,120 @@ const normalizeExternalUrl = materialDownload.normalizeVillageExternalUrl ?? ((v
 });
 const splitExternalUrls = materialDownload.splitTextWithExternalUrls ?? ((text: string) => [{ type: "text" as const, value: text }]);
 const onExternalClick = materialDownload.handleVillageExternalLinkClick ?? (() => {});
+const parseBilibili = materialDownload.parseVillageBilibiliEmbed ?? (() => null);
+
+function formatFocusDuration(seconds: number) {
+  const total = Math.max(0, Math.floor(seconds || 0));
+  return total >= 3600 ? `${Math.floor(total / 3600)} 小时 ${Math.floor((total % 3600) / 60)} 分钟`
+    : total >= 60 ? `${Math.floor(total / 60)} 分 ${total % 60} 秒` : `${total} 秒`;
+}
+
+type InlineEpisode = { index: number; page: number; bvid: string; aid: string; cid: string; title: string };
+
+function VillageBilibiliPlayer({ name, embedUrl, videoLabel, bvid, aid, initialPage = 1, onOpened }: {
+  name: string;
+  embedUrl: string;
+  videoLabel: string;
+  bvid?: string;
+  aid?: string;
+  initialPage?: number;
+  onOpened?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+  const [focused, setFocused] = useState(true);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [episodes, setEpisodes] = useState<InlineEpisode[]>([]);
+  const [selectedIndex, setSelectedIndex] = useState(Math.max(1, initialPage));
+  const openedOnce = useRef(false);
+
+  useEffect(() => {
+    if (!open || typeof fetch !== "function") return;
+    const query = bvid ? `bvid=${encodeURIComponent(bvid)}` : aid ? `aid=${encodeURIComponent(aid)}` : "";
+    if (!query) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(`/api/learner/bilibili-episodes?${query}`, { credentials: "same-origin", cache: "no-store" });
+        if (!res || !res.ok || cancelled) return;
+        const payload = await res.json();
+        if (!cancelled && Array.isArray(payload?.episodes) && payload.episodes.length > 1) {
+          setEpisodes(payload.episodes as InlineEpisode[]);
+        }
+      } catch { /* Keep single episode fallback. */ }
+    })();
+    return () => { cancelled = true; };
+  }, [aid, bvid, open]);
+
+  useEffect(() => {
+    if (!open || typeof document === "undefined" || typeof window === "undefined" || typeof window.setInterval !== "function") return;
+    const timer = window.setInterval(() => {
+      const active = !document.hidden && (typeof document.hasFocus !== "function" || document.hasFocus());
+      setFocused(active);
+      if (active) setSeconds(prev => prev + 1);
+    }, 1000);
+    return () => {
+      if (typeof window.clearInterval === "function") window.clearInterval(timer);
+    };
+  }, [open]);
+
+  function toggleOpen() {
+    const next = !open;
+    setOpen(next);
+    if (next && !openedOnce.current) {
+      openedOnce.current = true;
+      onOpened?.();
+    }
+  }
+
+  const currentEp = episodes.length > 1 ? (episodes.find(ep => ep.index === selectedIndex) ?? episodes[0]) : null;
+  const activeSrc = currentEp
+    ? `https://player.bilibili.com/player.html?${currentEp.bvid ? `bvid=${encodeURIComponent(currentEp.bvid)}` : `aid=${encodeURIComponent(currentEp.aid)}`}${currentEp.cid ? `&cid=${encodeURIComponent(currentEp.cid)}` : ""}&page=${currentEp.page || 1}&high_quality=1&danmaku=0&autoplay=1`
+    : embedUrl;
+
+  return <div className="village-bilibili-embed">
+    <button type="button" className="module-cyan village-material-button" onClick={toggleOpen} aria-expanded={open}>
+      {open ? `收起内置视频：${name}` : `内置观看：${name}`} <span aria-hidden="true">{open ? "▴" : "▶"}</span>
+    </button>
+    {open && <div className="village-bilibili-panel">
+      <div className="village-bilibili-toolbar">
+        <span className="village-bilibili-status" data-active={focused}>
+          {focused ? "专注学习计时中" : "已切出学习窗口 · 计时暂停"}
+        </span>
+        <span className="village-bilibili-time">本次专注 <strong>{formatFocusDuration(seconds)}</strong></span>
+        <span className="village-bilibili-lock">锁定 {currentEp ? `P${currentEp.index}/${episodes.length}` : videoLabel}</span>
+        {episodes.length > 1 && currentEp && (
+          <select
+            className="village-bilibili-select"
+            aria-label="选择课程集数"
+            value={currentEp.index}
+            onChange={event => setSelectedIndex(Number(event.target.value))}
+          >
+            {episodes.map(ep => (
+              <option key={ep.index} value={ep.index}>{`P${ep.index} · ${ep.title}`}</option>
+            ))}
+          </select>
+        )}
+        <button type="button" className="module-secondary village-bilibili-reset" onClick={() => setReloadKey(v => v + 1)}>
+          重置视频
+        </button>
+      </div>
+      <div className="village-bilibili-stage">
+        <iframe
+          key={`${reloadKey}:${activeSrc}`}
+          className="village-bilibili-frame"
+          src={activeSrc}
+          title={`${name}（${videoLabel}）`}
+          sandbox="allow-scripts allow-same-origin"
+          allow="fullscreen; autoplay"
+          allowFullScreen
+          referrerPolicy="strict-origin-when-cross-origin"
+        />
+      </div>
+      <small className="village-bilibili-hint">内置受控学习框：已拦截跳往规定视频以外页面的操作；切出当前窗口自动暂停计时。</small>
+    </div>}
+  </div>;
+}
 
 function MaterialDownload({ taskId, index, name, onOpened }: { taskId: string; index: number; name: string; onOpened?: () => void }) {
   const host = useRef<HTMLDivElement>(null);
@@ -82,6 +196,7 @@ export function VillageTaskMaterials({ task, onOpenMaterial }: { task: VillageTa
     const externalUrl = material.type === "file" || material.type === "image"
       ? ""
       : normalizeExternalUrl(material.url) || normalizeExternalUrl(material.name);
+    const bilibiliEmbed = externalUrl ? parseBilibili(externalUrl) : null;
     const textParts = material.text ? splitExternalUrls(material.text) : [];
     const isRead = opened.includes(index);
     const markRead = () => onOpenMaterial?.(index);
@@ -93,16 +208,24 @@ export function VillageTaskMaterials({ task, onOpenMaterial }: { task: VillageTa
               <a className="module-cyan" href={material.url} download={material.name} onClick={markRead}>{material.name} ↓</a>
             </div>
           : <MaterialDownload taskId={task.id} index={index} name={material.name} onOpened={markRead} />
-        : externalUrl
-          ? <a className="module-cyan" href={externalUrl} target="_blank" rel="noopener noreferrer"
-              onClick={event => { markRead(); onExternalClick(event, externalUrl); }}>{material.name} ↗</a>
-          : <strong onClick={markRead}>{material.name}</strong>}
+        : bilibiliEmbed
+          ? <VillageBilibiliPlayer name={material.name || bilibiliEmbed.videoLabel} embedUrl={bilibiliEmbed.embedUrl} videoLabel={bilibiliEmbed.videoLabel} bvid={bilibiliEmbed.bvid} aid={bilibiliEmbed.aid} initialPage={bilibiliEmbed.page} onOpened={markRead} />
+          : externalUrl
+            ? <a className="module-cyan" href={externalUrl} target="_blank" rel="noopener noreferrer"
+                onClick={event => { markRead(); onExternalClick(event, externalUrl); }}>{material.name} ↗</a>
+            : <strong onClick={markRead}>{material.name}</strong>}
       {trackReading && <span className={`village-material-read-pill${isRead ? " is-read" : ""}`}>{isRead ? "已阅读" : "待阅读"}</span>}
-      {material.text && <p style={{ whiteSpace: "pre-wrap" }}>{textParts.map((part, partIndex) =>
-        part.type === "link" && part.href
-          ? <a key={partIndex} className="module-cyan" href={part.href} target="_blank" rel="noopener noreferrer"
-              onClick={event => { markRead(); onExternalClick(event, part.href); }}>{part.value}</a>
-          : part.value)}</p>}
+      {material.text && <p style={{ whiteSpace: "pre-wrap" }}>{textParts.map((part, partIndex) => {
+        if (part.type === "link" && part.href) {
+          const inlineBili = parseBilibili(part.href);
+          if (inlineBili) {
+            return <VillageBilibiliPlayer key={partIndex} name={inlineBili.videoLabel} embedUrl={inlineBili.embedUrl} videoLabel={inlineBili.videoLabel} bvid={inlineBili.bvid} aid={inlineBili.aid} initialPage={inlineBili.page} onOpened={markRead} />;
+          }
+          return <a key={partIndex} className="module-cyan" href={part.href} target="_blank" rel="noopener noreferrer"
+            onClick={event => { markRead(); onExternalClick(event, part.href); }}>{part.value}</a>;
+        }
+        return part.value;
+      })}</p>}
     </li>;
   })}</ul>;
 }

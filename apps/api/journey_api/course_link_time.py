@@ -40,17 +40,19 @@ def check_target(session, actor, cmd):
         if row.kind not in ("link", "share") or cmd.materialId != "link":
             fail("请选择有效的外链课程。")
         current_revision = row.revision
+        workspace_row = None
     else:
         from journey_api.course_learning import access
         from journey_api.course_workspace_routes import lookup
-        row = lookup(session, actor, cmd.scope, cmd.courseId, live=True)
-        access(session, actor, row)
+        workspace_row = lookup(session, actor, cmd.scope, cmd.courseId, live=True)
+        access(session, actor, workspace_row)
         if not any(m["id"] == cmd.materialId and m["kind"] in ("link", "document") and not m.get("assetId")
-                   for m in row.live["materials"]):
+                   for m in workspace_row.live["materials"]):
             fail("请选择有效的外链材料。")
-        current_revision = row.live["learningRevision"]
+        current_revision = workspace_row.live["learningRevision"]
     if current_revision != cmd.revision:
         fail("课程版本已更新，请重新打开学习材料。", 409)
+    return workspace_row
 
 
 def checkpoint(timer, at, *, stop):
@@ -71,7 +73,7 @@ def update_timer(cmd: LinkTimeCommand, request: Request, actor: Actor = Depends(
     # Serialize competing browsers, including two simultaneous first starts, before taking a timestamp.
     session.execute(select(User.id).where(User.id == actor.id, User.organization_id == actor.organization_id)
                     .with_for_update()).one()
-    check_target(session, actor, cmd)
+    workspace_row = check_target(session, actor, cmd)
     row = session.get(Timer, cmd.sessionId)
     owner = (actor.organization_id, actor.id, cmd.scope, cmd.courseId, cmd.revision, cmd.materialId)
     at = clock()
@@ -97,7 +99,21 @@ def update_timer(cmd: LinkTimeCommand, request: Request, actor: Actor = Depends(
     if cmd.scope != "legacy":
         query = query.where(Timer.revision == cmd.revision)
     total_ms = session.scalar(query)
-    result = {"active": row.active, "seconds": int(total_ms or 0) // 1000}
+    seconds = int(total_ms or 0) // 1000
+    if workspace_row is not None:
+        from copy import deepcopy
+        from journey_api.course_learning import settle, study_record
+        rec = study_record(session, actor, workspace_row)
+        st = deepcopy(rec.state)
+        link_sec = dict(st.get("linkSeconds") or {})
+        if link_sec.get(cmd.materialId, 0) != seconds:
+            link_sec[cmd.materialId] = seconds
+            st["linkSeconds"] = link_sec
+            if not st.get("updatedAt"):
+                st["updatedAt"] = at.isoformat()
+            rec.state = st
+            settle(session, actor, workspace_row, st)
+    result = {"active": row.active, "seconds": seconds}
     session.commit()
     return envelope(request, result)
 

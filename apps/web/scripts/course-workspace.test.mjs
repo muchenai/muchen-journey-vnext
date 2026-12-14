@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { createAcademyWorkspace } from '../public/review-native/academy-workspace.js';
 import {createCourseCompletions} from '../public/review-native/academy-course-completions.js';
 import { bindLearnerRoster, permissions, chapterReflections, courseDetail, learnerRoster, renderWorkspace } from '../public/review-native/academy-workspace-views.js';
+import { buildRosterCsv, normalizeRosterLearners } from '../public/review-native/learner-roster.js';
 import { createEditor, renderEditor } from '../public/review-native/academy-workspace-editor.js';
 import { courseIssues, materialControl } from '../public/review-native/academy-course-validation.js';
 import { renderVillagePublishType } from '../public/review-native/publish-content-type.js';
@@ -407,34 +408,47 @@ test('only academy super admins see the completion queue and its approval sends 
   assert.doesNotMatch(queue.render(),/学员甲/);
 });
 
-test('detailed learner roster renders directory fields, quiz scores, pass/fail statuses and filters live', () => {
+test('detailed learner roster supports multi-select courses and study stages, deduplicates rows without quiz content, and exports CSV', () => {
   const details = [
     {
-      id: 'u1', name: '李忠旭', accountName: 'lzx', employeeNo: 'MCE001', jobTitle: '算法工程师',
+      id: 'u1', name: '李忠旭', accountName: 'lzx', employeeNo: 'MCE001', feishuId: 'ou_001', jobTitle: '算法工程师',
       departments: ['开发部'], departmentPaths: ['研发中心 / 开发部'], avatar: '', accountType: 'feishu',
-      totalCourses: 1, completedCourses: 1, startedCourses: 1, totalStudySeconds: 900, totalEarnedXp: 20,
-      items: [{
-        courseId: 'c1', courseTitle: 'AI 导论', percent: 100, studyStage: 'completed', studySeconds: 900,
-        completedChapters: 1, chapterCount: 1, courseEarnedXp: 20, studyUpdatedAt: '2026-12-13T10:00:00Z',
-        workKey: 'ch:c1:ch1:q1', workKind: 'chapter', chapterTitle: '第一章', workTitle: '初步认识AI表单考试',
-        prompt: '完成表单测验', gradeStatus: 'passed', resultLabel: '及格', score: 95, correctCount: 19,
-        attemptCount: 1, answerText: '及格', answerLinks: [], answerFiles: [], feedback: '', submittedAt: '2026-12-13T10:05:00Z',
-      }],
+      totalCourses: 2, completedCourses: 1, startedCourses: 2, totalStudySeconds: 1200, totalEarnedXp: 20,
+      items: [
+        {
+          courseId: 'c1', courseTitle: 'AI 导论', percent: 100, studyStage: 'completed', studySeconds: 900,
+          completedChapters: 1, chapterCount: 1, courseEarnedXp: 20, studyUpdatedAt: '2026-12-13T10:00:00Z',
+          workKey: 'ch:c1:ch1:q1', workKind: 'chapter', chapterTitle: '第一章', workTitle: '初步认识AI表单考试',
+          prompt: '完成表单测验', gradeStatus: 'passed', resultLabel: '及格', score: 95, correctCount: 19,
+          attemptCount: 1, answerText: '及格', answerLinks: [], answerFiles: [], feedback: '', submittedAt: '2026-12-13T10:05:00Z',
+        },
+        {
+          courseId: 'c1', courseTitle: 'AI 导论', percent: 100, studyStage: 'completed', studySeconds: 900,
+          completedChapters: 1, chapterCount: 1, courseEarnedXp: 20, studyUpdatedAt: '2026-12-13T10:00:00Z',
+          workKey: 'ch:c1:ch1:q2', workKind: 'chapter', chapterTitle: '第一章', workTitle: '第二道作业题',
+          prompt: '简答题', gradeStatus: 'passed', resultLabel: '及格', score: 88, correctCount: null,
+          attemptCount: 1, answerText: '完成', answerLinks: [], answerFiles: [], feedback: '', submittedAt: '2026-12-13T10:06:00Z',
+        },
+        {
+          courseId: 'c3', courseTitle: '智能体开发', percent: 30, studyStage: 'pending_review', studySeconds: 300,
+          completedChapters: 1, chapterCount: 1, courseEarnedXp: 0, studyUpdatedAt: '2026-12-13T11:00:00Z',
+        },
+      ],
     },
     {
-      id: 'u2', name: '李鑫波', accountName: '李鑫波', employeeNo: 'MCE002', jobTitle: '测试工程师',
+      id: 'u2', name: '李鑫波', accountName: '李鑫波', employeeNo: 'MCE002', feishuId: 'ou_002', jobTitle: '测试工程师',
       departments: ['测试部'], departmentPaths: ['研发中心 / 测试部'], avatar: '', accountType: 'feishu',
       totalCourses: 1, completedCourses: 0, startedCourses: 1, totalStudySeconds: 300, totalEarnedXp: 0,
       items: [{
-        courseId: 'c1', courseTitle: 'AI 导论', percent: 50, studyStage: 'learning', studySeconds: 300,
+        courseId: 'c2', courseTitle: '大模型实战', percent: 50, studyStage: 'learning', studySeconds: 300,
         completedChapters: 0, chapterCount: 1, courseEarnedXp: 0, studyUpdatedAt: '2026-12-13T09:00:00Z',
-        workKey: 'ch:c1:ch1:q1', workKind: 'chapter', chapterTitle: '第一章', workTitle: '初步认识AI表单考试',
+        workKey: 'ch:c2:ch1:q1', workKind: 'chapter', chapterTitle: '第一章', workTitle: '初步认识AI表单考试',
         prompt: '完成表单测验', gradeStatus: 'failed', resultLabel: '不及格', score: 52, correctCount: 10,
         attemptCount: 2, answerText: '不及格', answerLinks: [], answerFiles: [], feedback: '请重做', submittedAt: '2026-12-13T09:10:00Z',
       }],
     },
     {
-      id: 'u3', name: '试点新人', accountName: '试点新人', employeeNo: '', jobTitle: '',
+      id: 'u3', name: '试点新人', accountName: '试点新人', employeeNo: '', feishuId: '', jobTitle: '',
       departments: [], departmentPaths: [], avatar: '', accountType: 'trial',
       totalCourses: 1, completedCourses: 0, startedCourses: 0, totalStudySeconds: 0, totalEarnedXp: 0,
       items: [{
@@ -449,44 +463,113 @@ test('detailed learner roster renders directory fields, quiz scores, pass/fail s
   const data = { ...catalog, learners: details.map(d => ({ id: d.id, name: d.name })), learnerRosterDetails: details };
   const html = learnerRoster(data);
   assert.doesNotMatch(html, /<button/);
-  assert.match(html, /MCE001[\s\S]*初步认识AI表单考试[\s\S]*95 分[\s\S]*答对 19 题[\s\S]*及格/);
-  assert.match(html, /MCE002[\s\S]*52 分[\s\S]*不及格/);
-  assert.match(html, /试点新人[\s\S]*未作答/);
+  assert.doesNotMatch(html, /做题内容|初步认识AI表单考试|第二道作业题|分数区间|及格情况|关键词搜索|95 分|52 分/);
+  assert.deepEqual([...html.matchAll(/data-roster-multi="([^"]+)"/g)].map(m => m[1]), ['courseId', 'studyStage']);
+  assert.deepEqual([...html.matchAll(/<select name="([^"]+)"/g)].map(m => m[1]), ['xpFilter', 'viewMode']);
+  assert.match(html, /导出学员名单/);
+  assert.equal((html.match(/AI 导论<\/strong>/g) || []).length, 2);
+  assert.match(html, /MCE001[\s\S]*ou_001[\s\S]*研发中心 \/ 开发部[\s\S]*AI 导论[\s\S]*已完课[\s\S]*已获 20 XP/);
+  assert.match(html, /MCE002[\s\S]*ou_002[\s\S]*大模型实战[\s\S]*学习中/);
+  assert.match(html, /试点新人[\s\S]*未学习/);
 
-  const values = { q: '', viewMode: 'detail', grade: 'all', scoreBand: 'all', workTitle: 'all', courseId: 'all',
-    department: 'all', jobTitle: 'all', studyStage: 'all', accountFilter: 'all', xpFilter: 'all', sortBy: 'default' };
+  const makeBox = (name, value, checked = false, allGroup = null) => ({
+    name,
+    value,
+    checked,
+    getAttribute: attr => (attr === 'data-multi-all' ? allGroup : null),
+  });
+  const courseAllBox = makeBox('', '', true, 'courseId');
+  const courseBoxes = [makeBox('courseId', 'c1'), makeBox('courseId', 'c2'), makeBox('courseId', 'c3')];
+  const stageAllBox = makeBox('', '', true, 'studyStage');
+  const stageBoxes = [
+    makeBox('studyStage', 'completed'),
+    makeBox('studyStage', 'pending_review'),
+    makeBox('studyStage', 'learning'),
+    makeBox('studyStage', 'not_started'),
+  ];
+  const courseLabelNode = { textContent: '全部课程', title: '全部课程' };
+  const stageLabelNode = { textContent: '全部学习状态', title: '全部学习状态' };
+  const values = { xpFilter: 'all', viewMode: 'detail' };
   const listeners = {};
+  let exportClick = null;
   const statsNode = { innerHTML: '' }, resultsNode = { innerHTML: '' }, classes = new Set();
+  const exportBtn = { addEventListener: (ev, fn) => { if (ev === 'click') exportClick = fn; } };
   const form = {
     elements: { namedItem: k => (k in values ? { get value() { return values[k]; } } : null) },
+    querySelector: sel => sel === '[data-multi-all="courseId"]' ? courseAllBox
+      : sel === '[data-multi-all="studyStage"]' ? stageAllBox
+      : sel === '[data-multi-label="courseId"]' ? courseLabelNode
+      : sel === '[data-multi-label="studyStage"]' ? stageLabelNode
+      : null,
+    querySelectorAll: sel => sel === 'input[name="courseId"]' ? courseBoxes
+      : sel === 'input[name="studyStage"]' ? stageBoxes
+      : [],
     addEventListener: (ev, fn) => { listeners[ev] = fn; },
   };
   const modal = {
     classList: { add: c => classes.add(c) },
-    querySelector: sel => sel === '[data-roster-filters]' ? form : sel === '[data-roster-stats]' ? statsNode : sel === '[data-roster-results]' ? resultsNode : null,
+    querySelector: sel => sel === '[data-roster-filters]' ? form
+      : sel === '[data-roster-stats]' ? statsNode
+      : sel === '[data-roster-results]' ? resultsNode
+      : sel === '[data-roster-export]' ? exportBtn
+      : null,
   };
   bindLearnerRoster(modal, data);
   assert.ok(classes.has('aw-roster-modal'));
+  assert.equal(typeof exportClick, 'function');
 
-  values.grade = 'failed';
-  listeners.change();
-  assert.match(resultsNode.innerHTML, /李鑫波/);
-  assert.doesNotMatch(resultsNode.innerHTML, /李忠旭|试点新人/);
+  // Multi-select 2 courses (c1 + c2) and 2 study stages (completed + learning)
+  courseBoxes[0].checked = true;
+  listeners.change({ target: courseBoxes[0] });
+  courseBoxes[1].checked = true;
+  listeners.change({ target: courseBoxes[1] });
+  stageBoxes[0].checked = true;
+  listeners.change({ target: stageBoxes[0] });
+  stageBoxes[2].checked = true;
+  listeners.change({ target: stageBoxes[2] });
 
-  values.grade = 'all';
-  values.scoreBand = '90_plus';
-  listeners.change();
+  assert.equal(courseAllBox.checked, false);
+  assert.equal(stageAllBox.checked, false);
+  assert.equal(courseLabelNode.textContent, 'AI 导论、大模型实战');
+  assert.equal(stageLabelNode.textContent, '已完课、学习中');
+  assert.match(resultsNode.innerHTML, /李忠旭[\s\S]*AI 导论/);
+  assert.match(resultsNode.innerHTML, /李鑫波[\s\S]*大模型实战/);
+  assert.doesNotMatch(resultsNode.innerHTML, /智能体开发|试点新人/);
+
+  // Clicking "全部课程" resets course selection while keeping multi-selected study stages
+  listeners.change({ target: courseAllBox });
+  assert.equal(courseAllBox.checked, true);
+  assert.ok(courseBoxes.every(b => !b.checked));
+  assert.equal(courseLabelNode.textContent, '全部课程');
+
+  // Reset stages too, then test xpFilter and summary mode
+  listeners.change({ target: stageAllBox });
+  assert.equal(stageLabelNode.textContent, '全部学习状态');
+
+  values.xpFilter = 'earned';
+  listeners.change({});
   assert.match(resultsNode.innerHTML, /李忠旭/);
   assert.doesNotMatch(resultsNode.innerHTML, /李鑫波|试点新人/);
 
-  values.scoreBand = 'all';
-  values.q = 'MCE002';
-  listeners.input();
-  assert.match(resultsNode.innerHTML, /李鑫波/);
-  assert.doesNotMatch(resultsNode.innerHTML, /李忠旭/);
-
-  values.q = '';
+  values.xpFilter = 'all';
   values.viewMode = 'summary';
-  listeners.change();
-  assert.match(resultsNode.innerHTML, /1 \/ 1 门已完课[\s\S]*均分 95/);
+  listeners.change({});
+  assert.match(resultsNode.innerHTML, /已完课 1/);
+  assert.doesNotMatch(resultsNode.innerHTML, /均分/);
+
+  const normalized = normalizeRosterLearners(data);
+  const multiCourseEntries = [
+    { learner: normalized[0], courseId: 'c1', courseTitle: 'AI 导论', studyStage: 'completed', percent: 100 },
+    { learner: normalized[1], courseId: 'c2', courseTitle: '大模型实战', studyStage: 'learning', percent: 50 },
+  ];
+  const csvMulti = buildRosterCsv(multiCourseEntries, { courseIds: ['c1', 'c2'], studyStages: ['completed', 'learning'], xpFilter: 'all', viewMode: 'detail' }, 3);
+  assert.ok(csvMulti.startsWith('\uFEFF'));
+  assert.equal(
+    csvMulti.slice(1),
+    [
+      '"姓名","员工编号","飞书号","部门","课程学习状态"',
+      '"李忠旭","MCE001","ou_001","研发中心 / 开发部","AI 导论（已完课）"',
+      '"李鑫波","MCE002","ou_002","研发中心 / 测试部","大模型实战（学习中）"',
+    ].join('\r\n'),
+  );
 });

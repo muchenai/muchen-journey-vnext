@@ -103,6 +103,14 @@ function assessmentFields(chapter) {
     </details>`;
 }
 
+function formatRequiredMinutesValue(chapter) {
+  if (typeof chapter.requiredMinutesInput === 'string') return chapter.requiredMinutesInput;
+  if (Number(chapter.requiredSeconds) > 0) {
+    return String(Math.round((Number(chapter.requiredSeconds) / 60) * 100) / 100);
+  }
+  return '';
+}
+
 function removableChapter(chapter) {
   return !chapter.sections.some(section => section.materialIds.length) && !chapterAssignments(chapter).length;
 }
@@ -135,12 +143,18 @@ function renderChapter(chapter, index, chapters, selectedChapter, selectedSectio
     <div class="series-chapter-head"><span class="series-index">${number}</span>
     ${active ? `<label class="series-title-field"><input class="series-title-input" name="chapterTitle" maxlength="150" value="${e(chapter.title)}" aria-label="章节名称"></label>` :
       `<button type="button" class="series-title" data-series-action="select-chapter" aria-label="编辑章节 ${e(chapter.title)}">${e(chapter.title || '未命名章节')}</button>`}
-    <span class="series-count">${count} 个任务</span>
+    <span class="series-count">${count} 个任务${chapter.requiredSeconds > 0 ? ` · 需学满 ${e(String(Math.round((chapter.requiredSeconds / 60) * 100) / 100))} 分钟` : ''}</span>
     <span class="series-chapter-actions">${moveButtons('chapter', index, chapters.length, number)}
     <button type="button" class="series-add-video" data-series-action="add-video">添加学习任务</button></span></div>
     <div class="series-chapter-body">${sections}
       ${active ? `<div class="series-chapter-tools">${!isChapterSection(chapter, selectedSection) ? '<button type="button" class="series-text" data-series-action="select-direct">编辑章内材料</button>' : ''}<button type="button" class="series-text" data-series-action="add-section">添加小节</button>
         ${chapters.length > 1 && removableChapter(chapter) ? '<button type="button" class="series-text" data-series-action="remove-chapter">删除空章节</button>' : ''}
+      </div>
+      <div class="aw-required-duration">
+        <label class="ac-field aw-required-duration-field">
+          <span>要求学习时长（分钟，达到该时长才可去做任务）</span>
+          <input type="number" name="chapterRequiredMinutes" min="0" max="60000" step="any" placeholder="留空或填 0 表示不限制时长（例如填 30 表示须学满 30 分钟后解锁任务）" value="${e(formatRequiredMinutesValue(chapter))}">
+        </label>
       </div>${assessmentFields(chapter)}` : ''}</div></article>`;
 }
 
@@ -158,6 +172,22 @@ export function captureStructure(editor, form) {
   const chapter = currentChapter(editor), fields = form.elements;
   chapter.title = fields.chapterTitle.value;
   if (fields.sectionTitle) currentSection(editor).title = fields.sectionTitle.value;
+  if (fields.chapterRequiredMinutes) {
+    const raw = String(fields.chapterRequiredMinutes.value ?? '').trim();
+    chapter.requiredMinutesInput = raw;
+    if (raw === '') {
+      delete chapter.requiredSeconds;
+    } else {
+      const mins = Number(raw);
+      if (Number.isFinite(mins) && mins === 0) {
+        delete chapter.requiredSeconds;
+      } else if (Number.isFinite(mins) && mins > 0 && mins <= 60000) {
+        chapter.requiredSeconds = Math.max(1, Math.round(mins * 60));
+      } else {
+        chapter.requiredSeconds = -1;
+      }
+    }
+  }
   for (const field of form.querySelectorAll('[data-assessment]')) {
     const task = chapter.assessments.find(item => item.id === field.dataset.assessment);
     if (!task) continue;
