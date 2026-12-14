@@ -193,10 +193,14 @@ def enforce_auth_limit(
     secret: str,
     limit: int,
     message: str,
+    phone: str | None = None,
 ) -> None:
     now = utc_now()
     window_started = now.replace(minute=(now.minute // 5) * 5, second=0, microsecond=0)
-    subject_hash = credential_hash(secret, "rate-limit-client", client_address(request))
+    subject_hash = (
+        credential_hash(secret, "rate-limit-phone", phone)
+        if phone is not None else credential_hash(secret, "rate-limit-client", client_address(request))
+    )
     statement = (
         insert(AuthRateLimit)
         .values(

@@ -9,6 +9,10 @@ import ts from 'typescript';
 const code = ts.transpileModule(readFileSync(new URL('../src/app/project29/ExplorationTreasureExperience.tsx', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
+const graduationModule = { exports: {} };
+vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/app/project29/ExplorationGraduationTaskCard.tsx', import.meta.url), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+}).outputText, { module: graduationModule, exports: graduationModule.exports, require: name => name === 'react/jsx-runtime' ? jsxRuntime : {} });
 const catalog = [
   { id: 'compass', name: '晨光罗盘', subtitle: '方向，由你发现', description: '让每一步探索，都有自己的方向。', color: 'cyan' },
   { id: 'crystal', name: '共鸣晶石', subtitle: '让理解产生共鸣', description: '连接你的理解与组织的价值。', color: 'violet' },
@@ -47,12 +51,39 @@ function harness(initial = {}, { reduced = true } = {}) {
   const h = hooks(); let timer;
   const calls = []; const loadedModule = { exports: {} };
   vm.runInNewContext(code, { module: loadedModule, exports: loadedModule.exports,
-    require: name => ({ react: h.react, 'react/jsx-runtime': jsxRuntime, '@/lib/exploration-treasures': { TREASURE_CATALOG: catalog } })[name] ?? {},
+    require: name => ({ react: h.react, 'react/jsx-runtime': jsxRuntime, './ExplorationGraduationTaskCard': graduationModule.exports, '@/lib/exploration-treasures': { TREASURE_CATALOG: catalog } })[name] ?? {},
     window: { matchMedia: () => ({ matches: reduced }), setTimeout: callback => { timer = callback; return 1; }, clearTimeout() { timer = undefined; } },
   });
   const props = { treasures: state(), collectionOpen: true, canReveal: true, busy: false, onCollectionClose() { calls.push('close-collection'); }, onAcknowledge: async id => { calls.push(id); return true; }, ...initial };
   return { ...h, calls, props, render(patch = {}) { Object.assign(props, patch); return h.render(() => loadedModule.exports.ExplorationTreasureExperience(props)); }, fireTimer() { const callback = timer; timer = undefined; callback?.(); } };
 }
+
+test('opening the treasure collection directly cannot bypass the daily graduation window', async () => {
+  let unlocked = 0;
+  const h = harness({ onUnlockGraduation: async () => { unlocked++; return true; } });
+  const render = (status, timeOpen) => h.render({ treasures: { ...state(), graduation: { status, code: 'TEST-CODE', timeOpen } } });
+  for (const status of ['AVAILABLE', 'READY']) {
+    const before = render(status, false);
+    const button = byClass(before, 'treasure-graduation-unlock');
+    assert.equal(button.props.disabled, true);
+    button.props.onClick();
+    assert.equal(unlocked, 0);
+    const html = renderToStaticMarkup(before);
+    assert.doesNotMatch(html, /TEST-CODE|复制毕业码/);
+    assert.match(html, /14:00 开放领取/);
+    assert.match(html, /14:10前扫码进群/);
+  }
+  assert.equal(byClass(render('LOCKED', true), 'treasure-graduation-unlock').props.disabled, true);
+  const button = byClass(render('AVAILABLE', true), 'treasure-graduation-unlock');
+  assert.equal(button.props.disabled, false);
+  button.props.onClick();
+  await settle();
+  assert.equal(unlocked, 1);
+  const after = renderToStaticMarkup(render('READY', true));
+  assert.match(after, /TEST-CODE/);
+  assert.match(after, /复制毕业码/);
+  assert.match(after, /逾期视为放弃培训/);
+});
 
 test('collection presents four distinct empty slots and explains the exact task and cap rules', () => {
   const h = harness(), tree = h.render(), html = renderToStaticMarkup(tree);

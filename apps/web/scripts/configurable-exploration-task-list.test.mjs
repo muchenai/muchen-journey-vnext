@@ -74,7 +74,7 @@ test('graduation remains the final card for any catalog size and never inflates 
 test('graduation progress counts the currently published tasks while retaining older cards for review', () => {
   const tasks = [task('published', 1, 'completed'), task('archived', 2, 'pending')];
   const treasures = { items: [], pendingDrops: [], count: 0, total: 4,
-    graduation: { status: 'AVAILABLE', completedTasks: 1, totalTasks: 1, code: null } };
+    graduation: { status: 'AVAILABLE', timeOpen: true, completedTasks: 1, totalTasks: 1, code: null } };
   const html = render({ tasks, treasures });
   assert.match(html, /data-task-id="archived"/);
   assert.match(html, /aria-valuemax="1" aria-valuenow="1"/);

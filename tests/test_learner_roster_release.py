@@ -42,7 +42,7 @@ def fixture():
 
 def construct(values):
     manifest, receipt, prepared, files = values
-    base = release.ROOT / "releases" / (roster.BASE + "-archive-reset")
+    base = release.ROOT / "releases" / (roster.BASE + "-learner-roster")
     def read(path):
         if path.name == "activation-receipt.json":
             return json.dumps(receipt).encode()
@@ -55,6 +55,8 @@ def construct(values):
 
 
 def test_release_preserves_schema_and_all_non_grade_settings():
+    assert reclaim.KEEP_CHAIN[:2] == (roster.BASE, roster.PRIOR)
+    assert reclaim.EXPECTED_RELEASE == roster.BASE
     app = construct(fixture())
     assert app.source_schema == app.target_schema and not app.new_tables and not app.seeds_curriculum
     assert app.api_env_overrides == {}

@@ -1,3 +1,4 @@
+import secrets
 import uuid
 from datetime import timedelta
 
@@ -26,6 +27,60 @@ def allow_resend(phone):
 def request_code(client, phone, purpose):
     allow_resend(phone)
     return client.post("/api/v1/auth/phone/request-code", json={"phone": phone, "purpose": purpose})
+
+
+def test_cohort_can_register_and_log_in_behind_one_web_proxy(password_provider):
+    proxy = f"web-{uuid.uuid4().hex}"
+    prefix = f"139{secrets.randbelow(10**6):06d}"
+    for index in range(12):
+        client = client_for(proxy)
+        credentials = {"phone": f"{prefix}{index:02d}", "password": "test1234"}
+        assert_ok(client.post("/api/v1/auth/phone/request-code", json={
+            "phone": credentials["phone"], "purpose": "register",
+        }))
+        assert assert_ok(client.post("/api/v1/auth/password/register", json={
+            **credentials, "code": "123456",
+        }))["is_new_user"]
+        assert_ok(client_for(proxy).post("/api/v1/auth/password/login", json=credentials))
+
+
+def test_sms_limit_preserves_cooldown_and_bulk_guard(password_provider, monkeypatch):
+    now = utc_now()
+    monkeypatch.setattr("journey_api.identity.utc_now", lambda: now)
+    monkeypatch.setattr("journey_api.phone_auth_routes.PHONE_SOURCE_LIMIT", 11)
+    proxy = client_for(f"web-{uuid.uuid4().hex}")
+    phone = f"139{secrets.randbelow(10**7):07d}"
+
+    def send(number):
+        return proxy.post("/api/v1/auth/phone/request-code", json={"phone": number, "purpose": "register"})
+
+    assert_ok(send(phone + "0"))
+    for _ in range(9):
+        assert send("+86 " + phone + "0").json()["error"]["code"] == "PHONE_OTP_COOLDOWN"
+    limited = send(phone + "0")
+    assert limited.status_code == 429 and limited.json()["error"]["code"] == "RATE_LIMITED"
+    # Per-number denials do not debit the remaining bulk allowance.
+    assert_ok(send(phone + "1"))
+    bulk = send(phone + "2")
+    assert bulk.status_code == 429 and bulk.json()["error"]["code"] == "RATE_LIMITED"
+    now += timedelta(minutes=5)
+    assert_ok(send(phone + "2"))
+
+
+@pytest.mark.parametrize("operation,expected", [("login", 401), ("register", 410), ("reset", 410)])
+def test_password_attempts_follow_normalized_phone_across_sources(password_provider, monkeypatch, operation, expected):
+    now = utc_now()
+    monkeypatch.setattr("journey_api.identity.utc_now", lambda: now)
+    phone = f"139{secrets.randbelow(10**8):08d}"
+    for index in range(11):
+        client = client_for(f"browser-{uuid.uuid4().hex}")
+        formatted = f"+86 {phone[:3]}-{phone[3:]}" if index % 2 else phone
+        payload = {"phone": formatted, "password": "test1234"}
+        if operation != "login":
+            payload["code"] = "000000"
+        response = client.post(f"/api/v1/auth/password/{operation}", json=payload)
+        assert response.status_code == (expected if index < 10 else 429)
+    assert response.json()["error"]["code"] == "RATE_LIMITED"
 
 
 def test_login_does_not_register_without_phone_verification(password_provider):

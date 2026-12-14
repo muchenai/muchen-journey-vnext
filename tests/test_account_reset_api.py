@@ -96,7 +96,7 @@ def test_account_search_and_confirmation_are_scoped_to_login_and_organization(ad
 
 @pytest.mark.parametrize("reset_phone,reset_company", [(True, False), (True, True), (False, False)])
 def test_phone_graduation_then_corporate_reset_uses_current_learning_record(
-        password_provider, admin_setup, reset_phone, reset_company):
+        password_provider, admin_setup, reset_phone, reset_company, graduation_clock):
     admin, headers, *_ = admin_setup
     phone, _ = register("phone-learning-reset")
     phone_id = assert_ok(phone.get("/api/v1/session"))["user_id"]

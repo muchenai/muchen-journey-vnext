@@ -96,6 +96,10 @@ export function ExplorationTaskList({ tasks, identity, loading = false, error = 
     ?? ordered.find(({ task }) => task.status === "pending")
     ?? ordered.find(({ task }) => task.status === "completed");
   const allComplete = total > 0 && completed === total;
+  const graduation = treasures?.graduation;
+  const completedMessage = graduation?.status === "MIGRATED" ? "你已完成当前全部探索任务，学习记录已迁移至公司飞书账号。"
+    : graduation?.status === "NOT_REQUIRED" ? "你已完成当前全部探索任务。公司飞书账号无需领取毕业码。"
+    : "你已完成当前全部探索任务。毕业码每天北京时间 14:00 开放领取。";
   const openCurrent = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
     if (current) onOpenTask(current.task.id);
@@ -106,7 +110,7 @@ export function ExplorationTaskList({ tasks, identity, loading = false, error = 
     <aside className="eotl-next" aria-label="当前学习进度">
       <p className="eotl-greeting">你好，{identity || "新同学"} · 你的成长航线</p>
       <h1><span>{allComplete ? "这一程" : "下一站"}</span><strong>{loading && !ordered.length ? "准备中" : allComplete ? "已完成" : current ? `任务 ${numberLabel(current.order)}` : "等待启程"}</strong></h1>
-      <p className="eotl-description">{allComplete ? "你已完成当前全部探索任务。可在最后一张卡片查看毕业码解锁状态。" : "打开材料开始学习，按任务要求提交成果。当前已发布的探索营任务全部显示「已完成」后，即可解锁毕业码。"}</p>
+      <p className="eotl-description">{allComplete ? completedMessage : "打开材料开始学习，按任务要求提交成果。完成所有已发布任务后，每天北京时间 14:00 起可领取毕业码。"}</p>
       <button type="button" className="eotl-continue" disabled={!current || loading} onClick={openCurrent}>
         {allComplete ? "回看学习成果" : current?.task.status === "pending" ? "查看当前提交" : current && needsExplorationClaim(current.task) ? "开始当前任务" : "继续当前任务"}<span aria-hidden="true">→</span>
       </button>

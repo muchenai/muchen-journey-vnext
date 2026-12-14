@@ -1,7 +1,8 @@
 import type { TaskReviewFeedback } from "./review-feedback";
+import type { GraduationWindow } from "@/lib/exploration-treasures";
 
 export type ProjectExperienceData = {
- completionCode?: {
+ completionCode?: GraduationWindow & {
   status: "LOCKED" | "READY" | "MIGRATED" | "NOT_REQUIRED";
   code: string | null;
   completed?: number;

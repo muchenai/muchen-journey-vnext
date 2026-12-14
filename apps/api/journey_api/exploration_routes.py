@@ -14,8 +14,8 @@ from journey_api.config import get_settings
 from journey_api.db import get_db
 from journey_api.errors import ApiError
 from journey_api.exploration_models import ExplorationMaterial, ExplorationSelfCheck, ExplorationWork
-from journey_api.exploration_service import (MAX_MATERIAL_BYTES, catalog, claim, completion_mode, context, material_metadata,
-    effective_catalog_positions, lock_catalog, progress_for, task_files, task_view,
+from journey_api.exploration_service import (GRADUATION_TIME_NOTICE, MAX_MATERIAL_BYTES, catalog, claim, completion_mode, context, material_metadata,
+    effective_catalog_positions, graduation_time_window, lock_catalog, progress_for, task_files, task_view,
     treasure_view, unlocked_task_ids, unlock_graduation)
 from journey_api.idempotency import find_replay, store_result
 from journey_api.models import Assignment, AssignmentStatus, Enrollment, EnrollmentStatus, Review, ReviewStatus, Role, User
@@ -126,6 +126,9 @@ def write_exploration(body: ExplorationCommand, request: Request,
         raise ApiError(410, "SELF_CHECK_REMOVED", "此任务已改为提交任务成果，请刷新后提交。")
     if body.command == "unlockGraduation":
         lock_catalog(session, actor)
+        # Yesterday's successful request key cannot bypass today's opening time.
+        if not graduation_time_window()["timeOpen"]:
+            raise ApiError(409, "GRADUATION_LOCKED", GRADUATION_TIME_NOTICE)
     key = body.key or body.idempotencyKey or idempotency_key
     if not key:
         raise ApiError(400, "INVALID_REQUEST", "请提供本次操作的请求标识。")

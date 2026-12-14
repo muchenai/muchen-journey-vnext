@@ -9,6 +9,19 @@ _write_lock = Lock()
 
 
 @pytest.fixture
+def graduation_clock(monkeypatch):
+    """Freeze only the daily graduation window, without changing login or code expiry."""
+    from journey_api import exploration_service
+
+    def set_utc(timestamp):
+        instant = datetime.fromisoformat(timestamp).astimezone(UTC)
+        monkeypatch.setattr(exploration_service, "utc_now", lambda: instant)
+
+    set_utc("2026-12-13T06:00:00Z")  # 14:00 in Beijing
+    return set_utc
+
+
+@pytest.fixture
 def system_task_reviewer():
     """Legacy system-authored workflow tests explicitly use a super administrator.
 

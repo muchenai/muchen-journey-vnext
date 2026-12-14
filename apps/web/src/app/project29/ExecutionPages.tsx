@@ -1,6 +1,9 @@
 import { useJourney, useTaskStatus } from "./journey-context";
 import { explorationLinks } from "@/app/project-ui/exploration-links";
 import { useState, type ReactNode } from 'react';
+import { useRouter } from "next/navigation";
+import { useGraduationWindow } from "./useGraduationWindow";
+import { GraduationInvitation } from "./ExplorationGraduationTaskCard";
 
 const taskDefinitions = [
   {
@@ -155,6 +158,12 @@ export function TaskCards() {
   const { experience } = useJourney();
   const [copied,setCopied] = useState(false);
   const completionCode = experience?.completionCode;
+  const router = useRouter();
+  const timeOpen = useGraduationWindow(completionCode, router.refresh);
+  const ready = timeOpen && completionCode?.status === "READY" && !!completionCode.code;
+  const migrated = completionCode?.status === "MIGRATED";
+  const formal = completionCode?.status === "NOT_REQUIRED";
+  const remaining = Math.max(0, (completionCode?.total ?? executionTasks.length) - (completionCode?.completed ?? 0));
   return <div className="journey-task-grid">
     {executionTasks.map((task, index) => {
       const status = taskStatus(index);
@@ -172,19 +181,22 @@ export function TaskCards() {
         </span>
       </button>;
     })}
-    <button type="button" className={`journey-task-card journey-completion-card journey-task-${completionCode?.status === "READY" ? "completed" : completionCode?.status === "MIGRATED" || completionCode?.status === "NOT_REQUIRED" ? "completed" : "locked"}`}
+    <button type="button" disabled={!ready} className={`journey-task-card journey-completion-card journey-task-${ready || migrated || formal ? "completed" : "locked"}`}
       onClick={async () => {
-        if (!completionCode?.code) return;
+        if (!ready || !completionCode.code) return;
         await navigator.clipboard.writeText(completionCode.code);
         setCopied(true);
         window.setTimeout(() => setCopied(false), 1800);
       }}>
       <span className="journey-task-icon"><img src="/assets/project29/d6a61.webp" alt="" /></span>
-      <span className="journey-task-status">{completionCode?.status === "READY" ? "已生成" : completionCode?.status === "MIGRATED" ? "已迁移" : completionCode?.status === "NOT_REQUIRED" ? "无需迁移" : "未解锁"}</span>
+      <span className="journey-task-status">{ready ? "已生成" : migrated ? "已迁移" : formal ? "无需迁移" : !timeOpen ? "未开放" : "未解锁"}</span>
       <span className="journey-task-number">09</span>
-      <span className="journey-task-title">探索营毕业码</span>
-      <span className="journey-task-description">{completionCode?.status === "READY" ? `你的专属毕业码：${completionCode.code}` : completionCode?.status === "MIGRATED" ? "历史数据已迁移至公司飞书账号。" : completionCode?.status === "NOT_REQUIRED" ? "当前为公司飞书账号，无需使用毕业码。" : `完成全部探索营任务后生成。还需完成 ${Math.max(0, (completionCode?.total ?? executionTasks.length) - (completionCode?.completed ?? 0))} 项任务。`}</span>
-      <span className="journey-task-footer"><span>每人一码，仅限本人使用</span><strong>{completionCode?.status === "READY" ? copied ? "已复制" : "复制毕业码 →" : completionCode?.status === "MIGRATED" ? "迁移完成" : completionCode?.status === "NOT_REQUIRED" ? "正式账号" : "完成后解锁"}</strong></span>
+      <span className="journey-task-title">探索营毕业码{ready && <code className="exploration-graduation-task-code">{completionCode.code}</code>}</span>
+      <span className="journey-task-description">{migrated ? "历史数据已迁移至公司飞书账号。" : formal ? "当前为公司飞书账号，无需使用毕业码。" : <GraduationInvitation />}</span>
+      <span className="journey-task-footer">
+        <span>{ready || formal || migrated ? "每人一码，仅限本人使用" : remaining ? `还需完成 ${remaining} 项任务` : "请前往探索营任务列表"}</span>
+        <strong>{ready ? copied ? "已复制" : "复制毕业码 →" : migrated ? "迁移完成" : formal ? "正式账号" : !timeOpen ? "14:00 开放领取" : "未解锁"}</strong>
+      </span>
     </button>
   </div>;
 }

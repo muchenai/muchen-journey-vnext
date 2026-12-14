@@ -86,7 +86,7 @@ const renderGraduation = graduation => renderToStaticMarkup(React.createElement(
 }));
 
 test('existing ready and migrated graduation codes retain their real account states', () => {
-  const ready = renderGraduation({ status: 'READY', code: 'REAL-GRADUATION', unlockedAt: '2026-11-17T00:00:00Z' });
+  const ready = renderGraduation({ status: 'READY', timeOpen: true, code: 'REAL-GRADUATION', unlockedAt: '2026-11-17T00:00:00Z' });
   assert.match(ready, /data-graduation-status="READY"/);
   assert.match(ready, /REAL-GRADUATION/);
   assert.match(ready, /查看毕业码/);
@@ -99,17 +99,34 @@ test('existing ready and migrated graduation codes retain their real account sta
 });
 
 test('server-confirmed graduation is available without imposing a separate treasure count gate', () => {
-  const html = renderGraduation({ status: 'AVAILABLE', code: null, unlockedAt: null });
+  const html = renderGraduation({ status: 'AVAILABLE', timeOpen: true, code: null, unlockedAt: null });
   assert.match(html, /data-graduation-status="AVAILABLE"/);
   assert.match(html, /全部任务均已完成，可以解锁毕业码/);
   assert.doesNotMatch(html, /结业测试已通过|四件宝藏已集齐/);
 });
 
 test('locked graduation explains its server reason and does not invent a code', () => {
-  const html = renderGraduation({ status: 'LOCKED', code: null, unlockedAt: null, blockReason: '还有测试等待审核通过。' });
+  const html = renderGraduation({ status: 'LOCKED', timeOpen: true, code: null, unlockedAt: null, blockReason: '还有测试等待审核通过。' });
   assert.match(html, /还有测试等待审核通过/);
   assert.match(html, /data-graduation-status="LOCKED"/);
   assert.doesNotMatch(html, /exploration-graduation-task-code/);
+});
+
+test('graduation card requires an open server window and keeps the invitation readable while disabled', () => {
+  let opened = 0;
+  for (const timeOpen of [false, undefined, true]) {
+    const graduation = { status: 'READY', timeOpen, completedTasks: 6, totalTasks: 6, code: 'MJ-11112222' };
+    const card = ExplorationGraduationTaskCard({ order: 7, treasures: { graduation }, onOpen() { opened++; } });
+    assert.equal(card.props.disabled, !timeOpen);
+    card.props.onClick({ stopPropagation() {} });
+    assert.equal(opened, timeOpen ? 1 : 0);
+    const text = renderGraduation(graduation).replace(/<[^>]*>/g, '');
+    assert.match(text, /领取毕业码后，飞书多维表格助手会推送入项邀请，请在14:10前扫码进群，逾期视为放弃培训。/);
+    if (!timeOpen) {
+      assert.doesNotMatch(text, /MJ-11112222/);
+      assert.match(text, /14:00 开放领取/);
+    }
+  }
 });
 
 const materialHooks = { useState: value => [value, () => {}], useRef: value => ({ current: value }) };

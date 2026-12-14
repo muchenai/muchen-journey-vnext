@@ -341,7 +341,7 @@ def test_prior_graded_exam_remains_passed_without_new_review(exploration, monkey
 
 
 @pytest.mark.parametrize('previously_assessed', [True, False], ids=['republished-as-reading', 'reading-from-first-publication'])
-def test_graduation_counts_the_same_completed_cards_as_the_learner_list(exploration, previously_assessed):
+def test_graduation_counts_the_same_completed_cards_as_the_learner_list(exploration, previously_assessed, graduation_clock):
     from journey_api.models import ExternalIdentity
     from test_exploration_sequence import republish
 
@@ -381,7 +381,7 @@ def test_graduation_counts_the_same_completed_cards_as_the_learner_list(explorat
     assert assert_ok(post(learner, 'me/exploration', {'command': 'unlockGraduation'}))['treasures']['graduation']['status'] == 'READY'
 
 
-def test_graduation_only_requires_currently_published_tasks(exploration):
+def test_graduation_only_requires_currently_published_tasks(exploration, graduation_clock):
     from journey_api.models import ExternalIdentity
 
     staff, learner, _ = exploration
@@ -413,8 +413,67 @@ def test_graduation_only_requires_currently_published_tasks(exploration):
     assert issued['status'] == 'READY' and issued['code'].startswith('MJ-')
 
 
+@pytest.mark.parametrize("exploration", ["PHONE_PASSWORD"], indirect=True)
+def test_graduation_daily_beijing_window_covers_issuance_and_readback(exploration, graduation_clock):
+    from journey_api.models import CompletionCode
+
+    _, learner, _ = exploration
+    client, _ = learner
+    task_id, _, _ = publish(exploration)
+    finish_for_unlock(learner, task_id)
+    request_key = str(uuid.uuid4())
+
+    def unlock():
+        return post(learner, "me/exploration", {"command": "unlockGraduation"}, request_key)
+
+    def assert_hidden():
+        snapshot = assert_ok(client.get("/api/v1/me/exploration"))["treasures"]["graduation"]
+        legacy = assert_ok(client.get("/api/v1/me/completion-code"))
+        for view in (snapshot, legacy):
+            assert view["status"] == "LOCKED" and view["code"] is None
+            assert view["timeOpen"] is False
+        assert snapshot["completedTasks"] == snapshot["totalTasks"] == 1
+        assert snapshot["blockReason"] == "毕业码将于14:00开放领取。"
+        denied = unlock()
+        assert denied.status_code == 409 and denied.json()["error"]["code"] == "GRADUATION_LOCKED"
+        return snapshot
+
+    graduation_clock("2026-12-13T05:59:59.999999Z")
+    locked = assert_hidden()
+    assert datetime.fromisoformat(locked["nextTimeChangeAt"]) == datetime(2026, 12, 13, 6, tzinfo=UTC)
+    with SessionLocal() as session:
+        assert session.scalar(select(CompletionCode.id).where(CompletionCode.organization_id == ORGANIZATION_ID)) is None
+
+    graduation_clock("2026-12-13T06:00:00Z")
+    available = assert_ok(client.get("/api/v1/me/exploration", params={"command": "treasures"}))["treasures"]["graduation"]
+    assert available["timeOpen"] is True and available["status"] == "AVAILABLE"
+    assert datetime.fromisoformat(available["serverNow"]) == datetime(2026, 12, 13, 6, tzinfo=UTC)
+    assert datetime.fromisoformat(available["nextTimeChangeAt"]) == datetime(2026, 12, 13, 16, tzinfo=UTC)
+    assert assert_ok(client.get("/api/v1/me/completion-code"))["code"] is None
+    issued = assert_ok(unlock())["treasures"]["graduation"]
+    assert issued["status"] == "READY" and issued["code"].startswith("MJ-")
+
+    graduation_clock("2026-12-13T06:10:00Z")
+    visible = assert_ok(client.get("/api/v1/me/completion-code"))
+    assert visible["code"] == issued["code"] and visible["timeOpen"] is True
+    graduation_clock("2026-12-13T16:00:00Z")  # Midnight starts a new daily window.
+    midnight = assert_hidden()  # Also exercises the previous successful request key.
+    assert datetime.fromisoformat(midnight["nextTimeChangeAt"]) == datetime(2026, 12, 14, 6, tzinfo=UTC)
+    graduation_clock("2026-12-14T06:15:00Z")
+    assert assert_ok(unlock())["treasures"]["graduation"]["code"] == issued["code"]
+    assert assert_ok(client.get("/api/v1/me/completion-code"))["expires_at"] == visible["expires_at"]
+
+    # A newly published task must be completed even if a code was issued before it.
+    new_task, _, _ = publish(exploration, title="追加阅读任务")
+    for view in (assert_ok(client.get("/api/v1/me/exploration"))["treasures"]["graduation"],
+                 assert_ok(client.get("/api/v1/me/completion-code"))):
+        assert view["timeOpen"] is True and view["status"] == "LOCKED" and view["code"] is None
+    finish_for_unlock(learner, new_task)
+    assert assert_ok(client.get("/api/v1/me/completion-code"))["code"] == issued["code"]
+
+
 @pytest.mark.parametrize('phone', [True, False])
-def test_graduation_real_code_identity_and_preserved_legacy_state(exploration, monkeypatch, phone):
+def test_graduation_real_code_identity_and_preserved_legacy_state(exploration, monkeypatch, phone, graduation_clock):
     from journey_api.auth import Actor
     from journey_api.exploration_service import treasure_view, unlock_graduation
     from journey_api.exploration_models import ExplorationProgress

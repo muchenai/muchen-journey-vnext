@@ -1,13 +1,13 @@
-"""Publish Novice task completion modes, Academy learner roster filters and unified XP notices."""
+"""Publish the daily graduation window and per-phone limits over the learner roster release."""
 import json
 import re
 
 from dynamic_release import Activation, SECRET_FILES, PACKAGE_FILES, event, execute
 from canary_schema_upgrade import COPY_FILES, ENV_FILES, ROOT, Upgrade, env_values, read_file, require
 
-BASE = "c0fbe24438846fcde89ac81297648c59ef90a087"
-PRIOR = "8f89379261a45baa5de3356353faa7d34b5ff787"
-BASE_BUILD = "48729446826"
+BASE = "20b10f63f78438afe95cc87e6487bfe764d7a3d5"
+PRIOR = "c0fbe24438846fcde89ac81297648c59ef90a087"
+BASE_BUILD = "49137554283"
 SCHEMA = "0073_mall_exchange_delivery"
 RESTORE = "ghcr.io/muchenai/muchen-journey-vnext-dbrestore@sha256:1517ffbd8fdf7c4946535604bfa8df5299456b7749e5396c0edcbb345fe76d6a"
 
@@ -25,7 +25,7 @@ class LearnerRosterActivation(Activation):
 
     def __init__(self, manifest, package):
         Upgrade.__init__(self, manifest, package)
-        self.base = ROOT / "releases" / (BASE + "-archive-reset")
+        self.base = ROOT / "releases" / (BASE + "-learner-roster")
         require(self.current() == self.base, "CURRENT_CHANGED")
         require(manifest["base_release"] == self.base.as_posix()
                 and manifest["base_candidate"] == manifest["base_web_candidate"] == BASE, "BASE_PATH")

@@ -4,7 +4,7 @@ import secrets
 import uuid
 from collections import Counter
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pydantic import Field
 from sqlalchemy import and_, or_, select
 from sqlalchemy.dialects.postgresql import insert
@@ -12,6 +12,7 @@ from sqlalchemy.exc import OperationalError
 from journey_api.config import get_settings
 from journey_api.errors import ApiError
 from journey_api.exploration_models import ExplorationCatalogTask, ExplorationMaterial, ExplorationProgress, ExplorationSelfCheck, ExplorationWork
+from journey_api.identity import utc_now
 from journey_api.models import (AISelfCheck, Assignment, AssignmentStatus, CompletionCode, Decision, Enrollment,
     EnrollmentStatus, Evaluation, Organization, Role, RoleAssignment, Submission, SubmissionDraft,
     SubmissionVersion, TaskDefinition, TaskVersion, User, UserStatus)
@@ -19,6 +20,8 @@ from journey_api.review_admin_models import PublishedTaskContent, ReviewAdminTas
 from journey_api.schemas import LearningMaterialInput, PublishTaskVersionCommand
 
 TREASURES = ("compass", "crystal", "starmap", "key")
+BEIJING_TIME = timezone(timedelta(hours=8))
+GRADUATION_TIME_NOTICE = "毕业码将于14:00开放领取。"
 # This imported course is the sign-out boundary. Other check-in courses remain
 # ordinary tasks, and editing this course's title does not change its identity.
 TRAINING_CHECKOUT_TASK_KEY = "EXPLORATION-DYNAMIC-20261117-08"
@@ -628,6 +631,16 @@ def treasure_excluded_exam_ids(session, organization_id, entries):
             PublishedTaskContent.content["camp"].as_string() == "exploration")))
 
 
+def graduation_time_window():
+    """Use one server timestamp for both access control and the client's next refresh."""
+    now = utc_now()
+    local = now.astimezone(BEIJING_TIME)
+    opens = local.replace(hour=14, minute=0, second=0, microsecond=0)
+    is_open = local >= opens
+    change = opens.replace(hour=0) + timedelta(days=1) if is_open else opens
+    return dict(timeOpen=is_open, serverNow=now.isoformat(), nextTimeChangeAt=change.astimezone(UTC).isoformat())
+
+
 def treasure_view(session, actor, *, settle=True):
     progress = progress_for(session, actor)
     entries = []
@@ -672,15 +685,15 @@ def treasure_view(session, actor, *, settle=True):
         block = "暂无已发布的探索任务。"
     else:
         block = f"还需完成 {missing} 项学习任务。" if missing else None
+    window = graduation_time_window()
     graduation = dict(status="LOCKED" if block else "AVAILABLE", code=None, unlockedAt=None,
-        completedTasks=done, totalTasks=total, remainingTasks=missing, blockReason=block)
+        completedTasks=done, totalTasks=total, remainingTasks=missing, blockReason=block, **window)
     code = session.scalar(select(CompletionCode).where(CompletionCode.user_id == actor.id,
         CompletionCode.organization_id == actor.organization_id))
-    if code:
-        from journey_api.phone_auth_routes import decrypt_completion_code
-        graduation.update(status="MIGRATED" if code.used_at else "READY", code=None if code.used_at else decrypt_completion_code(code.code_ciphertext),
+    if code and code.used_at:
+        graduation.update(status="MIGRATED",
             unlockedAt=progress.unlocked_at.isoformat() if progress.unlocked_at else None, blockReason=None)
-    elif not block:
+    elif not block and not code:
         from journey_api.models import ExternalIdentity
         from journey_api.phone_auth_routes import TEMPORARY_IDENTITY_PROVIDERS
         from journey_api.account_learning_owner import current_principal
@@ -690,6 +703,13 @@ def treasure_view(session, actor, *, settle=True):
             ExternalIdentity.provider.in_(TEMPORARY_IDENTITY_PROVIDERS), ExternalIdentity.revoked_at.is_(None)))
         if temporary is None:
             graduation.update(status="NOT_REQUIRED", code=None, blockReason=None)
+    if graduation["status"] not in {"MIGRATED", "NOT_REQUIRED"}:
+        if not window["timeOpen"]:
+            graduation.update(status="LOCKED", blockReason=GRADUATION_TIME_NOTICE)
+        elif code and not block:
+            from journey_api.phone_auth_routes import decrypt_completion_code
+            graduation.update(status="READY", code=decrypt_completion_code(code.code_ciphertext),
+                unlockedAt=progress.unlocked_at.isoformat() if progress.unlocked_at else None)
     return dict(total=4, count=len(game["drops"]), items=game["drops"],
         pendingDrops=[drop for drop in game["drops"] if not drop.get("acknowledgedAt")], graduation=graduation)
 
