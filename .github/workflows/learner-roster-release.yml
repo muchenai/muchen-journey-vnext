@@ -11,12 +11,12 @@ on:
         description: Exact reviewed application build commit SHA
         type: string
         required: false
-        default: '83317617d3d121a1bd0cda7fb716ff562f5d0c8e'
+        default: 'b87d88a494508dd2a6d0a8415c365c96cf4b581e'
       package_run:
         description: Successful Mainline Candidate Gate run for candidate_commit
         type: string
         required: false
-        default: '49220005314'
+        default: '49300131067'
       resume_run:
         description: Optional interrupted upload run ID for this exact application build (first attempt only)
         type: string
@@ -131,8 +131,10 @@ jobs:
           JOURNEY_HOST: ${{ secrets.TALENT_HOST }}
           MIGRATION_PASSWORD: ${{ secrets.WP08_MIGRATION_DB_PASSWORD }}
           BACKUP_KEY: ${{ secrets.WP15_BACKUP_KEY }}
+          BUILD_DIR: ${{ runner.temp }}/application-build
           PACKAGE_DIR: ${{ runner.temp }}/offline-package
           CANDIDATE: ${{ steps.pin.outputs.candidate }}
+          PACKAGE_RUN: ${{ steps.pin.outputs.run }}
           RESUME_RUN: ${{ steps.pin.outputs.resume }}
         run: |
           set -euo pipefail
@@ -141,8 +143,9 @@ jobs:
           export SSH_KNOWN="$RUNNER_TEMP/journey-activation-known"
           export SSH_MUX="$RUNNER_TEMP/jmux"
           export ACTIVATION_PAYLOAD="$RUNNER_TEMP/journey-activation-payload.json"
+          export RESUME_PREPARED_PAYLOAD="$RUNNER_TEMP/journey-resume-prepared-payload.json"
           export REMOTE_PACKAGE="/srv/journey-next-production/canary/exploration-runs/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-activate"
-          trap 'ssh -O exit -o ControlPath="$SSH_MUX" "root@$JOURNEY_HOST" 2>/dev/null || true; rm -f "$SSH_KEY" "$SSH_KNOWN" "$ACTIVATION_PAYLOAD" "$SSH_MUX"' EXIT
+          trap 'ssh -O exit -o ControlPath="$SSH_MUX" "root@$JOURNEY_HOST" 2>/dev/null || true; rm -f "$SSH_KEY" "$SSH_KNOWN" "$ACTIVATION_PAYLOAD" "$RESUME_PREPARED_PAYLOAD" "$SSH_MUX"' EXIT
           printf '%s\n' "$DEPLOY_KEY" > "$SSH_KEY"
           python3 - <<'PY'
           import json,os,pathlib
@@ -173,18 +176,30 @@ jobs:
             done
             return "$rc"
           }
+          resume_mode="TRANSFER"
           if [[ -n "$RESUME_RUN" ]]; then
-            [[ "$RESUME_RUN" =~ ^[1-9][0-9]*$ ]]
+            [[ "$RESUME_RUN" =~ ^[1-9][0-9]*$ && "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]]
             export REMOTE_PACKAGE="/srv/journey-next-production/canary/exploration-runs/$RESUME_RUN-1-activate"
+            resume_mode="$(ssh_pre_activation check_prepared /dev/null "test \"\$(hostname)\" = journey-next-staging && if test -f '/srv/journey-next-production/canary/releases/$CANDIDATE-learner-roster/schema-upgrade-prepared.json' && test ! -e '/srv/journey-next-production/canary/releases/$CANDIDATE-learner-roster/activation-receipt.json'; then printf PREPARED; else printf TRANSFER; fi")"
+            [[ "$resume_mode" == "PREPARED" || "$resume_mode" == "TRANSFER" ]]
           else
             ssh_pre_activation init_remote /dev/null "test \"\$(hostname)\" = journey-next-staging && install -d -m 0700 '$REMOTE_PACKAGE'"
             ssh_pre_activation reclaim_images deploy/learner-roster-release/reclaim_retired_images.py "python3 - '$REMOTE_PACKAGE'" | tee -a "$RUNNER_TEMP/journey-activation.txt"
           fi
-          required="$(python3 -c 'import json,os,pathlib; m=json.loads((pathlib.Path(os.environ["PACKAGE_DIR"])/"manifest.json").read_text()); n=m["disk_budget"]["transfer"]; assert isinstance(n,int) and 0<n<=100*1024**3; print(n)')"
-          ssh_pre_activation disk_space deploy/academy-release/disk_space.py "python3 - TRANSFER '$required'" | tee -a "$RUNNER_TEMP/journey-activation.txt"
-          python3 deploy/learner-roster-release/transfer.py | tee -a "$RUNNER_TEMP/journey-activation.txt"
-          ssh_pre_activation verify_mux /dev/null "test \"\$(hostname)\" = journey-next-staging"
-          ssh "${opts[@]}" "root@$JOURNEY_HOST" "cd '$REMOTE_PACKAGE' && sha256sum -c SHA256SUMS && python3 activate.py" < "$ACTIVATION_PAYLOAD" | tee -a "$RUNNER_TEMP/journey-activation.txt"
+          if [[ "$resume_mode" == "PREPARED" ]]; then
+            python3 deploy/learner-roster-release/resume_prepared.py --build-payload
+            export REMOTE_RESUME_DIR="/srv/journey-next-production/canary/exploration-runs/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-resume"
+            ssh_pre_activation init_resume /dev/null "test \"\$(hostname)\" = journey-next-staging && test ! -e '$REMOTE_RESUME_DIR' && install -d -m 0700 '$REMOTE_RESUME_DIR'"
+            ssh_pre_activation upload_resume deploy/learner-roster-release/resume_prepared.py "cat > '$REMOTE_RESUME_DIR/resume_prepared.py' && chmod 0600 '$REMOTE_RESUME_DIR/resume_prepared.py'"
+            ssh_pre_activation verify_mux /dev/null "test \"\$(hostname)\" = journey-next-staging"
+            ssh "${opts[@]}" "root@$JOURNEY_HOST" "python3 '$REMOTE_RESUME_DIR/resume_prepared.py'" < "$RESUME_PREPARED_PAYLOAD" | tee -a "$RUNNER_TEMP/journey-activation.txt"
+          else
+            required="$(python3 -c 'import json,os,pathlib; m=json.loads((pathlib.Path(os.environ["PACKAGE_DIR"])/"manifest.json").read_text()); n=m["disk_budget"]["transfer"]; assert isinstance(n,int) and 0<n<=100*1024**3; print(n)')"
+            ssh_pre_activation disk_space deploy/academy-release/disk_space.py "python3 - TRANSFER '$required'" | tee -a "$RUNNER_TEMP/journey-activation.txt"
+            python3 deploy/learner-roster-release/transfer.py | tee -a "$RUNNER_TEMP/journey-activation.txt"
+            ssh_pre_activation verify_mux /dev/null "test \"\$(hostname)\" = journey-next-staging"
+            ssh "${opts[@]}" "root@$JOURNEY_HOST" "cd '$REMOTE_PACKAGE' && sha256sum -c SHA256SUMS && python3 activate.py" < "$ACTIVATION_PAYLOAD" | tee -a "$RUNNER_TEMP/journey-activation.txt"
+          fi
       - name: Close and verify the exact runner SSH rule
         if: always() && steps.runner.outputs.cidr != ''
         env:
