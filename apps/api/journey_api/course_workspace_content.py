@@ -378,8 +378,6 @@ def study_signature(course):
         bindings = [(item["id"], item["feishuQuizSet"]) for item in tasks if item.get("feishuQuizSet")]
         if bindings:
             chapters[chapter["id"]] += (bindings,)
-        if chapter.get("requiredSeconds", 0) > 0:
-            chapters[chapter["id"]] += (("requiredSeconds", chapter["requiredSeconds"]),)
     return materials, chapters
 
 
@@ -408,8 +406,12 @@ def publish_edition(row, draft, *, session=None):
     if draft.get("required"):
         draft["requiredSince"] = prior.get("requiredSince") or now().isoformat()
     if session is not None and row.live and prior.get("learningRevision"):
-        from journey_api.course_binding_progress import preserve_binding_material_progress
+        from journey_api.course_binding_progress import (
+            preserve_binding_material_progress,
+            preserve_completed_duration_progress,
+        )
         preserve_binding_material_progress(session, row, prior, draft)
+        preserve_completed_duration_progress(session, row, prior, draft)
     row.live = deepcopy(draft)
 
 

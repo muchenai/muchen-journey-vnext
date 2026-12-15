@@ -29,7 +29,7 @@ export const EXAM_XP = 10;
 export function defaultChapter(materials: { id: string }[]): AcademyChapter {
   return { id: "chapter-1", title: "课程学习", sections: [{ id: "section-1", title: "学习材料", materialIds: materials.map(m => m.id) }], exam: "", homework: "", homeworkXp: 0 };
 }
-export type ChapterWork = { assessments?: Record<string, ChapterSubmission>; exam?: ChapterSubmission; homework?: ChapterSubmission };
+export type ChapterWork = { durationSatisfied?: boolean; assessments?: Record<string, ChapterSubmission>; exam?: ChapterSubmission; homework?: ChapterSubmission };
 type ChapterStatus = ChapterWork & { reflection?: { text: string } | null };
 
 export function chapterAssessments(chapter: AcademyChapter): AcademyAssessment[] {
@@ -67,9 +67,22 @@ export function chapterDurationMet(
   chapter: AcademyChapter,
   watches: Readonly<Record<string, { watchedSeconds?: number }>>,
   linkSecondsById?: Readonly<Record<string, number>>,
+  row?: ChapterStatus,
+  courseCompleted = false,
+  learned?: ReadonlySet<string>,
 ): boolean {
+  if (courseCompleted || row?.durationSatisfied) return true;
   const required = Math.max(0, Math.floor(chapter.requiredSeconds ?? 0));
   if (required <= 0) return true;
+  const tasks = chapterAssessments(chapter);
+  if (
+    tasks.length > 0
+    && learned
+    && chapter.sections.every(section => section.materialIds.every(id => learned.has(id)))
+    && tasks.every(item => assessmentPassed(submittedWork(row, item.id)))
+  ) {
+    return true;
+  }
   return chapterStudiedSeconds(chapter, watches, linkSecondsById) >= required;
 }
 

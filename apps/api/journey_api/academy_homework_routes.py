@@ -323,15 +323,28 @@ def submit(request: Request, body: dict, actor: Actor = Depends(get_actor), sess
             if (not target_ch_id or ch.get("id") == target_ch_id) and int(ch.get("requiredSeconds") or 0) > 0
         ]
         if gated_chapters:
+            from journey_api.course_workspace_models import CourseStudyAward
+
             rev = course.live["learningRevision"]
             rec = session.get(CourseStudyRecord, (course.id, owner, rev))
-            st = rec.state if rec else {}
-            times = link_totals(session, actor.organization_id, "academy", [course.id], [owner]).get((course.id, owner, rev))
-            link_sec = merged_link_seconds(st, times)
-            watches = st.get("watches", {}) if isinstance(st, dict) else {}
-            for ch in gated_chapters:
-                if chapter_elapsed_seconds(ch, watches, link_sec) < int(ch["requiredSeconds"]):
-                    fail("请先达到课程要求的学习时长，再提交作业。", 409)
+            st = rec.state if rec and isinstance(rec.state, dict) else {}
+            settled_award = session.scalar(
+                select(CourseStudyAward.id).where(
+                    CourseStudyAward.course_id == course.id,
+                    CourseStudyAward.user_id == owner,
+                    CourseStudyAward.award_key == "series-completion",
+                )
+            )
+            if not (settled_award or st.get("completionReview") or st.get("durationGrandfathered")):
+                ch_states = st.get("chapters") or {}
+                times = link_totals(session, actor.organization_id, "academy", [course.id], [owner]).get((course.id, owner, rev))
+                link_sec = merged_link_seconds(st, times)
+                watches = st.get("watches", {})
+                for ch in gated_chapters:
+                    if (ch_states.get(ch["id"]) or {}).get("durationSatisfied"):
+                        continue
+                    if chapter_elapsed_seconds(ch, watches, link_sec) < int(ch["requiredSeconds"]):
+                        fail("请先达到课程要求的学习时长，再提交作业。", 409)
     revision = integer(body.get("revision"))
     replay = replay_args(owner, f"{work.id}/{revision}", "submit", body)
     if not find_replay(session, **replay):

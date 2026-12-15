@@ -3,7 +3,7 @@
 Strictly preserves:
 - Every database backup and every release directory (0 mutations under backups/ or releases/).
 - Every running or stopped container and its image ancestry.
-- The rollback chain (8331761, 20b10f6, c0fbe24, 8f89379) and all their parent images.
+- The rollback chain (b87d88a, 8331761, 20b10f6, c0fbe24) and all their parent images.
 """
 import datetime as dt
 import hashlib
@@ -18,12 +18,12 @@ import sys
 import urllib.request
 
 ROOT = Path('/srv/journey-next-production/canary')
-EXPECTED_RELEASE = '83317617d3d121a1bd0cda7fb716ff562f5d0c8e'
+EXPECTED_RELEASE = 'b87d88a494508dd2a6d0a8415c365c96cf4b581e'
 KEEP_CHAIN = (
     EXPECTED_RELEASE,
+    '83317617d3d121a1bd0cda7fb716ff562f5d0c8e',
     '20b10f63f78438afe95cc87e6487bfe764d7a3d5',
     'c0fbe24438846fcde89ac81297648c59ef90a087',
-    '8f89379261a45baa5de3356353faa7d34b5ff787',
 )
 IMAGE_ID = re.compile(r'sha256:[0-9a-f]{64}')
 COMMIT = re.compile(r'[0-9a-f]{40}')

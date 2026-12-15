@@ -497,6 +497,21 @@ test('admin chapter required study duration locks learner homework links until s
   assert.doesNotMatch(unlockedHtml, /暂未达到规定学习时长，课后任务尚未解锁/);
   assert.match(unlockedHtml, /吴恩达测验表单/);
   assert.match(unlockedHtml, /去完成本章作业/);
+
+  // Already-completed learner (with 0 recorded linkSeconds before duration gate existed) stays unlocked and completed!
+  const grandfatheredHtml = renderToStaticMarkup(React.createElement(AcademyStudyPage, {
+    course: {
+      ...baseCourse,
+      completed: true,
+      progress: 100,
+      linkSecondsById: {},
+      chapterProgress: { 'ch-1': { durationSatisfied: true, assessments: { 'quiz-1': { status: 'passed', text: '已交卷', time: '2026-12-10T00:00:00Z', awardedXp: 0 } } } },
+    },
+    villageCourse: true,
+  }));
+  assert.doesNotMatch(grandfatheredHtml, /暂未达到规定学习时长，课后任务尚未解锁/);
+  assert.doesNotMatch(grandfatheredHtml, /需累计学习满/);
+  assert.match(grandfatheredHtml, /已完成 1 \/ 1 章/);
 });
 
 test('VillageTaskMaterials and ExplorationLearningMaterial render built-in locked Bilibili player instead of external links', () => {

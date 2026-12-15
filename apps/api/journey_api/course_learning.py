@@ -78,7 +78,51 @@ def chapter_elapsed_seconds(chapter, watches, link_seconds=None):
     return total
 
 
-def progress(c, state=None, *, scope=None, link_times=None):
+def completed_chapter_ids(c, state=None, *, link_times=None, settled=False):
+    data = state or new_state()
+    watches = {
+        m["id"]: {
+            "durationSeconds": m["durationSeconds"],
+            "watchedSeconds": 0,
+            "completed": False,
+        }
+        for m in c["materials"]
+        if m["kind"] == "video"
+    }
+    for key, value in data.get("watches", {}).items():
+        if key in watches:
+            watches[key].update({k: v for k, v in value.items() if k != "session"})
+    link_seconds = merged_link_seconds(data, link_times)
+    finished = {i for i, w in watches.items() if w["completed"]}
+    opened = {m["id"] for m in c["materials"] if m["kind"] != "video" and m["id"] in data.get("opened", ())}
+    learned = opened | finished
+    course_grandfathered = bool(settled or data.get("completionReview") or data.get("durationGrandfathered"))
+    done_ids = set()
+    for chapter in c["chapters"]:
+        cs = deepcopy((data.get("chapters") or {}).get(chapter["id"], {}))
+        tasks = chapter_assessments(chapter)
+        passed = sum(
+            assessment_passed(answer)
+            for task in tasks
+            if (answer := assessment_answer(cs, task["id"]))
+        )
+        work_done = passed == len(tasks)
+        chapter_mids = [mid for section in chapter["sections"] for mid in section["materialIds"]]
+        all_materials_learned = all(mid in learned for mid in chapter_mids)
+        chapter_grandfathered = bool(
+            course_grandfathered
+            or cs.get("durationSatisfied")
+            or (len(tasks) > 0 and work_done and all_materials_learned)
+        )
+        req_sec = max(0, int(chapter.get("requiredSeconds") or 0))
+        chap_sec = chapter_elapsed_seconds(chapter, watches, link_seconds)
+        duration_met = chapter_grandfathered or req_sec <= 0 or chap_sec >= req_sec
+        if all_materials_learned and duration_met and work_done:
+            done_ids.add(chapter["id"])
+    return done_ids
+
+
+def progress(c, state=None, *, scope=None, link_times=None, settled=False):
     village = (scope or c.get("scope")) == "village"
     data = state or new_state()
     watches = {
@@ -105,6 +149,7 @@ def progress(c, state=None, *, scope=None, link_times=None):
     done = 0
     missing_work = False
     all_durations_met = True
+    course_grandfathered = bool(settled or data.get("completionReview") or data.get("durationGrandfathered"))
     for chapter in c["chapters"]:
         cs = states[chapter["id"]]
         cs.pop("assessmentReviewHistory", None)
@@ -115,15 +160,23 @@ def progress(c, state=None, *, scope=None, link_times=None):
         work_done = passed == len(tasks)
         missing_work |= not work_done
         chapter_mids = [mid for section in chapter["sections"] for mid in section["materialIds"]]
+        all_materials_learned = all(mid in learned for mid in chapter_mids)
         req_sec = max(0, int(chapter.get("requiredSeconds") or 0))
+        chapter_grandfathered = bool(
+            course_grandfathered
+            or cs.get("durationSatisfied")
+            or (len(tasks) > 0 and work_done and all_materials_learned)
+        )
+        if req_sec > 0 and chapter_grandfathered:
+            cs["durationSatisfied"] = True
         chap_sec = chapter_elapsed_seconds(chapter, watches, link_seconds)
-        duration_met = req_sec <= 0 or chap_sec >= req_sec
+        duration_met = chapter_grandfathered or req_sec <= 0 or chap_sec >= req_sec
         all_durations_met &= duration_met
         if req_sec > 0 and not duration_met:
             opened_in_chapter = sum(1 for mid in chapter_mids if mid in opened)
             if opened_in_chapter > 0:
                 earned = (earned - opened_in_chapter) + opened_in_chapter * min(1.0, chap_sec / req_sec)
-        materials_done = all(mid in learned for mid in chapter_mids) and duration_met
+        materials_done = all_materials_learned and duration_met
         if village:
             cs["reflection"] = recorded_reflection(cs.get("reflection"))
         else:
@@ -154,10 +207,10 @@ def progress(c, state=None, *, scope=None, link_times=None):
     )
 
 
-def reviewed_progress(course, state, scope, independent=(0, 0), *, link_times=None):
+def reviewed_progress(course, state, scope, independent=(0, 0), *, link_times=None, settled=False):
     from journey_api.course_completion_reviews import completion_status
 
-    result = progress(course, state, scope=scope, link_times=link_times)
+    result = progress(course, state, scope=scope, link_times=link_times, settled=settled)
     if scope == "academy":
         status = completion_status(result, state, independent)
         result["completionStatus"] = status
@@ -202,7 +255,7 @@ def course_view(row, state=None, *, favorite=False, settled=False, link_times=No
     c = presented(row.live, staff=False)
     if row.scope == "academy":
         c["chapterHomeworkIds"] = [ch["id"] for ch in c["chapters"] if ch["id"] in homework_chapters]
-    r = reviewed_progress(c, state, row.scope, independent, link_times=link_times)
+    r = reviewed_progress(c, state, row.scope, independent, link_times=link_times, settled=settled)
     # Keep the edition date independent of this learner's activity in catalog and study responses.
     r["progressUpdatedAt"] = r.pop("updatedAt")
     return {
@@ -238,10 +291,33 @@ def live_list(session, actor, scope):
 
 
 def remaining_courses(session, actor):
+    from journey_api.course_link_time import link_totals
+
     rows = [row for row in live_list(session, actor, "village") if row.live.get("required")]
+    if not rows:
+        return 0
     records = records_for(session, actor, rows)
+    row_ids = [r.id for r in rows]
+    times = link_totals(session, actor.organization_id, "village", row_ids, [actor.id])
+    settled = set(
+        session.scalars(
+            select(CourseStudyAward.course_id).where(
+                CourseStudyAward.organization_id == actor.organization_id,
+                CourseStudyAward.user_id == actor.id,
+                CourseStudyAward.course_id.in_(row_ids),
+                CourseStudyAward.award_key == "series-completion",
+            )
+        )
+    )
     return sum(
-        progress(r.live, records.get((r.id, r.live["learningRevision"])), scope=r.scope)["status"] != "passed" for r in rows
+        progress(
+            r.live,
+            records.get((r.id, r.live["learningRevision"])),
+            scope=r.scope,
+            link_times=times.get((r.id, actor.id, r.live["learningRevision"])),
+            settled=r.id in settled,
+        )["status"] != "passed"
+        for r in rows
     )
 
 
@@ -252,8 +328,22 @@ def assert_village_unlocked(session, actor):
 
 def access(session, actor, row):
     if row.scope == "village" and not row.live["required"]:
-        active_state = session.get(CourseStudyRecord, (row.id, actor.id, row.live["learningRevision"]))
-        if progress(row.live, active_state.state if active_state else None, scope=row.scope)["status"] != "passed":
+        from journey_api.course_link_time import link_totals
+
+        rev = row.live["learningRevision"]
+        active_state = session.get(CourseStudyRecord, (row.id, actor.id, rev))
+        times = link_totals(session, actor.organization_id, "village", [row.id], [actor.id]).get((row.id, actor.id, rev))
+        settled = bool(
+            session.scalar(
+                select(CourseStudyAward.id).where(
+                    CourseStudyAward.course_id == row.id,
+                    CourseStudyAward.user_id == actor.id,
+                    CourseStudyAward.award_key == "series-completion",
+                )
+            )
+        )
+        if progress(row.live, active_state.state if active_state else None, scope=row.scope,
+                    link_times=times, settled=settled)["status"] != "passed":
             assert_village_unlocked(session, actor)
 
 
@@ -316,7 +406,11 @@ def award_assessment(session, actor, row, chapter, task, amount):
 def settle(session, actor, row, state):
     if row.scope == "academy":
         return  # The series award is issued only when the super administrator approves completion.
-    if progress(row.live, state, scope=row.scope)["status"] == "passed":
+    from journey_api.course_link_time import link_totals
+
+    rev = row.live["learningRevision"]
+    times = link_totals(session, actor.organization_id, row.scope, [row.id], [actor.id]).get((row.id, actor.id, rev))
+    if progress(row.live, state, scope=row.scope, link_times=times)["status"] == "passed":
         award(session, actor, row, "series-completion", row.live["title"], row.live["rewardXp"])
 
 
@@ -370,13 +464,27 @@ def edit_command(session, actor, row, b):
             fail("请先学完本章全部材料。", 409)
         req_sec = max(0, int(chapter.get("requiredSeconds") or 0))
         if req_sec > 0:
-            from journey_api.course_link_time import link_totals
-            times = link_totals(session, actor.organization_id, row.scope, [row.id], [actor.id]).get(
-                (row.id, actor.id, c["learningRevision"])
+            chapter_state = (state.get("chapters") or {}).get(chapter["id"], {})
+            settled_award = session.scalar(
+                select(CourseStudyAward.id).where(
+                    CourseStudyAward.course_id == row.id,
+                    CourseStudyAward.user_id == actor.id,
+                    CourseStudyAward.award_key == "series-completion",
+                )
             )
-            chap_sec = chapter_elapsed_seconds(chapter, state.get("watches", {}), merged_link_seconds(state, times))
-            if chap_sec < req_sec:
-                fail("请先达到本章要求的学习时长，再完成课后任务。", 409)
+            if not (
+                settled_award
+                or state.get("completionReview")
+                or state.get("durationGrandfathered")
+                or chapter_state.get("durationSatisfied")
+            ):
+                from journey_api.course_link_time import link_totals
+                times = link_totals(session, actor.organization_id, row.scope, [row.id], [actor.id]).get(
+                    (row.id, actor.id, c["learningRevision"])
+                )
+                chap_sec = chapter_elapsed_seconds(chapter, state.get("watches", {}), merged_link_seconds(state, times))
+                if chap_sec < req_sec:
+                    fail("请先达到本章要求的学习时长，再完成课后任务。", 409)
         cs = state["chapters"].setdefault(chapter["id"], {"reflection": None})
         tasks = chapter_assessments(chapter)
         if b["command"] == "assessment":

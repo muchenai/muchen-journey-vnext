@@ -108,8 +108,10 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
   }
   const learned = new Set([...opened, ...completedVideos]);
   const studiedInChapter = (ch: AcademyChapter) => chapterStudiedSeconds(ch, watches, mergedLinkSeconds);
-  const isChapterDurationMet = (ch: AcademyChapter) => chapterDurationMet(ch, watches, mergedLinkSeconds);
   const chapterRecord = (ch: AcademyChapter) => chapterStates[ch.id];
+  const courseAlreadyDone = Boolean(course.completed || course.completionStatus === "approved" || course.completionStatus === "pending");
+  const isChapterDurationMet = (ch: AcademyChapter) =>
+    chapterDurationMet(ch, watches, mergedLinkSeconds, chapterRecord(ch), courseAlreadyDone, learned);
   const isChapterDone = (ch: AcademyChapter) => chapterCompleted(ch, chapterRecord(ch), learned, !!villageCourse, isChapterDurationMet(ch));
   const [chapterId, setChapterId] = useState(() => {
     const unfinished = chapters.filter(ch => !isChapterDone(ch));

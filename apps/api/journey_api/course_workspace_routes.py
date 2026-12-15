@@ -147,13 +147,37 @@ def staff_snapshot(session, actor, scope):
     from journey_api.course_completion_reviews import independent_counts
     work_counts = independent_counts(session, actor.organization_id, [r.id for r in report_courses],
         {p.id: inherited.get(p.id, p.id) for p in people}) if scope == "academy" else {}
+    settled_pairs = (
+        set(
+            session.execute(
+                select(CourseStudyAward.user_id, CourseStudyAward.course_id).where(
+                    CourseStudyAward.organization_id == actor.organization_id,
+                    CourseStudyAward.scope == scope,
+                    CourseStudyAward.course_id.in_([r.id for r in report_courses]),
+                    CourseStudyAward.user_id.in_(owners),
+                    CourseStudyAward.award_key == "series-completion",
+                )
+            )
+        )
+        if report_courses and owners
+        else set()
+    )
     progress_rows = []
     for course in report_courses:
         for person in people:
             record_owner = inherited.get(person.id, person.id)
-            state = records.get((course.id, record_owner, course.live["learningRevision"]))
-            learning = reviewed_progress(course.live, state, course.scope, work_counts.get((course.id, person.id), (0, 0)))
-            timing = study_metrics(link_times.get((course.id, record_owner, course.live["learningRevision"]), {}),
+            rev = course.live["learningRevision"]
+            state = records.get((course.id, record_owner, rev))
+            course_times = link_times.get((course.id, record_owner, rev), {})
+            learning = reviewed_progress(
+                course.live,
+                state,
+                course.scope,
+                work_counts.get((course.id, person.id), (0, 0)),
+                link_times=course_times,
+                settled=(record_owner, course.id) in settled_pairs,
+            )
+            timing = study_metrics(course_times,
                 watched=learning["watchedSeconds"], completed=learning["status"] == "passed",
                 started=bool(learning["updatedAt"]), updated=learning["updatedAt"])
             progress_rows.append(
@@ -422,18 +446,40 @@ def village_summary(
 ):
     rows = live_list(session, actor, "village")
     records = records_for(session, actor, rows)
-    times = link_totals(session, actor.organization_id, "village", [r.id for r in rows], [actor.id])
+    row_ids = [r.id for r in rows]
+    times = link_totals(session, actor.organization_id, "village", row_ids, [actor.id])
+    settled = (
+        set(
+            session.scalars(
+                select(CourseStudyAward.course_id).where(
+                    CourseStudyAward.organization_id == actor.organization_id,
+                    CourseStudyAward.user_id == actor.id,
+                    CourseStudyAward.course_id.in_(row_ids),
+                    CourseStudyAward.award_key == "series-completion",
+                )
+            )
+        )
+        if row_ids
+        else set()
+    )
     required, elective = [], []
     for row in rows:
         course = row.live
-        study = progress(course, records.get((row.id, course["learningRevision"])), scope=row.scope)
+        course_times = times.get((row.id, actor.id, course["learningRevision"]), {})
+        study = progress(
+            course,
+            records.get((row.id, course["learningRevision"])),
+            scope=row.scope,
+            link_times=course_times,
+            settled=row.id in settled,
+        )
         summary = dict(
             id=str(row.id),
             title=course["title"],
             summary=course["summary"],
             chapters=len(course["chapters"]),
             completed=study["status"] == "passed",
-            studyStatus=study_metrics(times.get((row.id, actor.id, course["learningRevision"]), {}),
+            studyStatus=study_metrics(course_times,
                 watched=study["watchedSeconds"], completed=study["status"] == "passed", started=bool(study["updatedAt"]))["studyStatus"],
             progress=study["percent"],
         )
@@ -565,10 +611,22 @@ def learner_asset(
                 if scope == "village" and not row.live["required"]:
                     from journey_api.course_learning import remaining_courses
 
-                    rec = session.get(CourseStudyRecord, (row.id, actor.id, row.live["learningRevision"]))
+                    rev = row.live["learningRevision"]
+                    rec = session.get(CourseStudyRecord, (row.id, actor.id, rev))
+                    times = link_totals(session, actor.organization_id, "village", [row.id], [actor.id]).get((row.id, actor.id, rev))
+                    settled = bool(
+                        session.scalar(
+                            select(CourseStudyAward.id).where(
+                                CourseStudyAward.course_id == row.id,
+                                CourseStudyAward.user_id == actor.id,
+                                CourseStudyAward.award_key == "series-completion",
+                            )
+                        )
+                    )
                     if (
                         remaining_courses(session, actor)
-                        and progress(row.live, rec.state if rec else None, scope=row.scope)["status"] != "passed"
+                        and progress(row.live, rec.state if rec else None, scope=row.scope,
+                                     link_times=times, settled=settled)["status"] != "passed"
                     ):
                         continue
                 asset = require_course_asset(session, actor, asset_id, purposes=("course", "coursework"))
