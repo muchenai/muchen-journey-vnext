@@ -37,6 +37,8 @@ function formatDuration(seconds: number) {
     : total >= 60 ? `${Math.floor(total / 60)} 分 ${total % 60} 秒` : `${total} 秒`;
 }
 
+type InlineEpisode = { index: number; page: number; bvid: string; aid: string; cid: string; title: string };
+
 function ExplorationBilibiliPlayer({ name, embed, onOpened }: {
   name: string;
   embed: ExplorationBilibiliEmbed;
@@ -46,6 +48,42 @@ function ExplorationBilibiliPlayer({ name, embed, onOpened }: {
   const [seconds, setSeconds] = useState(0);
   const [focused, setFocused] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
+  const [episodes, setEpisodes] = useState<InlineEpisode[]>([]);
+  const [lookupUnavailable, setLookupUnavailable] = useState(false);
+  const [selectedIndex, setSelectedIndex] = useState(Math.max(1, embed.page || 1));
+
+  useEffect(() => {
+    if (!open || typeof fetch !== "function") return;
+    const query = embed.bvid
+      ? `bvid=${encodeURIComponent(embed.bvid)}`
+      : embed.aid
+        ? `aid=${encodeURIComponent(embed.aid)}`
+        : "";
+    if (!query) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(`/api/learner/bilibili-episodes?${query}`, { credentials: "same-origin", cache: "no-store" });
+        if (!res || !res.ok) {
+          if (!cancelled) setLookupUnavailable(true);
+          return;
+        }
+        const payload = await res.json();
+        if (cancelled) return;
+        const list = Array.isArray(payload?.episodes) ? (payload.episodes as InlineEpisode[]) : [];
+        if (list.length === 0) {
+          setLookupUnavailable(true);
+          return;
+        }
+        setLookupUnavailable(false);
+        if (list.length > 1) setEpisodes(list);
+      } catch {
+        if (!cancelled) setLookupUnavailable(true);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [embed.aid, embed.bvid, open]);
+
   useEffect(() => {
     if (!open || typeof document === "undefined" || typeof window === "undefined" || typeof window.setInterval !== "function") return;
     const timer = window.setInterval(() => {
@@ -57,6 +95,16 @@ function ExplorationBilibiliPlayer({ name, embed, onOpened }: {
       if (typeof window.clearInterval === "function") window.clearInterval(timer);
     };
   }, [open]);
+
+  const currentEp = episodes.length > 1 ? (episodes.find(ep => ep.index === selectedIndex) ?? episodes[0]) : null;
+  const fallbackPager = episodes.length <= 1 && lookupUnavailable && Boolean(embed.bvid || embed.aid);
+  const activeSrc = currentEp
+    ? `https://player.bilibili.com/player.html?${currentEp.bvid ? `bvid=${encodeURIComponent(currentEp.bvid)}` : `aid=${encodeURIComponent(currentEp.aid)}`}${currentEp.cid ? `&cid=${encodeURIComponent(currentEp.cid)}` : ""}&page=${currentEp.page || 1}&high_quality=1&danmaku=0&autoplay=1`
+    : fallbackPager && selectedIndex !== Math.max(1, embed.page || 1)
+      ? `https://player.bilibili.com/player.html?${embed.bvid ? `bvid=${encodeURIComponent(embed.bvid)}` : `aid=${encodeURIComponent(embed.aid || "")}`}&page=${selectedIndex}&high_quality=1&danmaku=0&autoplay=1`
+      : embed.embedUrl;
+  const fallbackMax = fallbackPager ? Math.min(300, Math.max(50, selectedIndex + 20)) : 0;
+
   return <div className="village-bilibili-embed">
     <button type="button" className="ex-material-mark" onClick={() => {
       const next = !open;
@@ -71,16 +119,42 @@ function ExplorationBilibiliPlayer({ name, embed, onOpened }: {
           {focused ? "专注学习计时中" : "已切出学习窗口 · 计时暂停"}
         </span>
         <span className="village-bilibili-time">本次专注 <strong>{formatDuration(seconds)}</strong></span>
-        <span className="village-bilibili-lock">锁定 {embed.videoLabel}</span>
+        <span className="village-bilibili-lock">
+          锁定 {currentEp ? `P${currentEp.index}/${episodes.length}` : fallbackPager ? `${embed.bvid || `av${embed.aid}`} · P${selectedIndex}` : embed.videoLabel}
+        </span>
+        {episodes.length > 1 && currentEp && (
+          <select
+            className="village-bilibili-select"
+            aria-label="选择课程集数"
+            value={currentEp.index}
+            onChange={event => setSelectedIndex(Number(event.target.value))}
+          >
+            {episodes.map(ep => (
+              <option key={ep.index} value={ep.index}>{`P${ep.index} · ${ep.title}`}</option>
+            ))}
+          </select>
+        )}
+        {fallbackPager && (
+          <select
+            className="village-bilibili-select"
+            aria-label="选择课程集数"
+            value={selectedIndex}
+            onChange={event => setSelectedIndex(Math.max(1, Number(event.target.value) || 1))}
+          >
+            {Array.from({ length: fallbackMax }, (_, i) => i + 1).map(p => (
+              <option key={p} value={p}>{`第 ${p} 集 (P${p})`}</option>
+            ))}
+          </select>
+        )}
         <button type="button" className="module-secondary village-bilibili-reset" onClick={() => setReloadKey(v => v + 1)}>
           重置视频
         </button>
       </div>
       <div className="village-bilibili-stage">
         <iframe
-          key={reloadKey}
+          key={`${reloadKey}:${activeSrc}`}
           className="village-bilibili-frame"
-          src={embed.embedUrl}
+          src={activeSrc}
           title={`${name}（${embed.videoLabel}）`}
           sandbox="allow-scripts allow-same-origin"
           allow="fullscreen; autoplay"

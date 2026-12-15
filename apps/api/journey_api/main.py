@@ -191,3 +191,5 @@ app.include_router(academy_homework_files_router)
 from journey_api.course_link_time import router as course_link_time_router
 app.include_router(course_link_time_router)
 app.include_router(content_assets_router)
+from journey_api.bilibili_episodes import router as bilibili_episodes_router
+app.include_router(bilibili_episodes_router)

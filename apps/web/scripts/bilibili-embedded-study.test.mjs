@@ -392,6 +392,69 @@ test('bilibili-episodes route enforces learner session, validates BV/av identifi
   assert.equal(data.episodes.length, 2);
   assert.equal(data.episodes[0].title, 'Week1 Introduction');
   assert.equal(data.episodes[1].cid, '38760416765');
+
+  // Cloud-IP risk-control fallback: when view API returns -352, route refreshes spi buvid3 and recovers via pagelist / HTML __INITIAL_STATE__
+  const riskRoute = load('app/api/learner/bilibili-episodes/route.ts', {
+    'next/server': { NextResponse: { json: (payload, init) => Response.json(payload, init) } },
+    '@/lib/auth/cookies': { SESSION_COOKIE: 'learner-session', STAFF_SESSION_COOKIE: 'staff-session' },
+  }, {
+    process: { env: { APP_ENV: 'production' } },
+    AbortSignal,
+    fetch: async (url, init) => {
+      const href = String(url);
+      assert.match(String(init?.headers?.Referer || ''), /^https:\/\/www\.bilibili\.com\//);
+      assert.match(String(init?.headers?.['User-Agent'] || ''), /Chrome\//);
+      if (href.includes('/x/frontend/finger/spi')) {
+        return Response.json({ code: 0, data: { b_3: 'CLOUD-BUVID3-INFOC', b_4: 'CLOUD-BUVID4' } });
+      }
+      if (href.includes('/x/web-interface/view')) {
+        return Response.json({ code: -352, message: '风控校验失败' });
+      }
+      if (href.includes('BV1NGVo6BEgu') && href.includes('/x/player/pagelist')) {
+        assert.match(String(init?.headers?.Cookie || ''), /buvid3=CLOUD-BUVID3-INFOC/);
+        return Response.json({
+          code: 0,
+          data: [
+            { page: 1, cid: 101, part: 'P1 导论', duration: 460 },
+            { page: 2, cid: 102, part: 'P2 机器学习', duration: 366 },
+          ],
+        });
+      }
+      if (href.includes('BV1WMyNzEEyE') && href.includes('/x/player/pagelist')) {
+        return Response.json({ code: 0, data: [{ page: 1, cid: 201, part: '单P合集入口', duration: 180 }] });
+      }
+      if (href.includes('www.bilibili.com/video/BV1WMyNzEEyE/')) {
+        const htmlState = JSON.stringify({
+          videoData: {
+            bvid: 'BV1WMyNzEEyE',
+            aid: 888,
+            title: 'AI 前端作品集',
+            pages: [{ page: 1, cid: 201, part: '单P', duration: 180 }],
+            ugc_season: {
+              sections: [{
+                episodes: [
+                  { bvid: 'BV1aaaa1111A', aid: 801, cid: 301, title: '第1集 Kimi', arc: { duration: 170 } },
+                  { bvid: 'BV1WMyNzEEyE', aid: 888, cid: 201, title: '第2集 Astra', arc: { duration: 477 } },
+                ],
+              }],
+            },
+          },
+        });
+        return new Response(`<script>window.__INITIAL_STATE__=${htmlState};(function(){})();</script>`, { status: 200 });
+      }
+      return new Response('', { status: 412 });
+    },
+  });
+
+  const recoveredPages = await (await riskRoute.GET(makeReq('?bvid=BV1NGVo6BEgu'))).json();
+  assert.equal(recoveredPages.mode, 'pages');
+  assert.equal(recoveredPages.episodes.length, 2);
+  assert.equal(recoveredPages.episodes[1].title, 'P2 机器学习');
+
+  const recoveredSeason = await (await riskRoute.GET(makeReq('?bvid=BV1WMyNzEEyE'))).json();
+  assert.equal(recoveredSeason.mode, 'season');
+  assert.equal(recoveredSeason.episodes.length, 2);
+  assert.equal(recoveredSeason.episodes[1].title, '第2集 Astra');
 });
 
 test('admin chapter required study duration locks learner homework links until study seconds reach the configured threshold', async () => {
