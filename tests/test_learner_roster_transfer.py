@@ -121,6 +121,8 @@ def test_prepared_resume_validates_scripts_manifest_and_interrupted_backup(tmp_p
     for name in resume_prepared.EXPECTED_SCRIPTS:
         (pkg / name).write_bytes(name.encode())
         hashes[name] = hashlib.sha256(name.encode()).hexdigest()
+    (pkg / '__pycache__').mkdir()
+    (pkg / '__pycache__' / 'activate.cpython-314.pyc').write_bytes(b'bytecode')
     resume_prepared.verify_remote_package(pkg, hashes)
 
     (pkg / 'extra.py').write_bytes(b'nope')
@@ -162,3 +164,39 @@ def test_prepared_resume_validates_scripts_manifest_and_interrupted_backup(tmp_p
     (backup / 'curriculum-initialization.json').write_text('{}')
     with pytest.raises(AssertionError, match='PAST_PRE_SWITCH_BOUNDARY'):
         resume_prepared.verify_and_sanitize_interrupted_backup(backup)
+
+
+def test_build_runner_payload_handles_real_packaged_directory_and_pycache(tmp_path, monkeypatch):
+    from test_feishu_points_package import handoff, packager, CANDIDATE as PKG_CANDIDATE, RUN as PKG_RUN
+    build, output = tmp_path / 'build', tmp_path / 'package'
+    handoff(build)
+    for k, v in dict(RELEASE_PROFILE='learner-roster', CANDIDATE=PKG_CANDIDATE, PACKAGE_RUN=PKG_RUN).items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(packager, 'verify_files', lambda *args: None)
+    packager.package(build, output)
+    (output / '__pycache__').mkdir()
+    (output / '__pycache__' / 'image_transport.cpython-314.pyc').write_bytes(b'x')
+
+    monkeypatch.setattr(
+        'image_transport.source_config_digest',
+        lambda stream, expected: 'sha256:' + '9' * 64,
+        raising=False,
+    )
+    (output / 'image_transport.py').write_text(
+        "def source_config_digest(stream, expected):\n    return 'sha256:' + '9' * 64\n",
+        encoding='utf-8',
+    )
+    (output / 'SHA256SUMS').write_text('recomputed\n', encoding='utf-8')
+
+    payload = resume_prepared.build_runner_payload(
+        build,
+        output,
+        candidate=PKG_CANDIDATE,
+        package_run_id=PKG_RUN,
+        resume_run_id='49303282558',
+        resume_tag='49364499311-1',
+        backup_key='k' * 40,
+    )
+    assert payload['candidate'] == PKG_CANDIDATE
+    assert set(payload['source_hashes']) == resume_prepared.EXPECTED_SCRIPTS
+    assert payload['config_digests'] == {'api': 'sha256:' + '9' * 64, 'web': 'sha256:' + '9' * 64}
