@@ -12,6 +12,8 @@ import subprocess
 import sys
 import traceback
 
+sys.dont_write_bytecode = True
+
 ROOT = Path('/srv/journey-next-production/canary')
 EXPECTED_SCRIPTS = frozenset({
     'SHA256SUMS',
@@ -52,19 +54,22 @@ def checkpoint(step: str) -> None:
 
 
 def sha256_file(path: Path) -> str:
-    assert path.is_file() and not path.is_symlink() and path.resolve() == path, 'UNSAFE_FILE'
-    with path.open('rb') as handle:
+    resolved = path.resolve()
+    assert path.is_file() and not path.is_symlink() and resolved.is_file(), 'UNSAFE_FILE'
+    with resolved.open('rb') as handle:
         return hashlib.file_digest(handle, 'sha256').hexdigest()
 
 
 def verify_remote_package(package_dir: Path, source_hashes: dict[str, str]) -> None:
     assert package_dir.is_dir() and not package_dir.is_symlink() and package_dir.resolve() == package_dir, 'PACKAGE_DIR_UNSAFE'
     assert set(source_hashes) == EXPECTED_SCRIPTS, 'SOURCE_FILE_SET_CHANGED'
-    actual_entries = {entry.name for entry in package_dir.iterdir()}
+    actual_entries = {entry.name for entry in package_dir.iterdir() if entry.name != '__pycache__'}
     assert actual_entries == EXPECTED_SCRIPTS, 'UNEXPECTED_REMOTE_PACKAGE_ENTRIES'
     for name, expected in source_hashes.items():
         assert re.fullmatch(r'[0-9a-f]{64}', expected), 'INVALID_EXPECTED_HASH'
-        assert sha256_file(package_dir / name) == expected, 'REMOTE_SCRIPT_HASH_MISMATCH'
+        target = package_dir / name
+        assert target.resolve().parent == package_dir, 'PACKAGE_ENTRY_ESCAPED'
+        assert sha256_file(target) == expected, 'REMOTE_SCRIPT_HASH_MISMATCH'
 
 
 def validate_prepared_manifest(prepared: dict, original: dict, old_images: dict[str, str], *, candidate: str, package_run_id: str, activated: bool) -> None:
@@ -123,8 +128,18 @@ def cleanup_interrupted_scratch_containers(candidate: str) -> None:
 
 
 def build_runner_payload(build_dir: Path, package_dir: Path, *, candidate: str, package_run_id: str, resume_run_id: str, resume_tag: str, backup_key: str) -> dict:
-    sys.path.insert(0, str(package_dir))
-    from image_transport import source_config_digest
+    build_dir = build_dir.resolve()
+    package_dir = package_dir.resolve()
+    source_hashes = {}
+    for entry in sorted(package_dir.iterdir()):
+        if entry.name == '__pycache__' or re.fullmatch(r'(api|web)\.part[0-9]{4}', entry.name):
+            continue
+        source_hashes[entry.name] = sha256_file(entry)
+    assert set(source_hashes) == EXPECTED_SCRIPTS, 'RUNNER_SCRIPT_SET_MISMATCH'
+
+    spec = importlib.util.spec_from_file_location('runner_image_transport', package_dir / 'image_transport.py')
+    image_transport = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(image_transport)
 
     manifest = json.loads((package_dir / 'manifest.json').read_text(encoding='utf-8'))
     archive_manifest = json.loads((build_dir / 'image-archives.json').read_text(encoding='utf-8'))
@@ -135,14 +150,7 @@ def build_runner_payload(build_dir: Path, package_dir: Path, *, candidate: str, 
         archive_entry = archive_manifest['images'][service]
         tar_path = build_dir / 'images' / archive_entry['file']
         with tar_path.open('rb') as stream:
-            config_digests[service] = source_config_digest(stream, manifest['archives'][service]['config_digest'])
-
-    source_hashes = {}
-    for entry in sorted(package_dir.iterdir()):
-        if re.fullmatch(r'(api|web)\.part[0-9]{4}', entry.name):
-            continue
-        source_hashes[entry.name] = sha256_file(entry)
-    assert set(source_hashes) == EXPECTED_SCRIPTS, 'RUNNER_SCRIPT_SET_MISMATCH'
+            config_digests[service] = image_transport.source_config_digest(stream, manifest['archives'][service]['config_digest'])
 
     return {
         'candidate': candidate,
