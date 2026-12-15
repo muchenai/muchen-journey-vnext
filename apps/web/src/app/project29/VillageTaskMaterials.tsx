@@ -39,6 +39,7 @@ function VillageBilibiliPlayer({ name, embedUrl, videoLabel, bvid, aid, initialP
   const [focused, setFocused] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
   const [episodes, setEpisodes] = useState<InlineEpisode[]>([]);
+  const [lookupUnavailable, setLookupUnavailable] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(Math.max(1, initialPage));
   const openedOnce = useRef(false);
 
@@ -50,12 +51,22 @@ function VillageBilibiliPlayer({ name, embedUrl, videoLabel, bvid, aid, initialP
     void (async () => {
       try {
         const res = await fetch(`/api/learner/bilibili-episodes?${query}`, { credentials: "same-origin", cache: "no-store" });
-        if (!res || !res.ok || cancelled) return;
-        const payload = await res.json();
-        if (!cancelled && Array.isArray(payload?.episodes) && payload.episodes.length > 1) {
-          setEpisodes(payload.episodes as InlineEpisode[]);
+        if (!res || !res.ok) {
+          if (!cancelled) setLookupUnavailable(true);
+          return;
         }
-      } catch { /* Keep single episode fallback. */ }
+        const payload = await res.json();
+        if (cancelled) return;
+        const list = Array.isArray(payload?.episodes) ? (payload.episodes as InlineEpisode[]) : [];
+        if (list.length === 0) {
+          setLookupUnavailable(true);
+          return;
+        }
+        setLookupUnavailable(false);
+        if (list.length > 1) setEpisodes(list);
+      } catch {
+        if (!cancelled) setLookupUnavailable(true);
+      }
     })();
     return () => { cancelled = true; };
   }, [aid, bvid, open]);
@@ -82,9 +93,13 @@ function VillageBilibiliPlayer({ name, embedUrl, videoLabel, bvid, aid, initialP
   }
 
   const currentEp = episodes.length > 1 ? (episodes.find(ep => ep.index === selectedIndex) ?? episodes[0]) : null;
+  const fallbackPager = episodes.length <= 1 && lookupUnavailable && Boolean(bvid || aid);
   const activeSrc = currentEp
     ? `https://player.bilibili.com/player.html?${currentEp.bvid ? `bvid=${encodeURIComponent(currentEp.bvid)}` : `aid=${encodeURIComponent(currentEp.aid)}`}${currentEp.cid ? `&cid=${encodeURIComponent(currentEp.cid)}` : ""}&page=${currentEp.page || 1}&high_quality=1&danmaku=0&autoplay=1`
-    : embedUrl;
+    : fallbackPager && selectedIndex !== Math.max(1, initialPage)
+      ? `https://player.bilibili.com/player.html?${bvid ? `bvid=${encodeURIComponent(bvid)}` : `aid=${encodeURIComponent(aid || "")}`}&page=${selectedIndex}&high_quality=1&danmaku=0&autoplay=1`
+      : embedUrl;
+  const fallbackMax = fallbackPager ? Math.min(300, Math.max(50, selectedIndex + 20)) : 0;
 
   return <div className="village-bilibili-embed">
     <button type="button" className="module-cyan village-material-button" onClick={toggleOpen} aria-expanded={open}>
@@ -96,7 +111,9 @@ function VillageBilibiliPlayer({ name, embedUrl, videoLabel, bvid, aid, initialP
           {focused ? "专注学习计时中" : "已切出学习窗口 · 计时暂停"}
         </span>
         <span className="village-bilibili-time">本次专注 <strong>{formatFocusDuration(seconds)}</strong></span>
-        <span className="village-bilibili-lock">锁定 {currentEp ? `P${currentEp.index}/${episodes.length}` : videoLabel}</span>
+        <span className="village-bilibili-lock">
+          锁定 {currentEp ? `P${currentEp.index}/${episodes.length}` : fallbackPager ? `${bvid || `av${aid}`} · P${selectedIndex}` : videoLabel}
+        </span>
         {episodes.length > 1 && currentEp && (
           <select
             className="village-bilibili-select"
@@ -106,6 +123,18 @@ function VillageBilibiliPlayer({ name, embedUrl, videoLabel, bvid, aid, initialP
           >
             {episodes.map(ep => (
               <option key={ep.index} value={ep.index}>{`P${ep.index} · ${ep.title}`}</option>
+            ))}
+          </select>
+        )}
+        {fallbackPager && (
+          <select
+            className="village-bilibili-select"
+            aria-label="选择课程集数"
+            value={selectedIndex}
+            onChange={event => setSelectedIndex(Math.max(1, Number(event.target.value) || 1))}
+          >
+            {Array.from({ length: fallbackMax }, (_, i) => i + 1).map(p => (
+              <option key={p} value={p}>{`第 ${p} 集 (P${p})`}</option>
             ))}
           </select>
         )}

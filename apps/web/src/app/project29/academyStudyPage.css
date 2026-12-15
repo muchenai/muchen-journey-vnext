@@ -593,6 +593,20 @@
   color: #8fb0ce;
   font-variant-numeric: tabular-nums;
 }
+.academy-embedded-fallback-select {
+  min-height: 34px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid rgb(107 174 217 / 42%);
+  background: #10243b;
+  color: #e6f4ff;
+  font-size: 13px;
+  cursor: pointer;
+}
+.academy-embedded-fallback-select option {
+  background: #0e1e32;
+  color: #e6f4ff;
+}
 @media (max-width: 900px) {
   .academy-embedded-layout.has-episodes {
     grid-template-columns: minmax(0, 1fr);

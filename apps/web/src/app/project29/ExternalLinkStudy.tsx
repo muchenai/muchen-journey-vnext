@@ -116,6 +116,17 @@ function buildEpisodeEmbedUrl(episode: BilibiliEpisode, autoplay = true): string
   return `https://player.bilibili.com/player.html?${params.toString()}`;
 }
 
+function buildFallbackPageEmbedUrl(base: BilibiliEmbed, page: number, autoplay = true): string {
+  const params = new URLSearchParams();
+  if (base.bvid) params.set("bvid", base.bvid);
+  else if (base.aid) params.set("aid", base.aid);
+  params.set("page", String(Math.max(1, page)));
+  params.set("high_quality", "1");
+  params.set("danmaku", "0");
+  params.set("autoplay", autoplay ? "1" : "0");
+  return `https://player.bilibili.com/player.html?${params.toString()}`;
+}
+
 function EmbeddedBilibiliStudy({
   target,
   embed,
@@ -145,6 +156,7 @@ function EmbeddedBilibiliStudy({
   const [error, setError] = useState("");
   const [episodes, setEpisodes] = useState<BilibiliEpisode[]>([]);
   const [episodeMode, setEpisodeMode] = useState<"single" | "pages" | "season">("single");
+  const [episodeLookupUnavailable, setEpisodeLookupUnavailable] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState<number>(Math.max(1, embed.page || 1));
   const [episodeAutoplay, setEpisodeAutoplay] = useState(false);
 
@@ -183,10 +195,21 @@ function EmbeddedBilibiliStudy({
           credentials: "same-origin",
           cache: "no-store",
         });
-        if (!res || !res.ok || cancelled) return;
+        if (!res || !res.ok) {
+          if (!cancelled) setEpisodeLookupUnavailable(true);
+          return;
+        }
+        if (cancelled) return;
         const payload = await res.json();
-        if (cancelled || !Array.isArray(payload?.episodes) || payload.episodes.length <= 1) return;
-        const loaded = payload.episodes as BilibiliEpisode[];
+        if (cancelled) return;
+        const rawList = Array.isArray(payload?.episodes) ? (payload.episodes as BilibiliEpisode[]) : [];
+        if (rawList.length === 0) {
+          setEpisodeLookupUnavailable(true);
+          return;
+        }
+        setEpisodeLookupUnavailable(false);
+        if (rawList.length <= 1) return;
+        const loaded = rawList;
         const mode = payload.mode === "season" ? "season" : "pages";
         setEpisodes(loaded);
         setEpisodeMode(mode);
@@ -195,7 +218,7 @@ function EmbeddedBilibiliStudy({
           : loaded.find(ep => ep.page === embed.page);
         if (match) setSelectedIndex(match.index);
       } catch {
-        /* Fallback cleanly to single-embed view if episode metadata is unavailable. */
+        if (!cancelled) setEpisodeLookupUnavailable(true);
       }
     })();
     return () => {
@@ -433,15 +456,21 @@ function EmbeddedBilibiliStudy({
   }
 
   const hasMultipleEpisodes = episodes.length > 1;
+  const showFallbackEpisodePager = !hasMultipleEpisodes && episodeLookupUnavailable && Boolean(embed.bvid || embed.aid);
   const activeEpisode = hasMultipleEpisodes
     ? (episodes.find(ep => ep.index === selectedIndex) ?? episodes[0])
     : null;
   const activeEmbedUrl = activeEpisode
     ? buildEpisodeEmbedUrl(activeEpisode, episodeAutoplay)
-    : embed.embedUrl;
+    : showFallbackEpisodePager && (episodeAutoplay || selectedIndex !== Math.max(1, embed.page || 1))
+      ? buildFallbackPageEmbedUrl(embed, selectedIndex, episodeAutoplay)
+      : embed.embedUrl;
   const activeVideoLabel = activeEpisode
     ? `${activeEpisode.bvid || embed.videoLabel.split(" · ")[0]} · P${activeEpisode.index}/${episodes.length}`
-    : embed.videoLabel;
+    : showFallbackEpisodePager
+      ? `${embed.bvid || embed.videoLabel.split(" · ")[0]} · P${selectedIndex}`
+      : embed.videoLabel;
+  const fallbackOptionMax = showFallbackEpisodePager ? Math.min(300, Math.max(50, selectedIndex + 20)) : 0;
 
   const displayedSeconds = Math.max(savedSeconds, serverSeconds) + (running ? pendingSeconds : 0);
   useEffect(() => {
@@ -486,6 +515,36 @@ function EmbeddedBilibiliStudy({
                 className="module-secondary"
                 disabled={activeEpisode.index >= episodes.length}
                 onClick={() => selectEpisode(activeEpisode.index + 1)}
+              >
+                下一集 →
+              </button>
+            </>
+          )}
+          {showFallbackEpisodePager && (
+            <>
+              <button
+                type="button"
+                className="module-secondary"
+                disabled={selectedIndex <= 1}
+                onClick={() => selectEpisode(Math.max(1, selectedIndex - 1))}
+              >
+                ← 上一集
+              </button>
+              <select
+                className="academy-embedded-fallback-select"
+                aria-label="快速选集"
+                value={selectedIndex}
+                onChange={event => selectEpisode(Math.max(1, Number(event.target.value) || 1))}
+              >
+                {Array.from({ length: fallbackOptionMax }, (_, i) => i + 1).map(p => (
+                  <option key={p} value={p}>{`第 ${p} 集 (P${p})`}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="module-secondary"
+                disabled={selectedIndex >= 300}
+                onClick={() => selectEpisode(Math.min(300, selectedIndex + 1))}
               >
                 下一集 →
               </button>

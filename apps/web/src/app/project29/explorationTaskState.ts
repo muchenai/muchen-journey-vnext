@@ -36,6 +36,8 @@ export type ExplorationBilibiliEmbed = {
   embedUrl: string;
   videoLabel: string;
   page: number;
+  bvid?: string;
+  aid?: string;
 };
 
 const EXPLORATION_BILIBILI_HOSTS = new Set([
@@ -89,6 +91,8 @@ export function parseExplorationBilibiliEmbed(rawValue?: string | null): Explora
     embedUrl: `https://player.bilibili.com/player.html?${params.toString()}`,
     videoLabel: page > 1 ? `${baseLabel} · P${page}` : baseLabel,
     page,
+    ...(bvid ? { bvid } : {}),
+    ...(aid ? { aid } : {}),
   };
 }
 
