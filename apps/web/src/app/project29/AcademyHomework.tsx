@@ -101,7 +101,7 @@ export function AcademyHomework({ courseId, chapterId, targetWorkId, query="", l
   const lockedSet = new Set(lockedChapterIds ?? []);
   const needle=query.trim().toLowerCase();
   const list=(works || []).filter(w=>(!courseId || w.courseId===courseId) && (!chapterId || w.chapterId===chapterId)
-    && (!w.chapterId ? !courseLocked : !lockedSet.has(w.chapterId))
+    && (Boolean(w.submission) || (!w.chapterId ? !courseLocked : !lockedSet.has(w.chapterId)))
     && (!targetWorkId || (w.id===targetWorkId && !!w.submission))
     && (!needle || [w.title,w.courseTitle,w.chapterTitle,w.text].join(" ").toLowerCase().includes(needle)));
   const visibleTarget = targetWorkId && list.length ? targetWorkId : undefined;

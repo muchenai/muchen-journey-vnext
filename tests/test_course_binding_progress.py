@@ -105,3 +105,64 @@ def test_inheritance_is_repeatable_and_keeps_new_review_and_progress(people):
         state = db.get(CourseStudyRecord,(row.id,uid,current["learningRevision"])).state
         assert state["chapters"] == existing["chapters"] and state["watches"]["m1"]["completed"]
         assert "completionReview" not in state
+
+
+def test_adding_required_seconds_preserves_already_completed_and_pending_review_learners(people):
+    from journey_api.models import Role, User
+    from test_course_workspace import ME, identity
+
+    owner, _, approved_client, approved_uid = people
+    with SessionLocal() as db:
+        org = db.get(User, approved_uid).organization_id
+    pending_client, pending_uid = identity(org, Role.LEARNER, "已学完待终审学员")
+    fresh_client, fresh_uid = identity(org, Role.LEARNER, "新开始学习学员")
+
+    raw = draft(title="要求时长不回退已完成学员")
+    raw["chapters"][0]["assessments"] = []
+    course = data(owner.post(OPS, json=dict(action="saveCourse", course=raw, intent="publish")))["courses"][0]
+    rev = course["learningRevision"]
+
+    # Both approved_client and pending_client complete the course BEFORE requiredSeconds is configured
+    data(approved_client.post(ME, json=dict(command="readMaterial", id=course["id"], revision=rev, materialId="m1")))
+    data(pending_client.post(ME, json=dict(command="readMaterial", id=course["id"], revision=rev, materialId="m1")))
+
+    entries = {e["learnerId"]: e for e in data(owner.get(FINAL))["entries"] if e["courseId"] == course["id"]}
+    assert str(approved_uid) in entries and str(pending_uid) in entries
+    data(owner.post(FINAL, json={k: entries[str(approved_uid)][k] for k in ("courseId", "learnerId", "revision", "reviewKey")}))
+
+    # Now admin configures requiredSeconds = 1800 (30 minutes) on the live course and republishes
+    revised = deepcopy(course)
+    revised["chapters"][0]["requiredSeconds"] = 1800
+    snap = data(owner.post(OPS, json=dict(action="saveCourse", course=revised, intent="publish")))
+    updated = next(c for c in snap["courses"] if c["id"] == course["id"])
+
+    # learningRevision MUST NOT bump so no historical study records are orphaned
+    assert updated["learningRevision"] == rev
+    assert updated["chapters"][0]["requiredSeconds"] == 1800
+
+    # 1. Approved learner stays 100% completed in learner view and admin roster
+    approved_view = next(c for c in data(approved_client.get(ME))["courses"] if c["id"] == course["id"])
+    assert approved_view["completed"] is True and approved_view["progress"] == 100
+    assert approved_view["completedChapters"] == 1
+    assert approved_view["chapterProgress"]["ch"]["durationSatisfied"] is True
+
+    # 2. Pending-review learner stays 99% pending_review and remains in super-admin completion review queue
+    pending_view = next(c for c in data(pending_client.get(ME))["courses"] if c["id"] == course["id"])
+    assert pending_view["completionStatus"] == "pending" and pending_view["progress"] == 99
+    assert pending_view["completedChapters"] == 1
+    pending_entries = {e["learnerId"]: e for e in data(owner.get(FINAL))["entries"] if e["courseId"] == course["id"]}
+    assert pending_entries[str(pending_uid)]["status"] == "pending"
+
+    # 3. Admin learnerRosterDetails preserves completed & pending_review stages
+    roster_by_id = {p["id"]: p for p in snap["learnerRosterDetails"]}
+    approved_item = next(i for i in roster_by_id[str(approved_uid)]["items"] if i["courseId"] == course["id"])
+    pending_item = next(i for i in roster_by_id[str(pending_uid)]["items"] if i["courseId"] == course["id"])
+    assert approved_item["studyStage"] == "completed" and approved_item["percent"] == 100
+    assert pending_item["studyStage"] == "pending_review" and pending_item["percent"] == 99
+
+    # 4. New learner opening material AFTER requiredSeconds=1800 is NOT completed until studying 1800s
+    data(fresh_client.post(ME, json=dict(command="readMaterial", id=course["id"], revision=rev, materialId="m1")))
+    fresh_view = next(c for c in data(fresh_client.get(ME))["courses"] if c["id"] == course["id"])
+    assert fresh_view["completed"] is False and fresh_view["completedChapters"] == 0
+    assert fresh_view["progress"] == 0
+    assert str(fresh_uid) not in {e["learnerId"] for e in data(owner.get(FINAL))["entries"] if e["courseId"] == course["id"]}

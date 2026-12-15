@@ -140,9 +140,15 @@ def build_learner_roster_details(
     )
 
     awards_by_owner_course: dict[tuple, int] = defaultdict(int)
+    settled_pairs: set[tuple] = set()
     if course_ids and owners:
-        for uid, cid, xp in session.execute(
-            select(CourseStudyAward.user_id, CourseStudyAward.course_id, CourseStudyAward.xp).where(
+        for uid, cid, xp, award_key in session.execute(
+            select(
+                CourseStudyAward.user_id,
+                CourseStudyAward.course_id,
+                CourseStudyAward.xp,
+                CourseStudyAward.award_key,
+            ).where(
                 CourseStudyAward.organization_id == actor.organization_id,
                 CourseStudyAward.scope == "academy",
                 CourseStudyAward.course_id.in_(course_ids),
@@ -150,6 +156,8 @@ def build_learner_roster_details(
             )
         ):
             awards_by_owner_course[(uid, cid)] += int(xp or 0)
+            if award_key == "series-completion":
+                settled_pairs.add((uid, cid))
 
     published_works_by_course: dict = defaultdict(list)
     recipients_by_work: dict = defaultdict(set)
@@ -212,9 +220,17 @@ def build_learner_roster_details(
             live = course.live
             rev = live["learningRevision"]
             state = records.get((course.id, record_owner, rev))
-            learning = reviewed_progress(live, state, course.scope, work_counts.get((course.id, person.id), (0, 0)))
+            course_times = link_times.get((course.id, record_owner, rev), {})
+            learning = reviewed_progress(
+                live,
+                state,
+                course.scope,
+                work_counts.get((course.id, person.id), (0, 0)),
+                link_times=course_times,
+                settled=(record_owner, course.id) in settled_pairs,
+            )
             timing = study_metrics(
-                link_times.get((course.id, record_owner, rev), {}),
+                course_times,
                 watched=learning["watchedSeconds"],
                 completed=learning["status"] == "passed",
                 started=bool(learning["updatedAt"]),

@@ -22,7 +22,7 @@ def test_remote_probe_fails_before_transfer_when_activation_started_or_path_unsa
     root = tmp_path / 'canary'
     folder = root / 'exploration-runs' / '1234-1-activate'
     folder.mkdir(parents=True)
-    base = root / 'releases' / '83317617d3d121a1bd0cda7fb716ff562f5d0c8e-learner-roster'
+    base = root / 'releases' / 'b87d88a494508dd2a6d0a8415c365c96cf4b581e-learner-roster'
     base.mkdir(parents=True)
     (root / 'current').symlink_to(base if state != 'current' else root / 'wrong')
     (folder / 'api.part0000').write_bytes(b'chunk')

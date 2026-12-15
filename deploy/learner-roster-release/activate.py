@@ -5,9 +5,9 @@ import re
 from dynamic_release import Activation, SECRET_FILES, PACKAGE_FILES, event, execute
 from canary_schema_upgrade import COPY_FILES, ENV_FILES, ROOT, Upgrade, env_values, read_file, require
 
-BASE = "83317617d3d121a1bd0cda7fb716ff562f5d0c8e"
-PRIOR = "20b10f63f78438afe95cc87e6487bfe764d7a3d5"
-BASE_BUILD = "49220005314"
+BASE = "b87d88a494508dd2a6d0a8415c365c96cf4b581e"
+PRIOR = "83317617d3d121a1bd0cda7fb716ff562f5d0c8e"
+BASE_BUILD = "49300131067"
 SCHEMA = "0073_mall_exchange_delivery"
 RESTORE = "ghcr.io/muchenai/muchen-journey-vnext-dbrestore@sha256:1517ffbd8fdf7c4946535604bfa8df5299456b7749e5396c0edcbb345fe76d6a"
 

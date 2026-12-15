@@ -9,7 +9,7 @@ import subprocess
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-BASE = '83317617d3d121a1bd0cda7fb716ff562f5d0c8e-learner-roster'
+BASE = 'b87d88a494508dd2a6d0a8415c365c96cf4b581e-learner-roster'
 
 
 def load(name, path):
@@ -86,7 +86,7 @@ def main():
     transfer = load('learner_roster_upload', 'deploy/exploration-release/transfer_package.py')
     resume.resume_upload(
         files, inventory,
-        lambda pending: transfer.transfer_files(pending, os.environ['JOURNEY_HOST'], remote, options, parallel=2),
+        lambda pending: transfer.transfer_files(pending, os.environ['JOURNEY_HOST'], remote, options, parallel=4),
         transfer.TransferError,
         attempts=15,
     )

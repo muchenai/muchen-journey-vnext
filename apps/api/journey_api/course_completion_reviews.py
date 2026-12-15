@@ -56,6 +56,7 @@ def review_key(row, owner):
 
 def completion_list(session, actor):
     from journey_api.course_learning import progress
+    from journey_api.course_link_time import link_totals
     from journey_api.course_workspace_routes import learner_directory
 
     people = session.scalars(learner_directory(actor)).unique().all()
@@ -68,8 +69,10 @@ def completion_list(session, actor):
         .where(WorkspaceCourse.organization_id == actor.organization_id, WorkspaceCourse.scope == "academy",
                WorkspaceCourse.live.is_not(None), CourseStudyRecord.user_id.in_(by_owner),
                ~archived_owner(actor.organization_id, CourseStudyRecord.user_id))).all()
-    counts = independent_counts(session, actor.organization_id, {row.id for row, _ in records},
+    record_course_ids = list({row.id for row, _ in records})
+    counts = independent_counts(session, actor.organization_id, record_course_ids,
                                 {p.id: owner for owner, p in by_owner.items()})
+    times = link_totals(session, actor.organization_id, "academy", record_course_ids, list(by_owner)) if record_course_ids else {}
     entries = []
     for row, record in records:
         c = row.live
@@ -77,7 +80,8 @@ def completion_list(session, actor):
             continue
         person = by_owner[record.user_id]
         assignments = counts.get((row.id, person.id), (0, 0))
-        status = completion_status(progress(c, record.state, scope="academy"), record.state, assignments)
+        course_times = times.get((row.id, record.user_id, c["learningRevision"]))
+        status = completion_status(progress(c, record.state, scope="academy", link_times=course_times), record.state, assignments)
         if status not in ("pending", "approved"):
             continue
         receipt = record.state.get("completionReview") or {}
@@ -116,8 +120,11 @@ def approve(request: Request, body: dict, actor: Actor = Depends(get_actor), ses
     if record is None:
         fail("学员尚未完成课程。", 409)
     if not record.state.get("completionReview"):
+        from journey_api.course_link_time import link_totals
+
         counts = independent_counts(session, actor.organization_id, [row.id], {principal:owner}).get((row.id, principal), (0, 0))
-        if completion_status(progress(c, record.state, scope="academy"), record.state, counts) != "pending":
+        course_times = link_totals(session, actor.organization_id, "academy", [row.id], [owner]).get((row.id, owner, revision))
+        if completion_status(progress(c, record.state, scope="academy", link_times=course_times), record.state, counts) != "pending":
             fail("学员还有未学完的材料或未通过的作业。", 409)
         credited = award(session, replace(actor, id=owner), row, "series-completion", c["title"], c["rewardXp"],
                          issuer_name=actor.display_name)

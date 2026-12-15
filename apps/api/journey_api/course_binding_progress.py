@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from journey_api.account_learning_owner import archived_owner
 from journey_api.course_workspace_content import study_signature
-from journey_api.course_workspace_models import CourseStudyRecord
+from journey_api.course_workspace_models import CourseStudyAward, CourseStudyRecord
 
 
 def binding_only_change(prior, current):
@@ -52,4 +52,65 @@ def preserve_binding_material_progress(session, row, prior, current):
         target.state = state
         session.add(target)
         changed += 1
+    return changed
+
+
+def preserve_completed_duration_progress(session, row, prior, current):
+    """Preserve already-completed courses and chapters when requiredSeconds is added or raised."""
+    from journey_api.course_learning import completed_chapter_ids, progress
+    from journey_api.course_link_time import link_totals
+
+    if not prior or prior.get("learningRevision") != current.get("learningRevision"):
+        return 0
+    prior_req = {ch["id"]: max(0, int(ch.get("requiredSeconds") or 0)) for ch in prior.get("chapters", ())}
+    curr_req = {ch["id"]: max(0, int(ch.get("requiredSeconds") or 0)) for ch in current.get("chapters", ())}
+    increased_chapters = {cid for cid, req in curr_req.items() if req > prior_req.get(cid, 0)}
+    if not increased_chapters:
+        return 0
+
+    rev = current["learningRevision"]
+    records = session.scalars(select(CourseStudyRecord).where(
+        CourseStudyRecord.course_id == row.id,
+        CourseStudyRecord.revision == rev,
+        ~archived_owner(row.organization_id, CourseStudyRecord.user_id)).with_for_update()).all()
+    if not records:
+        return 0
+
+    user_ids = [r.user_id for r in records]
+    times = link_totals(session, row.organization_id, row.scope, [row.id], user_ids)
+    settled_users = set(session.scalars(select(CourseStudyAward.user_id).where(
+        CourseStudyAward.organization_id == row.organization_id,
+        CourseStudyAward.course_id == row.id,
+        CourseStudyAward.user_id.in_(user_ids),
+        CourseStudyAward.award_key == "series-completion",
+    )))
+
+    changed = 0
+    for record in records:
+        state = deepcopy(record.state) if isinstance(record.state, dict) else {}
+        previous = deepcopy(state)
+        user_times = times.get((row.id, record.user_id, rev))
+        is_settled = record.user_id in settled_users
+        prior_prog = progress(prior, state, scope=row.scope, link_times=user_times, settled=is_settled)
+        course_done = bool(
+            is_settled
+            or state.get("completionReview")
+            or state.get("durationGrandfathered")
+            or prior_prog["status"] == "passed"
+        )
+        if course_done:
+            state["durationGrandfathered"] = True
+            chapters_map = state.setdefault("chapters", {})
+            for ch in current.get("chapters", ()):
+                chapters_map.setdefault(ch["id"], {})["durationSatisfied"] = True
+        else:
+            done_ch_ids = completed_chapter_ids(prior, state, link_times=user_times, settled=is_settled)
+            if done_ch_ids & increased_chapters:
+                chapters_map = state.setdefault("chapters", {})
+                for cid in sorted(done_ch_ids & increased_chapters):
+                    chapters_map.setdefault(cid, {})["durationSatisfied"] = True
+        if state != previous:
+            record.state = state
+            session.add(record)
+            changed += 1
     return changed
