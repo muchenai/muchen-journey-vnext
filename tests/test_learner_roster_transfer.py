@@ -78,11 +78,57 @@ def test_resume_reuses_only_matching_chunks_of_the_same_package(tmp_path):
     inventory = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in files[:-1]}
     inventory['web.part0002'] = '0' * 64
     resume.verify_resume_package(tmp_path, inventory)
+    # Resuming an upload interrupted before reaching manifest.json alphabetically is valid when SHA256SUMS matches.
+    resume.verify_resume_package(tmp_path, {k: v for k, v in inventory.items() if k != 'manifest.json'})
     assert upload.files_to_send(files, inventory) == files[-2:]
     for name in ('manifest.json', 'SHA256SUMS'):
         for wrong in ('0' * 64, None):
             with pytest.raises(ValueError, match='RESUME_PACKAGE_CHANGED'):
                 resume.verify_resume_package(tmp_path, {**inventory, name: wrong})
+    with pytest.raises(ValueError, match='RESUME_PACKAGE_CHANGED'):
+        resume.verify_resume_package(tmp_path, {'api.part0000': '1' * 64})
+
+
+def test_striped_transfer_uses_independent_mux_sockets_and_retries_single_file(tmp_path):
+    files = []
+    for idx in range(4):
+        p = tmp_path / f'api.part000{idx}'
+        p.write_bytes(b'x' * 16)
+        files.append(p)
+    launched = []
+    closed = []
+    attempts_by_cmd = {}
+
+    class FakeProc:
+        def __init__(self, cmd):
+            launched.append(cmd)
+            target = cmd[-1]
+            attempts_by_cmd[target] = attempts_by_cmd.get(target, 0) + 1
+            # Simulate one transient handshake failure on part0001 first try
+            self._rc = 255 if ('api.part0001' in target and attempts_by_cmd[target] == 1) else 0
+
+        def poll(self):
+            return self._rc
+
+        def kill(self):
+            pass
+
+        def wait(self):
+            return self._rc
+
+    class Err(RuntimeError):
+        pass
+
+    with patch.object(resume.subprocess, 'Popen', side_effect=lambda cmd, **kw: FakeProc(cmd)), \
+         patch.object(resume, 'close_mux_socket', side_effect=lambda s, t: closed.append((s, t))), \
+         patch.object(resume.time, 'sleep', lambda _: None):
+        resume.transfer_files_striped(
+            files, '10.0.0.1', REMOTE, ['-o', 'BatchMode=yes'], '/tmp/jmux', Err, parallel=3
+        )
+    mux_paths = {arg.split('=', 1)[1] for cmd in launched for arg in cmd if arg.startswith('ControlPath=')}
+    assert mux_paths == {'/tmp/jmux-s0', '/tmp/jmux-s1', '/tmp/jmux-s2'}
+    assert len(launched) == 5
+    assert ('/tmp/jmux-s0', '10.0.0.1') in closed
 
 
 def test_inventory_probe_retries_only_ssh_transport_disconnects():
