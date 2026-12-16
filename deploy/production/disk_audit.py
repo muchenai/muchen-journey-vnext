@@ -12,7 +12,10 @@ import subprocess
 import sys
 import urllib.request
 
+# The historical cleanup imports EXPECTED_RELEASE and calls health() without
+# arguments. Keep its scope fixed when refreshing the read-only audit.
 EXPECTED_RELEASE = '2bab0cefe55447c9d64af81dd5c52f5db67db09c'
+AUDIT_RELEASE = '77631d18af5ec32a56f40807ed7629928945ccb9'
 JOURNEY = Path('/srv/journey-next-production/canary')
 LOCAL_FS = {'ext2','ext3','ext4','xfs','btrfs','zfs','vfat','exfat','f2fs'}
 WARNINGS = []
@@ -238,16 +241,16 @@ def deleted_open_files():
     return {'by_device':groups,'metadata_errors':errors}
 
 
-def health():
+def health(expected_release=EXPECTED_RELEASE):
     with urllib.request.urlopen('https://journey.muchenai.com/health/ready',timeout=20) as response:
         value = json.load(response)
-    assert value == {'status':'ready','release':EXPECTED_RELEASE}, 'PRODUCTION_RELEASE_CHANGED'
+    assert value == {'status':'ready','release':expected_release}, 'PRODUCTION_RELEASE_CHANGED'
     return value
 
 
 def main():
     assert sys.platform=='linux' and os.geteuid()==0 and socket.gethostname()=='journey-next-staging'
-    before = health()
+    before = health(AUDIT_RELEASE)
     start = dt.datetime.now(dt.timezone.utc).isoformat()
     phase('FILESYSTEM_CAPACITY_AND_DIRECTORY_SCAN')
     mounts = local_mounts(Path('/proc/self/mountinfo').read_text())
@@ -262,7 +265,8 @@ def main():
             'top_directories':sorted([{'path':path,'allocated_bytes':size} for path,size in tree.items()
                 if path!=row['mount'] and Path(path).parent==Path(row['mount'])],key=lambda item:item['allocated_bytes'],reverse=True)})
     known = ['/var/lib','/var/lib/docker','/var/lib/containerd','/var/log','/var/log/journal',
-        '/var/cache','/var/tmp','/var/backups','/usr/lib','/usr/local','/usr/share',
+        '/var/cache','/var/cache/apt','/var/cache/dnf','/var/cache/yum','/var/lib/apt','/var/lib/snapd',
+        '/var/tmp','/var/backups','/usr/lib','/usr/local','/usr/share',
         '/srv/journey-next-production','/srv/journey-next-production/canary']
     directory_sizes = {path:root_tree[path] for path in known if path in root_tree}
     phase('DEPLOYMENT_PACKAGES_AND_DATABASE_BACKUPS')
@@ -292,7 +296,7 @@ def main():
         WARNINGS.append('DOCKER_ACCOUNTING:'+type(error).__name__)
     phase('DELETED_OPEN_FILES_AND_FINAL_HEALTH')
     deleted = deleted_open_files()
-    after = health()
+    after = health(AUDIT_RELEASE)
     report = {'status':'PARTIAL' if WARNINGS else 'PASS','started_at_utc':start,
         'finished_at_utc':dt.datetime.now(dt.timezone.utc).isoformat(),
         'measurement':'Allocated disk bytes; changing live filesystem, not a frozen snapshot.',
