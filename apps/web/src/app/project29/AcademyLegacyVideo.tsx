@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { AcademyWatchSnapshot } from "./academyVideoProgress";
+import { AcademyMediaTimer } from "@/lib/academy-media-clock";
 import { academyCoverSource } from "./AcademyCourseCover";
 import { AcademyVideoPlayer } from "./AcademyVideoPlayer";
 import type { AcademyItem } from "./useAcademy";
@@ -27,6 +28,8 @@ export function AcademyLegacyVideo({ course, startRef, onProgress, onLearningPro
   const [watchedSeconds, setWatchedSeconds] = useState<number | null>(null);
   const [mediaError, setMediaError] = useState("");
   const [saveError, setSaveError] = useState("");
+  const [timerError, setTimerError] = useState("");
+  const initialSeconds = useRef(course.studySeconds ?? course.seconds);
   useEffect(() => { learningCallback.current = onLearningProgress; }, [onLearningProgress]);
 
   useEffect(() => {
@@ -124,6 +127,7 @@ export function AcademyLegacyVideo({ course, startRef, onProgress, onLearningPro
     }
     function started() {
       if (document.hidden) { player.pause(); return; }
+      if (!hasPlayed) lastSaveAt = Date.now();
       hasPlayed = true;
       setPlaying(true);
     }
@@ -142,14 +146,23 @@ export function AcademyLegacyVideo({ course, startRef, onProgress, onLearningPro
       reportLearning(true);
       save(true);
     }
-    function rateChanged() { if (player.playbackRate !== 1) player.playbackRate = 1; }
     function failed() { setPlaying(false); setMediaError("视频暂时无法播放，请检查网络连接。"); }
     function hide() { if (document.hidden) { player.pause(); save(true); } }
     const flush = () => save(true);
     const handlers: Record<string, EventListener> = {
       loadedmetadata: readMetadata, seeking: checkSeek, seeked: finishSeek, timeupdate: tick,
-      play: started, pause: paused, ended, ratechange: rateChanged, error: failed,
+      play: started, pause: paused, ended, error: failed,
     };
+    const clock = new AcademyMediaTimer({
+      target: {scope:"legacy", courseId:course.id, revision:course.revision, materialId:"video"},
+      initialSeconds: initialSeconds.current,
+      required: () => 0,
+      onStart: () => { if (active) setTimerError(""); },
+      onTime: value => { initialSeconds.current = value; },
+      onPhase: phase => { if (phase === "interrupted" && active) player.pause(); },
+      onFailure: message => { if (active) setTimerError(message); },
+    });
+    const detachClock = clock.attach(player);
     Object.entries(handlers).forEach(([name, handler]) => player.addEventListener(name, handler));
     window.addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", hide);
@@ -171,21 +184,22 @@ export function AcademyLegacyVideo({ course, startRef, onProgress, onLearningPro
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", hide);
       save(true);
-      player.pause();
+      detachClock();
     };
   }, [course.id, course.revision, onProgress, startRef]);
 
   return <>
     <AcademyVideoPlayer title={course.title} videoRef={video} position={position} watchedSeconds={watchedSeconds} duration={duration}
-      overallPercent={overallPercent}
+      overallPercent={overallPercent} allowSpeed
       playing={playing} ready={duration > 0 && !mediaError} completed={watchedToEnd} error={mediaError}
       onTogglePlayback={() => controls.current?.toggle()} onReplayPrevious={() => controls.current?.replayPrevious()}
       onRetry={() => controls.current?.retry()}>
       <video ref={video} src={`/api/learner/academy/courses/${encodeURIComponent(course.id)}/video?revision=${course.revision}`}
         aria-label={course.title + " 课程视频"} poster={academyCoverSource(course)} preload="metadata" playsInline
-        disablePictureInPicture disableRemotePlayback controls={false} controlsList="nodownload noplaybackrate noremoteplayback"
+        disablePictureInPicture disableRemotePlayback controls={false} controlsList="nodownload noremoteplayback"
         onContextMenu={event => event.preventDefault()} />
     </AcademyVideoPlayer>
     {saveError && <p className="academy-error" role="alert">进度未保存：{saveError}</p>}
+    {timerError && <p className="academy-error" role="alert">{timerError}</p>}
   </>;
 }

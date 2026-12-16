@@ -9,7 +9,10 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from journey_api.academy_routes import fail, now
-from journey_api.course_answers import assessment_answer, assessment_passed, put_answer, submission_body
+from journey_api.course_answers import assessment_answer, put_answer, submission_body
+from journey_api.academy_progress import (
+    chapter_work_passed, duration_exempt, effective_study, independent_steps, manual_statuses, work_counts, work_status,
+)
 from journey_api.academy_homework_notifications import notify_chapter
 from journey_api.course_workspace_content import chapter_assessments, presented, text
 from journey_api.course_workspace_models import (
@@ -72,14 +75,14 @@ def chapter_elapsed_seconds(chapter, watches, link_seconds=None):
     for section in chapter.get("sections", ()):
         for mid in section.get("materialIds", ()):
             if mid in watches:
-                total += max(0, int(watches[mid].get("watchedSeconds") or 0))
+                total += max(0, int(watches[mid].get("studySeconds", watches[mid].get("watchedSeconds")) or 0))
             else:
                 total += max(0, int(times.get(mid) or 0))
     return total
 
 
 def completed_chapter_ids(c, state=None, *, link_times=None, settled=False):
-    data = state or new_state()
+    data = effective_study(c, state or new_state())
     watches = {
         m["id"]: {
             "durationSeconds": m["durationSeconds"],
@@ -96,16 +99,12 @@ def completed_chapter_ids(c, state=None, *, link_times=None, settled=False):
     finished = {i for i, w in watches.items() if w["completed"]}
     opened = {m["id"] for m in c["materials"] if m["kind"] != "video" and m["id"] in data.get("opened", ())}
     learned = opened | finished
-    course_grandfathered = bool(settled or data.get("completionReview") or data.get("durationGrandfathered"))
+    course_grandfathered = duration_exempt(data, settled)
     done_ids = set()
     for chapter in c["chapters"]:
         cs = deepcopy((data.get("chapters") or {}).get(chapter["id"], {}))
         tasks = chapter_assessments(chapter)
-        passed = sum(
-            assessment_passed(answer)
-            for task in tasks
-            if (answer := assessment_answer(cs, task["id"]))
-        )
+        passed = sum(chapter_work_passed(cs, task["id"]) for task in tasks)
         work_done = passed == len(tasks)
         chapter_mids = [mid for section in chapter["sections"] for mid in section["materialIds"]]
         all_materials_learned = all(mid in learned for mid in chapter_mids)
@@ -124,7 +123,7 @@ def completed_chapter_ids(c, state=None, *, link_times=None, settled=False):
 
 def progress(c, state=None, *, scope=None, link_times=None, settled=False):
     village = (scope or c.get("scope")) == "village"
-    data = state or new_state()
+    data = effective_study(c, state or new_state())
     watches = {
         m["id"]: {
             "durationSeconds": m["durationSeconds"],
@@ -145,18 +144,20 @@ def progress(c, state=None, *, scope=None, link_times=None, settled=False):
     learned = opened.union(finished)
     states = {ch["id"]: deepcopy(data["chapters"].get(ch["id"], {})) for ch in c["chapters"]}
     total = len(c["materials"])
-    earned = len(opened) + sum(min(1, w["watchedSeconds"] / w["durationSeconds"]) for w in watches.values())
+    earned = len(opened) + sum(
+        1 if w["completed"] else 0 if w.get("manualStatus") == "not_started"
+        else min(1, w["watchedSeconds"] / w["durationSeconds"]) for w in watches.values())
     done = 0
     missing_work = False
     all_durations_met = True
-    course_grandfathered = bool(settled or data.get("completionReview") or data.get("durationGrandfathered"))
+    course_grandfathered = duration_exempt(data, settled)
     for chapter in c["chapters"]:
         cs = states[chapter["id"]]
         cs.pop("assessmentReviewHistory", None)
         tasks = chapter_assessments(chapter)
         cs["assessments"] = {task["id"]: answer for task in tasks
                              if (answer := assessment_answer(cs, task["id"]))}
-        passed = sum(assessment_passed(answer) for answer in cs["assessments"].values())
+        passed = sum(chapter_work_passed(cs, task["id"]) for task in tasks)
         work_done = passed == len(tasks)
         missing_work |= not work_done
         chapter_mids = [mid for section in chapter["sections"] for mid in section["materialIds"]]
@@ -195,7 +196,7 @@ def progress(c, state=None, *, scope=None, link_times=None, settled=False):
     return dict(
         percent=100 if complete else min(99, math.floor(100 * earned / max(1, total))),
         status=status,
-        watchedSeconds=sum(w["watchedSeconds"] for w in watches.values()),
+        watchedSeconds=sum(w.get("studySeconds", w["watchedSeconds"]) for w in watches.values()),
         updatedAt=data["updatedAt"],
         chapterProgress=states,
         chapterCount=len(c["chapters"]),
@@ -207,28 +208,49 @@ def progress(c, state=None, *, scope=None, link_times=None, settled=False):
     )
 
 
-def reviewed_progress(course, state, scope, independent=(0, 0), *, link_times=None, settled=False):
+def reviewed_progress(course, state, scope, independent=(), *, link_times=None, settled=False):
     from journey_api.course_completion_reviews import completion_status
 
     result = progress(course, state, scope=scope, link_times=link_times, settled=settled)
     if scope == "academy":
-        status = completion_status(result, state, independent)
+        choices = manual_statuses(state)
+        manual = choices.get("course")
+        status = completion_status(result, state, work_counts(independent, state))
         result["completionStatus"] = status
+        if state and state.get("manualUpdatedAt"):
+            result["manualUpdatedAt"] = state["manualUpdatedAt"]
+        if choices:
+            result["manualCourseStatus"] = manual
+            result["materialStatuses"] = {
+                m["id"]: choice for m in course["materials"] if (choice := choices.get("material:" + m["id"]))
+            }
         if status == "approved":
+            if result["status"] != "passed":
+                result["requirementsPreserved"] = True
             result.update(status="passed", percent=100)
+        elif manual in ("learning", "not_started"):
+            result.update(status=manual, percent=0 if manual == "not_started" else min(99, result["percent"]))
         elif status in ("pending", "assignments"):
             result.update(status=status, percent=99)
+        elif result["status"] == "not_started" and any(v not in ("todo", "not_started") for v in choices.values()):
+            result["status"] = "learning"
+        # Preserve an earlier edition's display floor unless the operator explicitly
+        # reopens a step. This percentage never satisfies an actual requirement.
+        if manual != "not_started" and not any(k != "course" and v not in ("completed", "passed")
+                                               for k, v in choices.items()):
+            result["percent"] = max(result["percent"], min(99, (state or {}).get("progressFloor", 0)))
+        result["studyStatus"] = ("completed" if result["status"] == "passed" else
+                                 "not_started" if manual == "not_started" else
+                                 "learning" if result["status"] != "not_started" or link_times else "not_started")
     return result
 
 
 def learner_assignments(session, actor, rows, scope):
-    from journey_api.course_completion_reviews import independent_counts
-
     if scope != "academy":
         return {}
     principal = actor.learner_principal_id or actor.id
-    counts = independent_counts(session, actor.organization_id, [row.id for row in rows], {principal:actor.id})
-    return {course_id: totals for (course_id, _), totals in counts.items()}
+    steps = independent_steps(session, actor.organization_id, [row.id for row in rows], {principal:actor.id})
+    return {course_id: items for (course_id, _), items in steps.items()}
 
 
 def learner_homework_chapters(session, actor, rows, scope):
@@ -249,7 +271,7 @@ def learner_homework_chapters(session, actor, rows, scope):
     return result
 
 
-def course_view(row, state=None, *, favorite=False, settled=False, link_times=None, independent=(0, 0),
+def course_view(row, state=None, *, favorite=False, settled=False, link_times=None, independent=(),
                 homework_chapters=()):
     from journey_api.course_link_time import study_metrics
     c = presented(row.live, staff=False)
@@ -260,9 +282,9 @@ def course_view(row, state=None, *, favorite=False, settled=False, link_times=No
     r["progressUpdatedAt"] = r.pop("updatedAt")
     return {
         **c,
-        **r,
         **study_metrics(link_times or {}, watched=r["watchedSeconds"], completed=r["status"] == "passed",
                         started=bool(r["progressUpdatedAt"]), updated=r["progressUpdatedAt"]),
+        **r,
         "progress": r["percent"],
         "completed": r["status"] == "passed",
         "revision": c["learningRevision"],
@@ -427,13 +449,48 @@ def learner_view(session, actor, row):
     from journey_api.course_link_time import link_totals
     times = link_totals(session, actor.organization_id, row.scope, [row.id], [actor.id])
     return course_view(row, rec.state if rec else None, favorite=bool(fav and fav.saved), settled=bool(settled),
-                       independent=learner_assignments(session, actor, [row], row.scope).get(row.id, (0, 0)),
+                       independent=learner_assignments(session, actor, [row], row.scope).get(row.id, ()),
                        homework_chapters=learner_homework_chapters(session, actor, [row], row.scope).get(row.id, ()),
                        link_times=times.get((row.id, actor.id, row.live["learningRevision"])))
 
 
+def _open_assignment(session, actor, row, body):
+    """Track the most recent link opened, without creating an answer, grade, or time credit."""
+    course = row.live
+    work_id = body.get("workId")
+    record = study_record(session, actor, row)
+    if work_id is not None:
+        items = learner_assignments(session, actor, [row], "academy").get(row.id, ())
+        work = next((w for w in items if w["key"] == f"homework:{work_id}"), None)
+        if not work:
+            fail("未找到布置给你的作业。", 404)
+        if work["workRevision"] != body.get("workRevision"):
+            fail("作业已更新，请重新打开。", 409)
+        if work["actual"] not in ("todo", "returned"):
+            return {"recorded": False}
+        event = dict(key=work["key"], revision=work["revision"], workRevision=work["workRevision"])
+    else:
+        if course["learningRevision"] != body.get("revision"):
+            fail("课程内容已更新，请重新打开。", 409)
+        chapter = next((ch for ch in course["chapters"] if ch["id"] == body.get("chapterId")), None)
+        task = next((t for t in chapter_assessments(chapter) if t["id"] == body.get("assessmentId")), None) if chapter else None
+        if not task:
+            fail("本章未配置这项作业。")
+        cs = record.state["chapters"].get(chapter["id"], {})
+        answer = assessment_answer(cs, task["id"])
+        if work_status(answer) not in ("todo", "returned"):
+            return {"recorded": False}
+        event = dict(key=f"assessment:{chapter['id']}:{task['id']}", revision=(answer or {}).get("revision", 0))
+    timestamp = now().isoformat()
+    record.state = {**record.state, "assignmentActivity": dict(event, openedAt=timestamp), "updatedAt": timestamp}
+    session.commit()
+    return {"recorded": True}
+
+
 def edit_command(session, actor, row, b):
     c = row.live
+    if row.scope == "academy" and b["command"] == "openAssignment":
+        return _open_assignment(session, actor, row, b)
     if b["command"] == "favorite":
         if type(b.get("saved")) is not bool:
             fail("收藏字段无效。")
@@ -450,6 +507,7 @@ def edit_command(session, actor, row, b):
     state = deepcopy(record.state)
     time = now().isoformat()
     if b["command"] == "readMaterial":
+        state.pop("assignmentActivity", None)
         mid = b.get("materialId")
         if not any(m["id"] == mid and m["kind"] != "video" for m in c["materials"]):
             fail("请选择有效的图文学习材料。")
@@ -460,11 +518,12 @@ def edit_command(session, actor, row, b):
         if not chapter:
             fail("请选择有效章节。")
         ids = [mid for sec in chapter["sections"] for mid in sec["materialIds"]]
-        if not all(mid in state["opened"] or state["watches"].get(mid, {}).get("completed") for mid in ids):
+        effective = effective_study(c, state)
+        if not all(mid in effective["opened"] or effective["watches"].get(mid, {}).get("completed") for mid in ids):
             fail("请先学完本章全部材料。", 409)
         req_sec = max(0, int(chapter.get("requiredSeconds") or 0))
         if req_sec > 0:
-            chapter_state = (state.get("chapters") or {}).get(chapter["id"], {})
+            chapter_state = (effective.get("chapters") or {}).get(chapter["id"], {})
             settled_award = session.scalar(
                 select(CourseStudyAward.id).where(
                     CourseStudyAward.course_id == row.id,
@@ -473,9 +532,7 @@ def edit_command(session, actor, row, b):
                 )
             )
             if not (
-                settled_award
-                or state.get("completionReview")
-                or state.get("durationGrandfathered")
+                duration_exempt(state, settled_award)
                 or chapter_state.get("durationSatisfied")
             ):
                 from journey_api.course_link_time import link_totals

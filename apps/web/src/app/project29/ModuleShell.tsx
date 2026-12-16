@@ -103,6 +103,7 @@ export function ModuleHeader({
   onQuery,
   onSearchSubmit,
   onHome,
+  onModuleHome,
   onProfile,
   legacyTasksAvailable = false,
 }: {
@@ -114,6 +115,7 @@ export function ModuleHeader({
   onQuery: (value: string) => void
   onSearchSubmit?: () => void
   onHome: () => void
+  onModuleHome?: () => void
   onProfile: () => void
   legacyTasksAvailable?: boolean
 }) {
@@ -158,7 +160,18 @@ export function ModuleHeader({
       <div className="module-breadcrumb">
         <button onClick={onHome}>主页</button>
         <ModuleIcon file="bfb49" size={12} />
-        <span>{sectionTitles[module]}</span>
+        <a
+          href={`/app?view=${module}`}
+          onClick={event => {
+            if (!onModuleHome || event.defaultPrevented || event.button !== 0 ||
+              event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+            event.preventDefault()
+            if (window.location.href !== event.currentTarget.href) {
+              window.history.replaceState(window.history.state, "", event.currentTarget.href)
+            }
+            onModuleHome()
+          }}
+        >{sectionTitles[module]}</a>
         <ModuleIcon file="bfb49" size={12} />
         <span>{page}</span>
       </div>

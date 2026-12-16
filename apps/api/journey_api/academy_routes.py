@@ -150,15 +150,28 @@ def course_view(row, record=None, *, share=False, staff=False, link_times=None):
     if not staff and not share:
         from journey_api.course_link_time import study_metrics
         started = bool(record and (record.seconds or record.progress or record.completed))
-        data.update(study_metrics(link_times or {}, watched=data["seconds"] if row.kind == "video" else 0,
-            completed=data["completed"], started=started, updated=iso(record.updated_at) if started else None))
+        updated = iso(record.updated_at) if started else None
+        watched = 0
+        if row.kind == "video":
+            measured = (link_times or {}).get(f"video:{row.video_id}")
+            watched = measured[0] if measured else data["seconds"]
+            if measured:
+                updated = max(measured[1], updated or "")
+                started = True
+            link_times = {}
+        data.update(study_metrics(link_times or {}, watched=watched, completed=data["completed"],
+                                  started=started, updated=updated))
     return data
 
 
 def learner_course_view(session, actor, row, record):
+    from journey_api.academy_legacy_progress import apply_legacy_decision, legacy_decisions
     from journey_api.course_link_time import link_totals
     timers = link_totals(session, actor.organization_id, "legacy", [row.id], [actor.id])
-    return course_view(row, record, link_times=timers.get((row.id, actor.id, 0)))
+    principal = actor.learner_principal_id or actor.id
+    decisions = legacy_decisions(session, actor.organization_id, [row.id], {principal: actor.id}) if record else {}
+    view = course_view(row, record, link_times=timers.get((row.id, actor.id, 0)))
+    return apply_legacy_decision(view, decisions.get((row.id, principal)))
 
 
 class Command(BaseModel):
@@ -407,7 +420,11 @@ def learner_listing(request: Request, actor: Actor = Depends(get_company_learner
         AcademyLearningRecord.organization_id == actor.organization_id, AcademyLearningRecord.user_id == actor.id))}
     from journey_api.course_link_time import link_totals
     timers = link_totals(session, actor.organization_id, "legacy", [r.id for r in rows], [actor.id])
-    courses = [course_view(row, records.get(row.id), link_times=timers.get((row.id, actor.id, 0))) for row in rows]
+    from journey_api.academy_legacy_progress import apply_legacy_decision, legacy_decisions
+    login = actor.learner_principal_id or actor.id
+    decisions = legacy_decisions(session, actor.organization_id, list(records), {login: actor.id})
+    courses = [apply_legacy_decision(course_view(row, records.get(row.id), link_times=timers.get((row.id, actor.id, 0))),
+                                     decisions.get((row.id, login))) for row in rows]
     shares = [course_view(row, share=True) for row in session.scalars(select(AcademyCourse).where(
         AcademyCourse.organization_id == actor.organization_id, AcademyCourse.kind == 'share', AcademyCourse.visibility != 'deleted',
         AcademyCourse.author_id.in_(share_author_ids(session, principal))).order_by(AcademyCourse.created_at.desc()))]

@@ -1,6 +1,6 @@
 import { escapeHtml as e } from './core.js?v=20261030-member-action-spacing';
 
-import {assignmentMaterials, fileLimit, homeworkLink} from './assignment-materials.js?v=20261211-named-brief-links';
+import {assignmentMaterials, fileLimit, formTitleIssues, homeworkLink} from './assignment-materials.js?v=20261216-form-titles';
 import {reviewerField, reviewerIssue} from './assignment-reviewer.js';
 export {fileLimit, homeworkLink};
 import {reviewCourses, reviewPublishers, reviewRows, reviewAction, stages, typeLabel} from './academy-homework-reviews.js?v=20261210-feishu-results';
@@ -30,7 +30,7 @@ export function homeworkIssue(work,intent,reviewers) {
   if (work.files.length>8 || work.files.reduce((sum,f)=>sum+f.size,0)>fileLimit) return '最多可添加 8 个附件，合计不超过 4 MB。';
   if (intent==='publish' && !work.text.trim() && !work.links.length && !work.files.length) return '请写下作业要求、上传本地文件或添加云端链接，至少填写一项。';
   if (intent==='publish' && work.scope==='selected' && !work.learnerIds.length) return '请至少选择一位接收作业的学员。';
-  if (intent==='publish') return reviewerIssue(work.reviewerId,reviewers);
+  if (intent==='publish') return formTitleIssues(work)[0]?.message || reviewerIssue(work.reviewerId,reviewers);
   return '';
 }
 function filterOptions(choices,selected) {
@@ -59,7 +59,7 @@ export function homeworkList(data,filter,error,courseId='',publisherId='') {
   const rows=history?reviewRows(data,true,courseId,publisherId):pending;
   const groups=new Map();
   for(const row of rows) {if(!groups.has(row.courseId))groups.set(row.courseId,[]);groups.get(row.courseId).push(row);}
-  const html=[...groups].map(([id,entries])=>`<details class="hw-course-group" open><summary><strong>${e(entries[0].courseTitle)}</strong> · ${entries.length} 份${history?'记录':'待审核作业'}</summary>${table(['学员','作业','指定审核人','飞书结果','审核状态','操作'],entries.map(row=>`<tr><td>${e(row.learnerName)}</td><td>${e(row.title)}<small class="ac-row-summary">${e(row.chapterTitle || '整门课程')} · ${typeLabel(row.type)}</small></td>
+  const html=[...groups.values()].map(entries=>`<details class="hw-course-group" open><summary><strong>${e(entries[0].courseTitle)}</strong> · ${entries.length} 份${history?'记录':'待审核作业'}</summary>${table(['学员','作业','指定审核人','飞书结果','审核状态','操作'],entries.map(row=>`<tr><td>${e(row.learnerName)}</td><td>${e(row.title)}<small class="ac-row-summary">${e(row.chapterTitle || '整门课程')} · ${typeLabel(row.type)}</small></td>
     <td>${e(row.reviewerName || '课程负责人')}</td><td class="aw-preserve">${e(row.submission.feishuResult?.result || '—')}</td><td>${row.submission.feishuResult && row.submission.status === 'returned' ? '未合格' : (stages[row.submission.status] || '—')}</td>
     <td><button type="button" class="ac-btn ac-btn-ghost" data-hw-entry="${e(row.key)}">${history?'查看记录':reviewAction(row.submission.status)}</button></td></tr>`).join(''))}</details>`).join('');
   const emptyScope=publisherId?'当前筛选条件下':courseId?'这门课程':'';

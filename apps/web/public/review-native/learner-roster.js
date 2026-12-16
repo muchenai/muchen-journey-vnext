@@ -330,19 +330,6 @@ function summarizeLearners(entries) {
   });
 }
 
-function summaryStatusText(group, singleCourseSelected) {
-  if (!group.entries.length) return '未学习';
-  if (singleCourseSelected && group.entries.length === 1) {
-    return studyStageLabels[group.entries[0].studyStage] || '未学习';
-  }
-  const parts = [];
-  if (group.completed) parts.push(`已完课 ${group.completed} 门`);
-  if (group.pendingReview) parts.push(`待完课审核 ${group.pendingReview} 门`);
-  if (group.learning) parts.push(`学习中 ${group.learning} 门`);
-  if (group.notStarted) parts.push(`未学习 ${group.notStarted} 门`);
-  return parts.join(' / ') || '未学习';
-}
-
 function renderSummaryTable(entries, rawFilters) {
   if (!entries.length) {
     return '<div class="ac-empty"><strong>没有符合当前筛选条件的学员</strong><p>可调整上方筛选条件或点击「重置筛选」查看全部。</p></div>';
@@ -404,38 +391,20 @@ function escapeCsvCell(raw) {
   return `"${text.replace(/"/g, '""')}"`;
 }
 
-export function buildRosterCsv(entries, rawFilters, totalCourseCount = 1) {
-  const filters = normalizeFilters(rawFilters);
-  const header = ['姓名', '员工编号', '飞书号', '部门', '课程学习状态'].map(escapeCsvCell).join(',');
-  const singleCourse = filters.courseIds.length === 1 || (filters.courseIds.length === 0 && totalCourseCount <= 1);
+export function buildRosterCsv(entries) {
+  const header = ['姓名', '员工编号', '部门', '课程名称', '学习状态'].map(escapeCsvCell).join(',');
   const lines = [header];
 
-  if (filters.viewMode === 'summary') {
-    for (const group of summarizeLearners(entries)) {
-      const { learner } = group;
-      lines.push([
-        learner.name || '',
-        learner.employeeNo || '',
-        learner.feishuId || '',
-        learnerDepartmentText(learner),
-        summaryStatusText(group, singleCourse),
-      ].map(escapeCsvCell).join(','));
-    }
-  } else {
-    for (const entry of sortEntries(entries)) {
-      const { learner } = entry;
-      const stage = studyStageLabels[entry.studyStage] || '未学习';
-      const statusValue = !singleCourse && entry.courseId
-        ? `${entry.courseTitle}（${stage}）`
-        : stage;
-      lines.push([
-        learner.name || '',
-        learner.employeeNo || '',
-        learner.feishuId || '',
-        learnerDepartmentText(learner),
-        statusValue,
-      ].map(escapeCsvCell).join(','));
-    }
+  for (const { learner, courseTitle, studyStage } of sortEntries(entries)) {
+    // 与名单顶部的统计口径一致，待完课审核计入学习中。
+    const stage = studyStage === 'pending_review' ? 'learning' : studyStage;
+    lines.push([
+      learner.name,
+      learner.employeeNo,
+      learnerDepartmentText(learner),
+      courseTitle,
+      studyStageLabels[stage] || '未学习',
+    ].map(escapeCsvCell).join(','));
   }
   return '\uFEFF' + lines.join('\r\n');
 }
@@ -639,7 +608,7 @@ export function bindLearnerRoster(modal, data) {
     exportControl.addEventListener('click', () => {
       const filters = readFilters();
       const matched = matchedEntries(filters);
-      const csv = buildRosterCsv(matched, filters, courses.size);
+      const csv = buildRosterCsv(matched);
       const courseLabel = filters.courseIds.length === 0
         ? '全部课程'
         : filters.courseIds.length === 1

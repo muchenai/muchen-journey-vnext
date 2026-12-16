@@ -114,6 +114,9 @@
 .module-header { position: relative; z-index: 10; flex: none; height: 74px; padding: 0 38px; display: flex; justify-content: space-between; align-items: center; gap: 18px; background: rgba(0,0,0,.18); }
 .module-breadcrumb { display: flex; gap: 12px; align-items: center; color: var(--m-muted); font-size: 11px; white-space: nowrap; }
 .module-breadcrumb button { color: var(--m-dim); padding: 0; }
+.module-breadcrumb > a { color: inherit; text-decoration: none; cursor: pointer; padding-block: 6px; margin-block: -6px; }
+.module-breadcrumb > a:is(:hover, :focus-visible) { color: var(--m-cyan); }
+.module-breadcrumb > a:focus-visible { outline: 2px solid var(--m-cyan); outline-offset: 2px; }
 .module-breadcrumb > span:last-child { color: var(--m-text); }
 .module-header-tools { display: flex; align-items: center; gap: 17px; }
 .module-header-tools > button { display: flex; align-items: center; gap: 7px; padding: 6px; font-size: 11px; color: var(--m-muted); }

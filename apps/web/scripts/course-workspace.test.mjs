@@ -562,14 +562,32 @@ test('detailed learner roster supports multi-select courses and study stages, de
     { learner: normalized[0], courseId: 'c1', courseTitle: 'AI 导论', studyStage: 'completed', percent: 100 },
     { learner: normalized[1], courseId: 'c2', courseTitle: '大模型实战', studyStage: 'learning', percent: 50 },
   ];
-  const csvMulti = buildRosterCsv(multiCourseEntries, { courseIds: ['c1', 'c2'], studyStages: ['completed', 'learning'], xpFilter: 'all', viewMode: 'detail' }, 3);
+  const csvMulti = buildRosterCsv(multiCourseEntries);
   assert.ok(csvMulti.startsWith('\uFEFF'));
   assert.equal(
     csvMulti.slice(1),
     [
-      '"姓名","员工编号","飞书号","部门","课程学习状态"',
-      '"李忠旭","MCE001","ou_001","研发中心 / 开发部","AI 导论（已完课）"',
-      '"李鑫波","MCE002","ou_002","研发中心 / 测试部","大模型实战（学习中）"',
+      '"姓名","员工编号","部门","课程名称","学习状态"',
+      '"李忠旭","MCE001","研发中心 / 开发部","AI 导论","已完课"',
+      '"李鑫波","MCE002","研发中心 / 测试部","大模型实战","学习中"',
     ].join('\r\n'),
   );
+});
+
+test('roster CSV always has five columns and exports a separate row for each matching course', () => {
+  const learner = { id: 'u1', name: '陈星', employeeNo: '0007', departments: ['开发部'], feishuId: 'private_id' };
+  const pending = { learner, courseId: 'c1', courseTitle: '课程一', studyStage: 'pending_review', percent: 100 };
+  const notStarted = { learner, courseId: 'c2', courseTitle: '课程二', studyStage: 'not_started', percent: 0 };
+  const header = '\uFEFF"姓名","员工编号","部门","课程名称","学习状态"';
+  const first = '"陈星","0007","开发部","课程一","学习中"';
+  const second = '"陈星","0007","开发部","课程二","未学习"';
+  assert.equal(buildRosterCsv([]), header);
+  assert.equal(buildRosterCsv([pending]), [header, first].join('\r\n'));
+  assert.equal(buildRosterCsv([notStarted, pending]), [header, first, second].join('\r\n'));
+});
+
+test('roster CSV preserves escaping and leaves missing employee data blank', () => {
+  const learner = { name: '=名称', feishuId: 'private_id', departmentPaths: ['中心,开发部', '中心 / 运营部'] };
+  const entry = { learner, courseTitle: 'AI "基础"\n入门', studyStage: 'learning' };
+  assert.equal(buildRosterCsv([entry]).split('\r\n')[1], '"\'=名称","","中心,开发部；中心 / 运营部","AI ""基础"" 入门","学习中"');
 });

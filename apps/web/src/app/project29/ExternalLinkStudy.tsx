@@ -3,21 +3,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as learningMedia from "@/lib/academy-learning-media";
 import type { BilibiliEmbed } from "@/lib/academy-learning-media";
+import { BilibiliEpisodeList, BilibiliFallbackPager, buildEpisodeEmbedUrl, buildFallbackPageEmbedUrl, episodeClock, studyDuration, type BilibiliEpisode } from "./BilibiliEpisodeList";
+import { AcademyBilibiliStudy } from "./AcademyBilibiliStudy";
 
 type Target = {scope: "academy" | "village" | "legacy"; courseId: string; revision: number; materialId: string};
 type Reading = {id: string; started: Promise<void>; stopping: boolean; sending: boolean; left: boolean};
 type Snapshot = {active: boolean; seconds: number};
 
-type BilibiliEpisode = {
-  index: number;
-  page: number;
-  bvid: string;
-  aid: string;
-  cid: string;
-  title: string;
-  durationSeconds: number;
-};
-
+export { studyDuration } from "./BilibiliEpisodeList";
 const MAX_EMBED_IDLE_MS = 45 * 60 * 1000;
 const HEARTBEAT_INTERVAL_MS = 15 * 1000;
 
@@ -88,46 +81,8 @@ export function resolveBilibiliEmbed(rawValue?: string): BilibiliEmbed | null {
   return parser(rawValue);
 }
 
-export function studyDuration(seconds: number) {
-  const total = Math.max(0, Math.floor(seconds || 0));
-  return total >= 3600 ? `${Math.floor(total/3600)} 小时 ${Math.floor(total%3600/60)} 分钟`
-    : total >= 60 ? `${Math.floor(total/60)} 分 ${total%60} 秒` : `${total} 秒`;
-}
 
-function episodeClock(seconds: number): string {
-  const total = Math.max(0, Math.floor(seconds || 0));
-  if (!total) return "";
-  const hrs = Math.floor(total / 3600);
-  const mins = Math.floor((total % 3600) / 60);
-  const secs = total % 60;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
-}
-
-function buildEpisodeEmbedUrl(episode: BilibiliEpisode, autoplay = true): string {
-  const params = new URLSearchParams();
-  if (episode.bvid) params.set("bvid", episode.bvid);
-  else if (episode.aid) params.set("aid", episode.aid);
-  if (episode.cid) params.set("cid", episode.cid);
-  params.set("page", String(episode.page || 1));
-  params.set("high_quality", "1");
-  params.set("danmaku", "0");
-  params.set("autoplay", autoplay ? "1" : "0");
-  return `https://player.bilibili.com/player.html?${params.toString()}`;
-}
-
-function buildFallbackPageEmbedUrl(base: BilibiliEmbed, page: number, autoplay = true): string {
-  const params = new URLSearchParams();
-  if (base.bvid) params.set("bvid", base.bvid);
-  else if (base.aid) params.set("aid", base.aid);
-  params.set("page", String(Math.max(1, page)));
-  params.set("high_quality", "1");
-  params.set("danmaku", "0");
-  params.set("autoplay", autoplay ? "1" : "0");
-  return `https://player.bilibili.com/player.html?${params.toString()}`;
-}
-
-function EmbeddedBilibiliStudy({
+function VillageBilibiliStudy({
   target,
   embed,
   label,
@@ -470,7 +425,6 @@ function EmbeddedBilibiliStudy({
     : showFallbackEpisodePager
       ? `${embed.bvid || embed.videoLabel.split(" · ")[0]} · P${selectedIndex}`
       : embed.videoLabel;
-  const fallbackOptionMax = showFallbackEpisodePager ? Math.min(300, Math.max(50, selectedIndex + 20)) : 0;
 
   const displayedSeconds = Math.max(savedSeconds, serverSeconds) + (running ? pendingSeconds : 0);
   useEffect(() => {
@@ -520,36 +474,7 @@ function EmbeddedBilibiliStudy({
               </button>
             </>
           )}
-          {showFallbackEpisodePager && (
-            <>
-              <button
-                type="button"
-                className="module-secondary"
-                disabled={selectedIndex <= 1}
-                onClick={() => selectEpisode(Math.max(1, selectedIndex - 1))}
-              >
-                ← 上一集
-              </button>
-              <select
-                className="academy-embedded-fallback-select"
-                aria-label="快速选集"
-                value={selectedIndex}
-                onChange={event => selectEpisode(Math.max(1, Number(event.target.value) || 1))}
-              >
-                {Array.from({ length: fallbackOptionMax }, (_, i) => i + 1).map(p => (
-                  <option key={p} value={p}>{`第 ${p} 集 (P${p})`}</option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="module-secondary"
-                disabled={selectedIndex >= 300}
-                onClick={() => selectEpisode(Math.min(300, selectedIndex + 1))}
-              >
-                下一集 →
-              </button>
-            </>
-          )}
+          {showFallbackEpisodePager && <BilibiliFallbackPager page={selectedIndex} onChange={selectEpisode} />}
           <button type="button" className="module-secondary" onClick={toggleManualPause}>
             {pauseReason === "manual" || pauseReason === "idle" ? "继续学习计时" : running ? "暂停计时" : "恢复计时"}
           </button>
@@ -592,33 +517,7 @@ function EmbeddedBilibiliStudy({
         </div>
 
         {hasMultipleEpisodes && (
-          <aside className="academy-embedded-episodes" aria-label="课程选集列表">
-            <header className="academy-embedded-episodes-head">
-              <strong>{episodeMode === "season" ? "课程合集选集" : "课程视频选集"}</strong>
-              <span>{activeEpisode?.index ?? 1} / {episodes.length} 集</span>
-            </header>
-            <div className="academy-embedded-episodes-list" role="listbox" aria-label="选择课程集数">
-              {episodes.map(ep => {
-                const current = ep.index === activeEpisode?.index;
-                const durationText = episodeClock(ep.durationSeconds);
-                return (
-                  <button
-                    key={`${ep.bvid || ep.aid}:${ep.cid || ep.index}`}
-                    type="button"
-                    role="option"
-                    aria-selected={current}
-                    className="academy-embedded-episode-btn"
-                    data-active={current}
-                    onClick={() => selectEpisode(ep.index)}
-                  >
-                    <span className="academy-embedded-episode-no">P{ep.index}</span>
-                    <span className="academy-embedded-episode-title">{ep.title}</span>
-                    {durationText && <span className="academy-embedded-episode-time">{durationText}</span>}
-                  </button>
-                );
-              })}
-            </div>
-          </aside>
+          <BilibiliEpisodeList episodes={episodes} activeEpisode={activeEpisode} episodeMode={episodeMode} selectEpisode={selectEpisode} />
         )}
       </div>
 
@@ -765,8 +664,10 @@ export function ExternalLinkStudy({target, href, label, savedSeconds, chapterReq
 }) {
   const embed = resolveBilibiliEmbed(href);
   if (embed) {
+    // Only the Village workspace still uses the foreground iframe timer.
+    const Player = target.scope === "village" ? VillageBilibiliStudy : AcademyBilibiliStudy;
     return (
-      <EmbeddedBilibiliStudy
+      <Player
         target={target}
         embed={embed}
         label={label}

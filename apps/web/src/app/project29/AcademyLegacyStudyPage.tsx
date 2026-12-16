@@ -47,7 +47,8 @@ export function AcademyLegacyStudyPage({ course, villageCourse, onClose, onProgr
     durationSeconds: duration,
     completed: videoWatch?.completed ?? (duration > 0 && watched >= duration),
   } : undefined;
-  const overallPercent = course.completed ? 100 : Math.min(100, Math.max(0, Math.floor(course.progress),
+  const overallPercent = course.completed ? 100 : course.manualCourseStatus === "not_started" ? 0
+    : Math.min(course.manualCourseStatus === "learning" ? 99 : 100, Math.max(0, Math.floor(course.progress),
     videoLearning ? academyVideoProgressPercent(videoLearning) : 0));
   const externalUrl = externalCourseUrl(course.url);
   const embeddedBilibili = Boolean(externalUrl && parseBilibiliEmbed?.(externalUrl));
@@ -84,7 +85,7 @@ export function AcademyLegacyStudyPage({ course, villageCourse, onClose, onProgr
 
   return <AcademyStudyLayout course={course} villageCourse={villageCourse} overallPercent={overallPercent} videoLearning={videoLearning} onClose={onClose} sectionLinks={sectionLinks}
     onFavorite={favoriteCourse} favoriteBusy={favoriting} favoriteError={favoriteError}
-    actionLabel={course.completed ? "复习课程" : course.studyStatus === "learning" || course.seconds > 0 ? "继续学习" : "开始学习"} onStart={start}>
+    actionLabel={course.completed ? "复习课程" : course.manualCourseStatus === "not_started" ? "开始学习" : course.studyStatus === "learning" || course.seconds > 0 ? "继续学习" : "开始学习"} onStart={start}>
     <section ref={section} id={materialId} tabIndex={-1} className="academy-study-section">
       <h2>学习材料</h2>
       {isVideo ? <AcademyLegacyVideo course={course} startRef={startVideo} overallPercent={overallPercent}
@@ -96,7 +97,7 @@ export function AcademyLegacyStudyPage({ course, villageCourse, onClose, onProgr
         <button type="button" className="module-secondary" disabled={busy || course.completed} onClick={complete}>
           {busy ? "正在保存…" : course.completed ? "已完成学习" : "我已完成学习"}
         </button>
-        {externalUrl && <p>{embeddedBilibili ? "课程视频已在页内受控学习框打开，停留在当前页面观看会自动累计学习时长；观看完成后请点击“我已完成学习”。" : "课程在新窗口打开，阅读完成后回到这里记录学习状态。"}</p>}
+        {externalUrl && <p>{embeddedBilibili ? "仅在视频实际播放时累计学习时长。观看完成后请点击“我已完成学习”。" : "课程在新窗口打开，阅读完成后回到这里记录学习状态。"}</p>}
       </div>}
       {error && <p role="alert" className="academy-error">{error}</p>}
     </section>

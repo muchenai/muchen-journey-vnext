@@ -120,7 +120,7 @@
 .academy-playback-progress::-moz-progress-bar { border-radius: inherit; background: #4cd8eb; }
 .academy-video-controls, .academy-video-tools { display: flex; align-items: center; gap: 8px; }
 .academy-video-controls { flex-wrap: wrap; margin-top: 9px; }
-.academy-video-tools { margin-left: auto; gap: 4px; }
+.academy-video-tools { margin-left: auto; gap: 4px; flex-wrap: wrap; }
 .module-hub .academy-tracked-video .academy-video-button {
   display: inline-flex;
   align-items: center;

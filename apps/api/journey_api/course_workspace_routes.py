@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from journey_api.academy_models import AcademyCourse, AcademyLearningRecord
+from journey_api.academy_progress import course_steps, current_stage, independent_steps
 from journey_api.academy_routes import TAGS, audit, fail, now, require_staff_entry, public_conditions
 from journey_api.course_link_time import link_totals, study_metrics
 from journey_api.auth import Actor, get_actor, get_company_learner_actor, inherited_learner_ids
@@ -144,8 +145,7 @@ def staff_snapshot(session, actor, scope):
                 "departmentPaths": profile.get("department_paths") or [],
                 "departments": profile.get("departments") or [],
             } if profile else None
-    from journey_api.course_completion_reviews import independent_counts
-    work_counts = independent_counts(session, actor.organization_id, [r.id for r in report_courses],
+    assignments = independent_steps(session, actor.organization_id, [r.id for r in report_courses],
         {p.id: inherited.get(p.id, p.id) for p in people}) if scope == "academy" else {}
     settled_pairs = (
         set(
@@ -173,13 +173,17 @@ def staff_snapshot(session, actor, scope):
                 course.live,
                 state,
                 course.scope,
-                work_counts.get((course.id, person.id), (0, 0)),
+                assignments.get((course.id, person.id), ()),
                 link_times=course_times,
                 settled=(record_owner, course.id) in settled_pairs,
             )
             timing = study_metrics(course_times,
                 watched=learning["watchedSeconds"], completed=learning["status"] == "passed",
                 started=bool(learning["updatedAt"]), updated=learning["updatedAt"])
+            if scope == "academy":
+                steps = course_steps(course.live, state, assignments.get((course.id, person.id), ()), course_times, learning)
+                timing.update(studyStatus=learning["studyStatus"], stage=current_stage(learning, steps),
+                              manual=bool(learning.get("manualCourseStatus") or any(s["manual"] for s in steps)))
             progress_rows.append(
                 {
                     **{
@@ -203,8 +207,10 @@ def staff_snapshot(session, actor, scope):
             )
     report_options = [{"id": str(r.id), "title": r.live["title"]} for r in report_courses]
     if legacy_courses:
+        from journey_api.academy_legacy_progress import apply_legacy_decision, legacy_decisions, legacy_stage
         from journey_api.academy_routes import course_view as legacy_view
         ids = [r.id for r in legacy_courses]
+        decisions = legacy_decisions(session, actor.organization_id, ids, dict(zip(person_ids, owners, strict=True)))
         timers = link_totals(session, actor.organization_id, "legacy", ids, owners)
         past = {(r.course_id, r.user_id): r for r in session.scalars(select(AcademyLearningRecord).where(
             AcademyLearningRecord.organization_id == actor.organization_id,
@@ -213,10 +219,13 @@ def staff_snapshot(session, actor, scope):
             report_options.append({"id": str(course.id), "title": course.content["title"]})
             for person, owner in zip(people, owners, strict=True):
                 view = legacy_view(course, past.get((course.id, owner)), link_times=timers.get((course.id, owner, 0)))
+                if (course.id, owner) in past:
+                    apply_legacy_decision(view, decisions.get((course.id, person.id)))
                 progress_rows.append(dict(learnerId=str(person.id), learnerName=person.display_name,
+                    stage=legacy_stage(view), manual=bool(view.get("manualCourseStatus")),
                     courseId=str(course.id), courseTitle=view["title"], courseRevision=course.revision,
                     legacy=True, percent=view["progress"], completedChapters=int(view["completed"]), chapterCount=1,
-                    watchedSeconds=view["seconds"] if course.kind == "video" else 0,
+                    watchedSeconds=view["studySeconds"] if course.kind == "video" else 0,
                     studyStatus=view["studyStatus"], studySeconds=view["studySeconds"], linkStudySeconds=view["linkStudySeconds"],
                     status=view["studyStatus"], updatedAt=view["studyUpdatedAt"]))
     catalog = [
@@ -230,7 +239,7 @@ def staff_snapshot(session, actor, scope):
     ]
     from journey_api.learner_roster_details import build_learner_roster_details
     roster_details = (
-        build_learner_roster_details(session, actor, rights, report_courses, records, people, inherited)
+        build_learner_roster_details(session, actor, rights, report_courses, records, people, inherited, assignments)
         if scope == "academy"
         else []
     )
@@ -312,8 +321,14 @@ def admin_command(
     actor: Actor = Depends(get_actor),
     session: Session = Depends(get_db),
 ):
-    rights = course_scope(session, actor, lock=True)
     action = body.get("action")
+    if action in ("progressDetail", "adjustProgress"):
+        from journey_api.academy_progress_admin import manage_progress
+
+        if camp != "academy":
+            fail("仅支持调整 AI 学院课程。")
+        return envelope(request, manage_progress(session, request, actor, body))
+    rights = course_scope(session, actor, lock=True)
     resource = actor.organization_id
     result = {}
     if action == "saveTags":
@@ -353,10 +368,10 @@ def admin_command(
         if body.get("intent") not in ("draft", "publish"):
             fail("请选择保存草稿或发布课程。")
         draft = edition(session, actor, row, data, rights, body["intent"] == "publish")
+        if draft["status"] == "published" or (camp == "academy" and draft["status"] == "pending"):
+            from journey_api.academy_results import ensure_unique_bindings
+            ensure_unique_bindings(session, actor.organization_id, row.id, draft)
         if draft["status"] == "published":
-            if camp in ("academy", "village"):
-                from journey_api.academy_results import ensure_unique_bindings
-                ensure_unique_bindings(session, actor.organization_id, row.id, draft)
             publish_edition(row, draft, session=session)
         row.draft = draft
         session.add(row)
@@ -534,7 +549,7 @@ def learner_catalog(session, actor, camp):
     courses = [
         course_view(
             r, records.get((r.id, r.live["learningRevision"])), favorite=r.id in prefs, settled=r.id in settled,
-            independent=assignments.get(r.id, (0, 0)),
+            independent=assignments.get(r.id, ()),
             homework_chapters=chapters.get(r.id, ()),
             link_times=times.get((r.id, actor.id, r.live["learningRevision"]))
         )
@@ -566,7 +581,9 @@ def learn(
     actor: Actor = Depends(get_company_learner_actor),
     session: Session = Depends(get_db),
 ):
-    if body.get("command") not in ("favorite", "readMaterial", "assessment", "reflection"):
+    if body.get("command") not in ("favorite", "readMaterial", "assessment", "reflection") and not (
+        camp == "academy" and body.get("command") == "openAssignment"
+    ):
         fail("课程学习操作无效。")
     row = lookup(session, actor, camp, body.get("id"), live=True, lock=True)
     access(session, actor, row)

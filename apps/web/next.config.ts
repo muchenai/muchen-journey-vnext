@@ -31,10 +31,10 @@ const nextConfig: NextConfig = {
           },
         ],
       },
-      {
-        source: "/api/learner/world-map",
+      ...["/api/learner/world-map", "/guild/multimodal/enter"].map(source => ({
+        source,
         headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }],
-      },
+      })),
     ];
   },
 };

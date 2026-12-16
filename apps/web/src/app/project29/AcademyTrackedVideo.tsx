@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { AcademyMedia, AcademyWatchSnapshot } from "@/lib/academy-learning-media";
+import { academyWatchPreview, type AcademyMedia, type AcademyWatchSnapshot } from "@/lib/academy-learning-media";
 import { AcademyVideoPlayer } from "./AcademyVideoPlayer";
+import { supportedSpeed } from "@/lib/academy-media-clock";
 
 type Props = {
   villageCourse?: boolean;
@@ -48,6 +49,7 @@ export function AcademyTrackedVideo({ villageCourse, courseId, revision, materia
     let queue = Promise.resolve();
     let trustedPosition = 0;
     let frontier = 0;
+    let sampleRate = video.playbackRate;
     let reportedFrontier = -1;
     let expectedSeek: number | null = null;
     let lastSample = performance.now();
@@ -68,7 +70,11 @@ export function AcademyTrackedVideo({ villageCourse, courseId, revision, materia
       if (!active || !saved) return;
       reportedFrontier = frontier;
       setWatchedSeconds(frontier);
-      callback.current?.({ ...saved, watchedSeconds: frontier, positionSeconds }, material.id);
+      const preview = academyWatchPreview(saved, frontier, positionSeconds);
+      // A higher rate changes the timeline, never the chapter's time gate.
+      // Use the latest server-confirmed study time, including review playback.
+      if (!villageCourse) preview.studySeconds = saved.studySeconds ?? saved.watchedSeconds;
+      callback.current?.(preview, material.id);
     }
 
     function accept(next: WatchReply, restoringProgress = false) {
@@ -120,10 +126,11 @@ export function AcademyTrackedVideo({ villageCourse, courseId, revision, materia
       const token = session;
       if (!token || !saved) return;
       const at = action === "complete" ? saved.durationSeconds : Math.min(trustedPosition, saved.durationSeconds);
+      const playbackRate = video.playbackRate;
       if (action !== "progress") { session = null; waitingForGesture = false; }
       writePending = true;
       queue = queue.then(async () => {
-        try { accept(await request({ action, position: at, sessionId: token }, keepalive)); }
+        try { accept(await request({ action, position: at, sessionId: token, playbackRate }, keepalive)); }
         catch (failure) { warn(failure); }
         finally { writePending = false; }
       });
@@ -135,13 +142,13 @@ export function AcademyTrackedVideo({ villageCourse, courseId, revision, materia
       const at = video.currentTime;
       const now = performance.now();
       const delta = at - trustedPosition;
-      if (delta < -0.1 || delta > (now - lastSample) / 1000 + 0.45) {
+      if (delta < -0.1 || delta > (now - lastSample) / 1000 * Math.max(sampleRate, video.playbackRate) + 0.45) {
         move(trustedPosition);
         return;
       }
       trustedPosition = at;
       lastSample = now;
-      if (session && saved && !saved.completed && !waitingForGesture && video.playbackRate === 1) {
+      if (session && saved && !saved.completed && !waitingForGesture && supportedSpeed(sampleRate)) {
         frontier = Math.max(frontier, Math.min(at, saved.durationSeconds));
         if (Math.floor(frontier) > Math.floor(reportedFrontier) || (force && frontier !== reportedFrontier)) reportLearning(at);
       }
@@ -193,7 +200,8 @@ export function AcademyTrackedVideo({ villageCourse, courseId, revision, materia
         if (!active || document.hidden) return;
         const atEnd = video.ended || (saved.completed && video.currentTime >= video.duration - 0.15);
         const at = atEnd ? 0 : Math.min(trustedPosition, saved.watchedSeconds);
-        const next = await request({ action: "start", position: at, duration: video.duration });
+        if (villageCourse && video.playbackRate !== 1) video.defaultPlaybackRate = video.playbackRate = 1;
+        const next = await request({ action: "start", position: at, duration: video.duration, playbackRate: video.playbackRate });
         session = next.sessionId ?? null;
         if (!active || document.hidden) {
           if (session) await request({ action: "pause", position: at, sessionId: session }, true);
@@ -202,7 +210,6 @@ export function AcademyTrackedVideo({ villageCourse, courseId, revision, materia
         }
         accept(next);
         move(next.positionSeconds);
-        video.defaultPlaybackRate = video.playbackRate = 1;
         window.dispatchEvent(new CustomEvent("journey-learning-video-play", { detail: url }));
         await video.play();
       } catch (failure) {
@@ -225,6 +232,7 @@ export function AcademyTrackedVideo({ villageCourse, courseId, revision, materia
     function started() {
       if (!session || document.hidden) { video.pause(); return; }
       waitingForGesture = false;
+      sampleRate = video.playbackRate;
       lastSample = performance.now();
       setPlaying(true);
       setBusy(false);
@@ -253,11 +261,20 @@ export function AcademyTrackedVideo({ villageCourse, courseId, revision, materia
       if (saved) { accept(saved, true); move(saved.positionSeconds); }
       if (active) setError("网络已断开，恢复连接后可从上次保存的位置继续。");
     }
-    function preventRateChange() { if (video.playbackRate !== 1) video.playbackRate = 1; }
+    function rateChanged() {
+      if (!supportedSpeed(video.playbackRate) || (villageCourse && video.playbackRate !== 1)) {
+        video.playbackRate = villageCourse ? 1 : sampleRate;
+        return;
+      }
+      if (sampleRate === video.playbackRate) return;
+      sample(true);
+      sampleRate = video.playbackRate;
+      if (session && !video.paused) save("progress");
+    }
 
     const events: Record<string, EventListener> = {
       play: started, pause: paused, ended, seeking, seeked,
-      timeupdate: () => sample(), loadedmetadata: loaded, durationchange: readDuration, ratechange: preventRateChange,
+      timeupdate: () => sample(), loadedmetadata: loaded, durationchange: readDuration, ratechange: rateChanged,
       error: () => warn(new Error("视频无法加载，请检查网络或联系课程管理员。")),
     };
     Object.entries(events).forEach(([name, listener]) => video.addEventListener(name, listener));
@@ -313,11 +330,12 @@ export function AcademyTrackedVideo({ villageCourse, courseId, revision, materia
   return <AcademyVideoPlayer title={material.title} videoRef={videoRef} playing={playing} ready={ready}
     position={position} watchedSeconds={watchedSeconds} duration={mediaDuration || snapshot?.durationSeconds || material.durationSeconds || 0}
     learningDuration={snapshot?.durationSeconds ?? material.durationSeconds} overallPercent={overallPercent}
-    busy={busy} completed={!!snapshot?.completed} error={error}
+    busy={busy} allowSpeed={!villageCourse} completed={!!snapshot?.completed} error={error}
     onTogglePlayback={() => controls.current?.toggle()} onReplayPrevious={() => controls.current?.rewind()}
     onRetry={() => controls.current?.retry()}>
     <video ref={videoRef} src={material.url} playsInline preload="metadata" aria-label={material.title} tabIndex={-1}
-      controls={false} disablePictureInPicture disableRemotePlayback controlsList="nodownload noplaybackrate noremoteplayback"
+      controls={false} disablePictureInPicture disableRemotePlayback
+      controlsList={villageCourse ? "nodownload noplaybackrate noremoteplayback" : "nodownload noremoteplayback"}
       onContextMenu={event => event.preventDefault()} />
   </AcademyVideoPlayer>;
 }

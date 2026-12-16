@@ -11,7 +11,7 @@ from journey_api.db import SessionLocal
 from journey_api.models import Role, User
 from test_account_reset_runtime import production_reset_role
 from journey_api.academy_results import ingest
-from test_academy_results import configure, source
+from test_academy_results import configure, form_links, source
 from test_academy_homework import STAFF, work_for
 from test_course_workspace import people, data, graduation_link, identity
 from test_course_completion_reviews import publish_course
@@ -39,9 +39,9 @@ def test_grade_sync_respects_selected_reset_and_accepts_new_attempts(people, pro
         uid = corporate_id
     settings, open_id = configure(uid)
     quiz = 'reset-' + uuid4().hex
-    course = publish_course(owner, tasks=[] if independent else [dict(id='q', prompt='表单', xp=0, feishuQuizSet=quiz)])
+    course = publish_course(owner, tasks=[] if independent else [dict(id='q', prompt='表单', xp=0, **form_links(quiz))])
     if independent:
-        work = work_for(course, scope='selected', learnerIds=[str(uid)], feishuQuizSet=quiz)
+        work = work_for(course, scope='selected', learnerIds=[str(uid)], **form_links(quiz))
         data(owner.post(STAFF, json=dict(action='save', intent='publish', work=work)))
     old = source(open_id, quiz=quiz, timestamp=int((now()-timedelta(minutes=1)).timestamp()*1000))
     assert sync(settings, old)['updated'] == 1

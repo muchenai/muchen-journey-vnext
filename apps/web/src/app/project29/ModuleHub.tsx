@@ -112,6 +112,7 @@ export function ModuleHub({
   const practiceTasks = village.tasks
   const [menu, setMenu] = useState(module === "dashboard" && configurableExploration && explorationScope === "mine" ? "tasks" : academySection)
   const [profileReturn, setProfileReturn] = useState("hall")
+  const [hallVisit, setHallVisit] = useState(0)
   const [badgeEntryTab, setBadgeEntryTab] = useState<BadgeTab>("shop")
   const [badgeEntryVersion, setBadgeEntryVersion] = useState(0)
   const [accountSwitchOpen, setAccountSwitchOpen] = useState(false)
@@ -137,6 +138,7 @@ export function ModuleHub({
   const [shared] = useState<{ title: string; url: string }[]>([])
   const modal = useRef<HTMLDialogElement>(null)
   const listing = useRef<HTMLDivElement>(null)
+  const contentFrame = useRef<HTMLDivElement>(null)
   const pageContent = useRef<HTMLDivElement>(null)
   const pendingMapTaskScroll = useRef(false)
   const pendingMapTaskDepartment = useRef<TaskDepartmentFilter | null>(null)
@@ -231,6 +233,22 @@ export function ModuleHub({
     pageContent.current?.scrollTo({ top: 0 })
     onNavigate("village")
   }
+  function returnToModuleHome() {
+    setMenu("hall")
+    resetTaskFilters()
+    setFilter("全部")
+    setSort("recommended")
+    setNotice("")
+    setHallVisit(visit => visit + 1)
+    if (module === "dashboard") onExplorationMenu("hall")
+  }
+  useLayoutEffect(() => {
+    if (!hallVisit) return
+    const start = { left: 0, top: 0, behavior: "instant" } as const
+    contentFrame.current?.scrollTo(start)
+    pageContent.current?.scrollTo(start)
+    pageContent.current?.querySelector<HTMLElement>(".guild-growth-scroll")?.scrollTo(start)
+  }, [hallVisit])
   function navigateMenu(next: string) {
     if (activeCourseId && (next==="hall" || allowedSections.includes(next))) {
       const query = new URLSearchParams({view:module});
@@ -238,7 +256,7 @@ export function ModuleHub({
       window.location.assign("/app?"+query)
       return
     }
-    if (module === "guild" && ["hall", "lab", "certification", "capability-map", "arena"].includes(next)) {
+    if (module === "guild" && ["hall", "lab", "certification", "capability-map", "arena", "multimodal"].includes(next)) {
       setMenu(next)
       setQuery("")
       pageContent.current?.scrollTo({ top: 0 })
@@ -378,7 +396,7 @@ export function ModuleHub({
             onNavigate={onNavigate}
             onLogout={() => setAccountSwitchOpen(true)}
             onMenu={navigateMenu}
-            activeMenu={module === "guild" && menu === "arena" ? "hall" : module === "guild" && menu === "capability-map" ? "certification" : menu}
+            activeMenu={module === "guild" && (menu === "arena" || menu === "multimodal") ? "hall" : module === "guild" && menu === "capability-map" ? "certification" : menu}
             activeDecoration={activeNavigationDecoration}
             idleDecoration={idleNavigationDecoration}
             taskCount={explorationTaskCount}
@@ -394,12 +412,13 @@ export function ModuleHub({
               query={query}
               onQuery={(value) => {
                 setQuery(value)
-                if (menu !== "profile" && menu !== "map" && menu !== "knowledge" && menu !== "badges" && menu !== "hall" && !(module === "dashboard" && configurableExploration) && !(module === "guild" && ["lab", "certification", "capability-map", "arena"].includes(menu)) && !(module === "academy" && (menu === "saved" || menu === "homework"))) setMenu("hall")
+                if (menu !== "profile" && menu !== "map" && menu !== "knowledge" && menu !== "badges" && menu !== "hall" && !(module === "dashboard" && configurableExploration) && !(module === "guild" && ["lab", "certification", "capability-map", "arena", "multimodal"].includes(menu)) && !(module === "academy" && (menu === "saved" || menu === "homework"))) setMenu("hall")
               }}
               onSearchSubmit={activeCourseId ? () => {
                 window.location.assign("/app?" + new URLSearchParams({ view: module, q: query.trim() }))
               } : undefined}
               onHome={() => { setMenu("hall"); setQuery(""); onNavigate("dashboard") }}
+              onModuleHome={activeCourseId ? undefined : returnToModuleHome}
               onProfile={() => {
                 if (activeCourseId) { navigateMenu("profile"); return }
                 if(menu!=="profile")setProfileReturn(menu)
@@ -409,7 +428,9 @@ export function ModuleHub({
             <div className="module-map-host" data-active={menu === "map"} aria-hidden={menu !== "map"} inert={menu !== "map"}>
               <WorldMap contextKey={module} active={active && menu === "map"} onViewTasks={module === "village" || module === "academy" || module === "guild" ? openMapDepartmentTasks : undefined} />
             </div>
-            <div className="module-content-frame">{module === "dashboard" && menu !== "profile" && menu !== "map" && menu !== "knowledge" ? (
+            <div className="module-content-frame" ref={contentFrame}>{module === "guild" && menu === "multimodal" ? (
+              <iframe className="guild-multimodal-frame" title="多模态数据交付线" src="/guild/multimodal/enter" />
+            ) : module === "dashboard" && menu !== "profile" && menu !== "map" && menu !== "knowledge" ? (
               <div className="module-dashboard-content">
                 <DashboardSearchProvider query={query} onClearSearch={() => setQuery("")}>
                   {dashboardContent}
@@ -438,7 +459,7 @@ export function ModuleHub({
                 ) : menu === "knowledge" ? (
                   <KnowledgeLibrary key={module} module={module} query={query} onClearSearch={() => setQuery("")} />
                 ) : ["academy"].includes(module) ? (
-                  <AcademyLearning homeworkOpen={menu === "homework"} onHomework={()=>navigateMenu("homework")} courseId={studyCourseId} active={active} savedOnly={menu === "saved"} query={query} onSaved={saved => { setMenu(saved ? "saved" : "hall"); setQuery("") }} onClearSearch={() => setQuery("")} />
+                  <AcademyLearning key={hallVisit} homeworkOpen={menu === "homework"} onHomework={()=>navigateMenu("homework")} courseId={studyCourseId} active={active} savedOnly={menu === "saved"} query={query} onSaved={saved => { setMenu(saved ? "saved" : "hall"); setQuery("") }} onClearSearch={() => setQuery("")} />
                 ) : module === "academy" && menu === "saved" ? (
                   <div className="favorite-knowledge-page">
                     <FavoriteKnowledge headingLevel="h1" courses={academyCourses} favoriteIds={favorites} query={query}

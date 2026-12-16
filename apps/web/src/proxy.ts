@@ -8,6 +8,9 @@ function withContentSecurityPolicy(response: NextResponse, policy: string) {
 }
 
 export function proxy(request: NextRequest) {
+  // This standalone HTML route sets its own hash-based CSP for the original handoff.
+  if (request.nextUrl.pathname === "/guild/multimodal/enter") return NextResponse.next();
+
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const isDevelopment = process.env.NODE_ENV === "development";
   const isLocal = process.env.APP_ENV === "local";
@@ -23,6 +26,7 @@ export function proxy(request: NextRequest) {
     stylePolicy,
     `img-src 'self' data: blob:${reviewAvatars}`,
     ...(pathname === "/review" ? ["media-src 'self' blob:", "worker-src 'self'"] : []),
+    ...(pathname === "/app" ? ["media-src 'self' https://*.bilivideo.com https://*.bilivideo.cn"] : []),
     "font-src 'self'",
     "connect-src 'self'",
     "object-src 'none'",

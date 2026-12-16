@@ -13,7 +13,44 @@ export function homeworkLink(raw) {
   } catch { return ''; }
 }
 
-export function assignmentMaterials() {
+export function isAcademyFormLink(url, kind) {
+  if (kind === 'form') return true;
+  const safe = homeworkLink(url);
+  if (!safe) return false;
+  const {hostname, pathname} = new URL(safe);
+  return /(?:^|\.)(?:feishu\.cn|larksuite\.com)\.*$/.test(hostname) &&
+    /^\/share\/base\/form\/[^/]+\/*$/.test(pathname);
+}
+
+function* formTitles(work) {
+  for (const [index, url] of (work.links || []).entries()) {
+    if (!isAcademyFormLink(url, work.linkKinds?.[url])) continue;
+    const title = (work.linkTitles?.[url] || '').trim();
+    yield {title, selector:`[data-brief-item-title="${index}"]`};
+  }
+}
+
+export function formTitleIssues(work, used = new Set()) {
+  const issues = [];
+  for (const {title, selector} of formTitles(work)) {
+    if (!title) issues.push({selector, message:'请填写飞书表单的材料名称，须与飞书成绩表中的「套题」完全一致。'});
+    else if (used.has(title)) issues.push({selector, message:`材料名称「${title}」重复，请使用不同的名称。`});
+    else used.add(title);
+  }
+  return issues;
+}
+
+// The workspace proxy returns plain messages, including conflicts with other courses.
+export function formTitleServerIssue(work, message) {
+  const conflict = /^材料名称「(.+)」(?:已被其他作业使用|重复)/u.exec(message);
+  if (!conflict) return;
+  for (const {title, selector} of formTitles(work)) {
+    if (title === conflict[1]) return {selector, message};
+  }
+}
+
+export function assignmentMaterials(scope = 'academy') {
+  const academy = scope === 'academy';
   return `<section class="assignment-materials" data-brief-tools aria-label="作业材料">
     <strong>作业材料</strong>
     <div class="brief-buttons">
@@ -27,11 +64,12 @@ export function assignmentMaterials() {
       <summary>用链接添加作业材料</summary>
       <div class="aw-link-fields">
         <label class="ac-field"><span>链接类型</span><select data-brief-kind>${linkKindsList.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
-        <label class="ac-field"><span>材料名称</span><input type="text" maxlength="240" data-brief-title placeholder="例如：课后考试表单"></label>
+        <label class="ac-field"><span>材料名称${academy ? ' <b class="required" data-brief-required hidden>必填</b>' : ''}</span><input type="text" maxlength="240" data-brief-title placeholder="例如：课后考试表单"></label>
         <label class="ac-field"><span>内部或外部地址</span><input type="text" inputmode="url" maxlength="4000" data-brief-url placeholder="粘贴飞书表单、云文档等链接"></label>
         <button type="button" class="ac-btn ac-btn-secondary" data-brief-add>添加链接</button>
       </div>
     </details>
+    ${academy ? '<small class="ac-muted">飞书表单的材料名称必填，必须与飞书成绩表中的「套题」完全一致，且不能与其他表单重名。</small>' : ''}
     <small class="ac-muted">最多 8 条链接、8 个附件。附件支持任意格式，合计最多 4 MB。</small>
     <ul class="brief-items" data-brief-items aria-label="已添加的作业材料" aria-live="polite"></ul>
     <div class="ac-inline-error" role="alert" data-brief-error></div>
@@ -48,14 +86,23 @@ export function bindAssignmentMaterials(root, {links, linkTitles = {}, linkKinds
   const input = get('[data-brief-url]');
   const linkButton = get('[data-brief-link]');
   const error = get('[data-brief-error]');
+  const requiredLabel = get('[data-brief-required]');
+  function updateTitleRequirement() {
+    if (!requiredLabel) return;
+    const required = isAcademyFormLink(input.value, kindSelect.value);
+    requiredLabel.hidden = !required;
+    // Drafts can be incomplete. Enforce required titles only on publication.
+    titleInput.setAttribute('aria-required', String(required));
+  }
   function draw() {
     const linkRows = links.map((url, i) => {
       const safe = homeworkLink(url);
       const customTitle = linkTitles[url] || '';
       const badge = linkKindBadge(linkKinds[url]);
+      const required = requiredLabel && isAcademyFormLink(url, linkKinds[url]);
       const anchor = safe ? `<a href="${e(safe)}" target="_blank" rel="noopener noreferrer">${e(url)}</a>` : e(url);
       return `<li class="brief-item-link"><span class="brief-item-badge"><small>${e(badge)}</small></span>
-        <label class="brief-link-meta"><input type="text" class="brief-item-title" data-brief-item-title="${i}" maxlength="240" aria-label="链接 ${i + 1} 名称" placeholder="输入材料名称（如：课后考试表单）" value="${e(customTitle)}"><small>${anchor}</small></label>
+        <label class="brief-link-meta">${required ? '<span>材料名称 <b class="required">必填</b></span>' : ''}<input type="text" class="brief-item-title" data-brief-item-title="${i}" maxlength="240" aria-label="链接 ${i + 1} 名称" ${required ? 'aria-required="true" placeholder="与飞书「套题」完全一致"' : 'placeholder="输入材料名称（如：课后考试表单）"'} value="${e(customTitle)}"><small>${anchor}</small></label>
         <button type="button" class="ac-btn ac-btn-ghost" data-brief-remove="link" data-index="${i}" aria-label="移除 ${e(customTitle.trim() || url)}">移除</button></li>`;
     }).join('');
     const fileRows = files.map((file, i) => `<li><span><small>附件</small> ${e(file.name)}</span>
@@ -71,6 +118,7 @@ export function bindAssignmentMaterials(root, {links, linkTitles = {}, linkKinds
     draft.url = input.value = '';
     draft.title = titleInput.value = '';
     error.textContent = '';
+    updateTitleRequirement();
   }
   function addLink() {
     const url = homeworkLink(input.value);
@@ -91,6 +139,7 @@ export function bindAssignmentMaterials(root, {links, linkTitles = {}, linkKinds
   kindSelect.value = draft.kind || 'link';
   titleInput.value = draft.title || '';
   input.value = draft.url || '';
+  updateTitleRequirement();
   setOpen(draft.open !== false);
   box.addEventListener('toggle', () => {
     draft.open = box.open;
@@ -98,9 +147,9 @@ export function bindAssignmentMaterials(root, {links, linkTitles = {}, linkKinds
   });
   linkButton.onclick = () => { setOpen(true); (titleInput.value ? input : titleInput).focus(); };
   get('[data-brief-add]').onclick = addLink;
-  kindSelect.onchange = () => { draft.kind = kindSelect.value; };
+  kindSelect.onchange = () => { draft.kind = kindSelect.value; updateTitleRequirement(); };
   titleInput.oninput = () => { draft.title = titleInput.value; error.textContent = ''; };
-  input.oninput = () => { draft.url = input.value; error.textContent = ''; };
+  input.oninput = () => { draft.url = input.value; error.textContent = ''; updateTitleRequirement(); };
   const onEnter = event => {
     if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); addLink(); }
   };

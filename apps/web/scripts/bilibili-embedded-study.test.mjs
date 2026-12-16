@@ -93,10 +93,86 @@ test('page CSP allows player.bilibili.com in frame-src while blocking arbitrary 
   assert.doesNotMatch(frameSrc, /www\.bilibili\.com|\*/);
 });
 
-test('AcademyStudyPage keeps Bilibili links inside Journey without target=_blank escape hatches while preserving external Feishu links', () => {
+test('Academy keeps timing and episode actions above the video and six playback rates inside it', () => {
+  const media = load('lib/academy-learning-media.ts');
+  const clock = load('lib/academy-media-clock.ts');
+  const list = load('app/project29/BilibiliEpisodeList.tsx', {'react/jsx-runtime':jsx});
+  const controls = load('app/project29/BilibiliPlayerControls.tsx', {
+    react:React, 'react/jsx-runtime':jsx, '@/lib/academy-media-clock':clock, './BilibiliEpisodeList':list,
+  });
+  const episode = {index:1, page:1, bvid:'BV1NGVo6BEgu', cid:'101', aid:'10', title:'第一集', durationSeconds:460};
+  const playlist = {mode:'pages', episodes:[episode, {...episode, index:2, page:2, cid:'102', title:'第二集'}],
+    index:1, sources:['https://media.bilivideo.com/lesson.mp4']};
+  const hooks = {...React, useState(initial) {
+    return React.useState(initial === null ? playlist : initial === true ? false : initial);
+  }};
+  const embedded = load('app/project29/AcademyBilibiliStudy.tsx', {
+    react:hooks, 'react/jsx-runtime':jsx, '@/lib/academy-media-clock':clock,
+    './BilibiliPlayerControls':controls, './BilibiliEpisodeList':list,
+  });
+  const {ExternalLinkStudy} = load('app/project29/ExternalLinkStudy.tsx', {
+    react:React, 'react/jsx-runtime':jsx, '@/lib/academy-learning-media':media,
+    './AcademyBilibiliStudy':embedded, './BilibiliEpisodeList':list,
+  });
+  const render = scope => renderToStaticMarkup(React.createElement(ExternalLinkStudy, {
+    target:{scope, courseId, revision:1, materialId:scope === 'legacy' ? 'link' : 'm1'},
+    href:'https://www.bilibili.com/video/BV1NGVo6BEgu/', label:'课程视频', savedSeconds:8, chapterRequiredSeconds:30,
+  }));
+  for (const scope of ['academy', 'legacy']) {
+    const html = render(scope);
+    const toolbar = html.slice(0,html.indexOf('academy-embedded-gate'));
+    assert.doesNotMatch(toolbar, /倍速|<select|播放视频|暂停视频/);
+    assert.deepEqual([...toolbar.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map(m => m[1]),
+      ['← 上一集','下一集 →','恢复计时','重置当前集']);
+    assert.match(toolbar, /class="academy-embedded-lock">P1\/2<\/span>/);
+    assert.doesNotMatch(toolbar, /受控学习框|锁定|BV1NGVo6BEgu/);
+    assert.match(html, /正在播放：<strong>第 1 集 · 第一集<\/strong>/);
+    const stage = html.slice(html.indexOf('academy-embedded-stage'), html.indexOf('<aside'));
+    assert.match(stage, /<video /);
+    assert.doesNotMatch(stage, /<video[^>]* controls(?:=|[ >])|<select/);
+    assert.match(html, /等待播放 · 未计时/);
+    assert.match(html, /还需 22 秒/);
+    assert.match(stage, /aria-label="播放视频".*aria-label="视频播放进度"|aria-label="视频播放进度".*aria-label="播放视频"/);
+    assert.match(stage, /aria-label="播放倍速"[^>]*>倍速<\/button>.*aria-label="静音".*aria-label="全屏"/);
+    assert.deepEqual([...stage.matchAll(/>([0-9.]+)x<\/button>/g)].map(m => m[1]),
+      ['2.0','1.5','1.25','1.0','0.75','0.5']);
+    assert.match(stage, /aria-checked="true"[^>]*>1.0x<\/button>/);
+    assert.equal(html.match(/aria-label="播放倍速"/g).length,1);
+    assert.doesNotMatch(html, /<iframe/);
+  }
+  playlist.index = 2;
+  assert.match(render('academy'), /class="academy-embedded-lock">P2\/2<\/span>/);
+  playlist.index = 1;
+  playlist.episodes = [episode];
+  assert.doesNotMatch(render('academy'), /academy-embedded-lock|受控学习框|BV1NGVo6BEgu/);
+  playlist.sources = [];
+  const fallback = render('academy');
+  assert.match(fallback, /<iframe[^>]+sandbox="allow-scripts allow-same-origin"/);
+  assert.match(fallback, /无法读取播放状态，暂不计时/);
+  assert.doesNotMatch(fallback, /<video|播放倍速|data-running="true"/);
+  playlist.episodes = [];
+  assert.match(render('academy'), /class="academy-embedded-lock">P1<\/span>/);
+  assert.match(render('academy'), /aria-label="快速选集"/);
+});
+
+test('Academy playback proxy forwards only course-scoped identifiers', async () => {
+  const calls = [];
+  const {GET} = load('app/api/learner/academy/bilibili-playback/route.ts', {
+    'next/server':{NextResponse:Response},
+    '@/lib/server/course-workspace': {courseProxy:(_request, role, path) => calls.push([role, path])},
+  });
+  const get = search => GET({nextUrl:new URL('http://localhost/?courseId='+courseId+'&revision=1&materialId=m1&'+search)});
+  assert.equal((await get('scope=village')).status,400);
+  assert.equal((await get('scope=academy&episode=301')).status,400);
+  await get('scope=academy&episode=2&bvid=ignored&url=https://bad.example');
+  assert.deepEqual(calls,[['LEARNER','/api/v1/me/academy/bilibili-playback?scope=academy&courseId='+courseId+'&revision=1&materialId=m1&episode=2']]);
+});
+
+test('Village AcademyStudyPage keeps the Bilibili iframe embedded while preserving external Feishu links', () => {
   const model = load('lib/academy-chapters.ts');
   const media = load('lib/academy-learning-media.ts');
   const externalStudy = load('app/project29/ExternalLinkStudy.tsx', {
+    './BilibiliEpisodeList': load('app/project29/BilibiliEpisodeList.tsx', {'react/jsx-runtime': jsx}),
     react: React,
     'react/jsx-runtime': jsx,
     '@/lib/academy-learning-media': media,
@@ -190,7 +266,7 @@ test('AcademyStudyPage keeps Bilibili links inside Journey without target=_blank
   assert.match(readerMarkup, /2 分 5 秒/);
 });
 
-test('EmbeddedBilibiliStudy foreground timer tracks focus, survives iframe focus, pauses on tab/window blur, and resumes on return', async () => {
+test('Village iframe timer tracks focus, survives iframe focus, pauses on tab/window blur, and resumes on return', async () => {
   const media = load('lib/academy-learning-media.ts');
   const slots = [];
   let cursor = 0;
@@ -269,6 +345,7 @@ test('EmbeddedBilibiliStudy foreground timer tracks focus, survives iframe focus
   };
 
   const { ExternalLinkStudy } = load('app/project29/ExternalLinkStudy.tsx', {
+    './BilibiliEpisodeList': load('app/project29/BilibiliEpisodeList.tsx', {'react/jsx-runtime': jsx}),
     react: hooks,
     'react/jsx-runtime': jsx,
     '@/lib/academy-learning-media': media,
@@ -280,7 +357,7 @@ test('EmbeddedBilibiliStudy foreground timer tracks focus, survives iframe focus
   });
 
   let openedCount = 0;
-  const target = { scope: 'academy', courseId, revision: 1, materialId: 'bili-1' };
+  const target = { scope: 'village', courseId, revision: 1, materialId: 'bili-1' };
   const render = () => {
     cursor = 0;
     effects = [];
@@ -504,6 +581,7 @@ test('admin chapter required study duration locks learner homework links until s
     '@/lib/homework-answer': answer,
   });
   const externalStudy = load('app/project29/ExternalLinkStudy.tsx', {
+    './BilibiliEpisodeList': load('app/project29/BilibiliEpisodeList.tsx', {'react/jsx-runtime': jsx}),
     react: React,
     'react/jsx-runtime': jsx,
     '@/lib/academy-learning-media': media,

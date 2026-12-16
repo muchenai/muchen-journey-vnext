@@ -237,9 +237,13 @@ def validate_assessments(chapter, material_ids, publish, coursework_asset, prior
         row = dict(id=uid, prompt=text(item.get("prompt"), 4000, publish and not (files or links)),
                    xp=xp_value)
         if coursework_asset is not None:
-            from journey_api.academy_results import binding
-            row["feishuQuizSet"] = binding(item)
-            if not village:
+            if village:
+                from journey_api.academy_results import binding
+                row["feishuQuizSet"] = binding(item)
+            else:
+                # Preserve legacy metadata without accepting a binding from the client.
+                if settings.get("feishuQuizSet"):
+                    row["feishuQuizSet"] = settings["feishuQuizSet"]
                 row["xp"] = 0
             row["type"] = assignment_type(item.get("type", "assignment"))
             if settings.get("reviewerId"):
@@ -389,14 +393,27 @@ def retired_learning(course, *, legacy=False):
         if "durationSeconds" in material:
             material["durationSeconds"] = float(material["durationSeconds"])
     encoded = json.dumps(signature, sort_keys=True, separators=(",", ":")).encode()
-    return {"signature": hashlib.sha256(encoded).hexdigest(), "revision": course["learningRevision"]}
+    retired = {"signature": hashlib.sha256(encoded).hexdigest(), "revision": course["learningRevision"]}
+    if course.get("scope") == "academy" and not legacy:
+        from journey_api.course_binding_progress import learning_requirements
+
+        # Drafts may already differ from the last live edition when it is taken down.
+        retired["requirements"] = learning_requirements(course)
+    return retired
 
 
 def publish_edition(row, draft, *, session=None):
     prior = row.live or row.draft or {}
     retired = draft.pop("_retiredLearning", None)
     draft["learningRevision"] = draft["revision"]
-    if prior.get("learningRevision") and study_signature(draft) == study_signature(prior):
+    if row.scope == "academy":
+        # An edition is not a new learning round. Keep files, timers, reviews and awards
+        # attached to the same record, including after taking down and republishing.
+        if row.live:
+            draft["learningRevision"] = row.live["learningRevision"]
+        elif retired:
+            draft["learningRevision"] = retired["revision"]
+    elif prior.get("learningRevision") and study_signature(draft) == study_signature(prior):
         draft["learningRevision"] = prior["learningRevision"]
     elif retired and any(retired_learning(draft, legacy=legacy)["signature"] == retired["signature"]
                          for legacy in (False, True)):
@@ -405,12 +422,14 @@ def publish_edition(row, draft, *, session=None):
     draft.pop("contentText", None)
     if draft.get("required"):
         draft["requiredSince"] = prior.get("requiredSince") or now().isoformat()
-    if session is not None and row.live and prior.get("learningRevision"):
-        from journey_api.course_binding_progress import (
-            preserve_binding_material_progress,
-            preserve_completed_duration_progress,
-        )
-        preserve_binding_material_progress(session, row, prior, draft)
+    if session is not None and row.scope == "academy" and (row.live or retired):
+        from journey_api.course_binding_progress import learning_requirements, preserve_academy_progress
+
+        previous = learning_requirements(row.live) if row.live else retired.get("requirements")
+        preserve_academy_progress(session, row, previous, draft)
+    elif session is not None and row.live and prior.get("learningRevision"):
+        from journey_api.course_binding_progress import preserve_completed_duration_progress
+
         preserve_completed_duration_progress(session, row, prior, draft)
     row.live = deepcopy(draft)
 

@@ -21,7 +21,11 @@ export type AcademyItem = {
   linkStudySeconds?: number;
   linkSecondsById?: Record<string, number>;
   completionStatus?: "pending" | "approved" | "assignments" | null;
+  requirementsPreserved?: boolean;
   studyStatus?: "completed" | "learning" | "not_started";
+  manualCourseStatus?: "completed" | "learning" | "not_started" | null;
+  manualUpdatedAt?: string | null;
+  materialStatuses?: Record<string, "completed" | "learning" | "not_started">;
   enhanced?: boolean;
   chapters?: AcademyChapter[];
   chapterHomeworkIds?: string[];

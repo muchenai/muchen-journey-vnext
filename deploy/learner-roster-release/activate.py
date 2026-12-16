@@ -1,13 +1,13 @@
-"""Publish embedded Bilibili study player, chapter duration gates, and multi-select learner roster export."""
+"""Release Academy progress, feedback, player and roster changes with the multimodal guild."""
 import json
 import re
 
 from dynamic_release import Activation, SECRET_FILES, PACKAGE_FILES, event, execute
 from canary_schema_upgrade import COPY_FILES, ENV_FILES, ROOT, Upgrade, env_values, read_file, require
 
-BASE = "c8f8f82a5675242547b5c9fe0eff1313645f7a47"
-PRIOR = "b87d88a494508dd2a6d0a8415c365c96cf4b581e"
-BASE_BUILD = "49458684533"
+BASE = "77631d18af5ec32a56f40807ed7629928945ccb9"
+PRIOR = "c8f8f82a5675242547b5c9fe0eff1313645f7a47"
+BASE_BUILD = "49549824387"
 SCHEMA = "0073_mall_exchange_delivery"
 RESTORE = "ghcr.io/muchenai/muchen-journey-vnext-dbrestore@sha256:1517ffbd8fdf7c4946535604bfa8df5299456b7749e5396c0edcbb345fe76d6a"
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { completionStageLabel } from "@/lib/academy-chapters";
+import { academyCourseCompleted, completionStageLabel } from "@/lib/academy-chapters";
 import { handleExternalAnchorClick } from "@/lib/academy-learning-media";
 
 import { estimatedTime, hoursFromMinutes, minutesFromHours } from "../../../public/review-native/learning-duration.js";
@@ -26,8 +26,8 @@ function matchesKind(course: AcademyItem, kind: string) {
   return kind === "all" || (course.enhanced ? course.materials?.some(material=>material.kind===kind) : course.type===kind);
 }
 function courseStage(course: AcademyItem) {
-  return course.studyStatus || (course.completed ? "completed"
-    : course.progress > 0 || course.seconds > 0 ? "learning" : "not_started");
+  if (academyCourseCompleted(course)) return "completed";
+  return course.studyStatus || (course.progress > 0 || course.seconds > 0 ? "learning" : "not_started");
 }
 const stageLabels = {completed:"已完成", learning:"学习中", not_started:"未学习"};
 function learningStatus(course: AcademyItem) {
@@ -62,7 +62,7 @@ function AcademyCatalog({ active, savedOnly, query, onSaved, onClearSearch, home
   if (!active && share) setShare(null);
   useEffect(() => { if (!notice) return; const timer = window.setTimeout(() => setNotice(""), 5000); return () => window.clearTimeout(timer); }, [notice]);
   const favorites = academy.courses.filter(course => course.favorite);
-  const completed = academy.courses.filter(course => course.completed);
+  const completed = academy.courses.filter(course => academyCourseCompleted(course));
   const started = academy.courses.filter(course => courseStage(course) !== "not_started");
   const search = query.trim().toLocaleLowerCase();
   const pool = savedOnly ? favorites : view === "records" ? started : academy.courses;
@@ -88,7 +88,7 @@ function AcademyCatalog({ active, savedOnly, query, onSaved, onClearSearch, home
   const isCatalog = !savedOnly && view === "courses";
   const filtered = Boolean(search || tag !== "all" || kind !== "all" || stage !== "all");
   const sectionTitle = filtered ? "筛选结果" : savedOnly ? "收藏的课程" : view === "records" ? "已开始的课程" : sort === "newest" ? "最新课程" : "全部课程";
-  const inProgress = started.filter(course => !course.completed);
+  const inProgress = started.filter(course => !academyCourseCompleted(course));
   const personalCourses = inProgress.length ? inProgress : favorites;
   const cardProps = { category, learningStatus, busyFavorite, courseHref: academyCourseHref, onFavorite: toggle };
   return <section className="academy-learning academy-catalog">

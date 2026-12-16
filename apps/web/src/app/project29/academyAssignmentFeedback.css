@@ -1,4 +1,13 @@
 .academy-feedback-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.academy-feedback-decision {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-block: 14px 8px;
+  overflow-wrap: anywhere;
+}
+.academy-feedback-decision small { flex-basis: 100%; opacity: .8; }
 .academy-feedback-bar {
   display: flex;
   align-items: center;

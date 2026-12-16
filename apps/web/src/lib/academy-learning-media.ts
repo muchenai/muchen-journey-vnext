@@ -19,16 +19,25 @@ export type AcademyMedia = {
 
 export type AcademyWatchSnapshot = {
   watchedSeconds: number;
+  studySeconds?: number;
   positionSeconds: number;
   durationSeconds: number;
   completed: boolean;
+  manualStatus?: "completed" | "learning" | "not_started";
   updatedAt: string | null;
 };
 
-type VideoCoverage = Pick<AcademyWatchSnapshot, "watchedSeconds" | "durationSeconds" | "completed">;
+export function academyWatchPreview(saved: AcademyWatchSnapshot, frontier: number, positionSeconds: number): AcademyWatchSnapshot {
+  // A replacement video can have a different duration. Only newly covered seconds count toward study time.
+  const preview = { ...saved, watchedSeconds: frontier, positionSeconds };
+  if (saved.studySeconds != null) preview.studySeconds = saved.studySeconds + Math.max(0, frontier - saved.watchedSeconds);
+  return preview;
+}
+
+type VideoCoverage = Pick<AcademyWatchSnapshot, "watchedSeconds" | "durationSeconds" | "completed" | "manualStatus">;
 
 function watchedFraction(watch: VideoCoverage | undefined) {
-  if (!watch) return 0;
+  if (!watch || watch.manualStatus === "not_started") return 0;
   if (watch.completed) return 1;
   if (!(watch.durationSeconds > 0) || !Number.isFinite(watch.watchedSeconds)) return 0;
   // Only a confirmed completion gives a video its final fraction.

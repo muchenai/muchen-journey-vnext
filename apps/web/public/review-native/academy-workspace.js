@@ -1,10 +1,11 @@
 import { escapeHtml as e } from './core.js?v=20261030-member-action-spacing';
-import { bindEditor, createEditor, renderCourseActions, renderEditor } from './academy-workspace-editor.js?v=20261214-study-duration';
+import { bindEditor, changeMaterialUrl, createEditor, renderCourseActions, renderEditor } from './academy-workspace-editor.js?v=20261216-course-progress';
 import { renderCoursePreview } from './village-course-preview.js?v=20261213-village-course-homework';
-import { bindLearnerRoster, chapterReflections, courseDetail, learnerRoster, permissions, renderWorkspace } from './academy-workspace-views.js?v=20261214-roster-multi';
-import { createHomeworkAdmin } from './academy-homework.js?v=20261211-auto-pass-feishu';
+import { bindLearnerRoster, chapterReflections, courseDetail, learnerRoster, permissions, renderWorkspace } from './academy-workspace-views.js?v=20261216-learning-status';
+import { openLearningStatus } from './academy-learning-status.js?v=20261216-learning-status';
+import { createHomeworkAdmin } from './academy-homework.js?v=20261216-form-titles';
 import { bindFieldFeedback, showFieldError } from './field-feedback.js';
-import { createCourseCompletions } from './academy-course-completions.js';
+import { createCourseCompletions } from './academy-course-completions.js?v=20261216-learning-status';
 
 const initialFilters=()=>({tab:'courses',tag:'',status:'',search:'',progressCourse:''});
 
@@ -262,6 +263,26 @@ export function createAcademyWorkspace({ui,legacy,scope='academy',onNewPublicati
     finally {delete modal.dataset.operationPending;modal.removeAttribute('aria-busy');}
   }
   function finish(message){ui.closeModal();refresh();ui.toast(message);}
+  function editMaterialUrl(material) {
+    const video=material.kind==='video';
+    dialog(`<h2>修改材料地址</h2><form>
+      <div class="ac-modal-body"><label class="ac-field"><span>${e(material.taskTitle || material.title)}</span>
+        <input name="address" type="text" inputmode="url" maxlength="4000" required value="${e(material.url)}">
+        <small>更换地址会保留这项任务的学习记录。如需新增任务，请另行添加材料。${video?'修改时会重新读取视频时长。':''}</small></label></div>
+      <footer class="ac-modal-footer"><button type="button" class="ac-btn ac-btn-secondary" data-aw-close>取消</button>
+      <button type="submit" class="ac-btn ac-btn-primary">应用修改</button></footer></form>`,modal=>{
+      const form=modal.querySelector('form'), input=form.elements.address;
+      form.onsubmit=event=>{
+        event.preventDefault();
+        void dialogAction(modal,input,async()=>{
+          input.readOnly=true;
+          try { await changeMaterialUrl(material,input.value); }
+          finally { input.readOnly=false; }
+        },()=>finish('材料地址已修改，发布课程后生效'));
+      };
+      queueMicrotask(()=>{if (modal.isConnected) input.focus();});
+    });
+  }
   function tagsDialog(tags=[...data.tags]) {
     dialog(`<h2>课程标签</h2><div class="ac-modal-body"><form class="aw-inline-form" data-aw-new-tag><label>新标签<input name="tag" required placeholder="标签名称"></label><button class="ac-btn ac-btn-secondary">添加</button></form><div class="aw-tags">${tags.map((t,i)=>`<span>${e(t)}<button type="button" aria-label="移除 ${e(t)}" data-aw-drop-tag="${i}">×</button></span>`).join('')||'<p class="ac-muted">尚未设置课程标签</p>'}</div><p class="ac-inline-error" role="alert" data-aw-error></p></div><footer class="ac-modal-footer"><button type="button" class="ac-btn ac-btn-secondary" data-aw-close>取消</button><button type="button" class="ac-btn ac-btn-primary" data-aw-save-tags>保存标签</button></footer>`,modal=>{
       modal.querySelector('form').onsubmit=event=>{
@@ -315,7 +336,7 @@ export function createAcademyWorkspace({ui,legacy,scope='academy',onNewPublicati
     root.querySelectorAll('[data-aw-reload]').forEach(b=>{b.onclick=activate;});
     if(!data){if(!loading&&!error)void activate();return;}
     if(editor){
-      bindEditor(root,editor,{refresh,cancel,icon:ui.icon,manageTags:()=>tagsDialog(),save:async(course,intent)=>{
+      bindEditor(root,editor,{refresh,cancel,icon:ui.icon,editMaterialUrl,manageTags:()=>tagsDialog(),save:async(course,intent)=>{
         await mutate({action:'saveCourse',course,intent});
         editor=null;state=initialFilters();
         ui.toast(intent==='draft'?'草稿已保存':permissions(data).isSuperAdmin?(village?(course.required?'必修课程已发布':'普通任务已发布'):'课程已发布'):'已提交发布审核');
@@ -340,6 +361,10 @@ export function createAcademyWorkspace({ui,legacy,scope='academy',onNewPublicati
     listen('[data-hw-new]',manageHomework);
     listen('[data-aw-learners]',()=>dialog(learnerRoster(data),modal=>bindLearnerRoster(modal,data)));
     listen('[data-aw-reflections]',showReflections);
+    if (!village && data.isSuperAdmin) listen('[data-aw-adjust]',button=>{
+      openLearningStatus({button, dialog, ui, request:payload=>requestCourseWorkspace(endpoint,payload),
+        reload:async()=>{if(active && !editor) await activate();}});
+    });
     listen('[data-aw-legacy]',()=>{historyView=true;refresh();void legacy.activate();});
     listen('[data-aw-tab]',b=>{
       if (b.dataset.awTab==='homework') { void openHomework();return; }

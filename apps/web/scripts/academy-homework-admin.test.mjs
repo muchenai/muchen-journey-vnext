@@ -65,6 +65,21 @@ test('independent homework requires an eligible reviewer when publishing, and au
   assert.doesNotMatch(homeworkList({...data,works:[viewOnly]},'submitted',''),/data-hw-entry/);
 });
 
+test('standalone Academy form titles are required and unique at publication only',()=>{
+  const link='https://example.com/task', form='https://team.feishu.cn/share/base/form/shrcnA';
+  const second='https://example.com/test';
+  const task={...work,links:[link,form,second],linkKinds:{[second]:'form'},
+    linkTitles:{[link]:'同名', [form]:'  ',[second]:'同名'},feishuQuizSet:'历史套题'};
+  assert.match(homeworkEditor(task,data),/材料名称必填，必须与飞书成绩表中的「套题」完全一致/);
+  assert.equal(homeworkIssue(task,'draft',data.reviewers),'');
+  assert.match(homeworkIssue(task,'publish',data.reviewers),/请填写飞书表单的材料名称/);
+  task.linkTitles[form]=' 同名 ';
+  assert.equal(homeworkIssue(task,'draft',data.reviewers),'');
+  assert.match(homeworkIssue(task,'publish',data.reviewers),/材料名称「同名」重复/);
+  task.linkTitles[form]='课后测验';
+  assert.equal(homeworkIssue(task,'publish',data.reviewers),'');
+});
+
 test('existing brief files point to the protected staff download and the roster exposes review actions',()=>{
   const html=homeworkResources('<abc>',['https://example.com/?k=1&v=2','javascript:alert(1)'],[{id:'id',name:'文档<1>.pdf',size:8192}]);
   assert.ok(html.includes('&lt;abc&gt;') && html.includes('文档&lt;1&gt;.pdf'));

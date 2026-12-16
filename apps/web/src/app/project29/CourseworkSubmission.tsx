@@ -1,7 +1,7 @@
 "use client";
 
 import { useId } from "react";
-import { reviewLabels, type AcademyAssessment, type ChapterSubmission } from "@/lib/academy-chapters";
+import { manualWorkLabels, reviewLabels, type AcademyAssessment, type ChapterSubmission, type ManualWorkStatus } from "@/lib/academy-chapters";
 
 import { handleHomeworkLinkClick, validLink, type HomeworkAnswer } from "@/lib/homework-answer";
 import "./homeworkComposer.css";
@@ -12,6 +12,8 @@ type Props = {
   anchorId?: string;
   materialTitle?: string;
   submission?: ChapterSubmission;
+  manualStatus?: ManualWorkStatus;
+  onOpen?: () => void;
   unlocked: boolean;
   village?: boolean;
   onSubmit: (answer: HomeworkAnswer) => Promise<void>;
@@ -34,27 +36,28 @@ export function CourseworkSubmission(props: Props) {
 
 function statusToneOf(status?: string) {
   if (status === "returned") return "warn";
-  if (status === "submitted" || status === "sync_pending") return "pending";
+  if (status === "todo" || status === "submitted" || status === "sync_pending") return "pending";
   return "pass";
 }
 
-function AcademyCoursework({number, assessment, submission, anchorId}: Props) {
+function AcademyCoursework({number, assessment, submission, manualStatus, anchorId, onOpen}: Props) {
   const promptId = useId();
-  const returned = submission?.status === "returned";
+  const returned = !manualStatus && submission?.status === "returned";
   const links = assessment.links?.filter(validLink) ?? [];
   const hasMaterials = links.length > 0 || !!assessment.files?.length;
   const hasPlatformAnswer = Boolean(submission && !submission.feishuResult && (submission.text || submission.links?.length || submission.files?.length));
-  const statusText = submission?.feishuResult && submission.status === "returned"
+  const statusText = manualStatus ? `管理员设置 · ${manualWorkLabels[manualStatus]}` : submission?.feishuResult && submission.status === "returned"
     ? "未合格"
     : reviewLabels[submission?.status ?? "passed"];
   const hasReviewNotes = Boolean(submission && (submission.feedback || submission.xpFeedback || (!returned && hasPlatformAnswer)));
   return <article id={anchorId} tabIndex={-1} className="homework-question" aria-labelledby={assessment.prompt ? promptId : undefined}
     aria-label={assessment.prompt ? undefined : `作业 ${number}`}>
-    {(assessment.prompt || submission) && <div className="homework-card-top">
+    {(assessment.prompt || submission || manualStatus) && <div className="homework-card-top">
       {assessment.prompt ? <p className="homework-prompt" id={promptId}>{assessment.prompt}</p> : <span />}
-      {submission && <span role="status" className="homework-status-pill" data-tone={statusToneOf(submission.status)}>{statusText}</span>}
+      {(submission || manualStatus) && <span role="status" className="homework-status-pill" data-tone={statusToneOf(manualStatus ?? submission?.status)}>{statusText}</span>}
     </div>}
-    {hasMaterials && <ul className="homework-materials" data-divided={Boolean(assessment.prompt || submission) || undefined} aria-label="老师布置的作业材料">
+    {hasMaterials && <ul className="homework-materials" data-divided={Boolean(assessment.prompt || submission || manualStatus) || undefined} aria-label="老师布置的作业材料"
+      onClickCapture={event => { if ((event.target as Element).closest("a")) onOpen?.(); }}>
       {links.map((url,i) => <li key={i}><a className="homework-material-btn" href={url} target="_blank" rel="noopener noreferrer" onClick={event => handleHomeworkLinkClick(event, url)}><span className="homework-btn-label">{assessment.linkTitles?.[url]?.trim() || url}</span></a></li>)}
       {assessment.files?.map(file => <li key={file.id}><a className="homework-material-btn" href={file.url} download={file.name}><span className="homework-btn-label">{file.name}</span></a></li>)}
     </ul>}

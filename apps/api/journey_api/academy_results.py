@@ -1,4 +1,4 @@
-"""Read-only Feishu grade ingestion; provider results never approve homework or XP."""
+"""Read Feishu grades, match coursework and leave final course rewards to review."""
 import json
 import logging
 import math
@@ -14,11 +14,13 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select, text as sql_text
 from sqlalchemy.orm import Session
 
+from journey_api.academy_material_names import form_titles, material_names
+from journey_api.academy_progress import completion_receipt, manual_statuses
 from journey_api.academy_routes import fail, now, require_staff_entry
 from journey_api.account_learning_owner import course_reset_cutoff, lock_learning_round
 from journey_api.auth import Actor, get_actor, inherited_learner_ids, require_company_learner, require_role
 from journey_api.config import get_settings
-from journey_api.course_answers import assessment_answer, put_answer
+from journey_api.course_answers import assessment_answer, assessment_passed, put_answer
 from journey_api.course_workspace_content import chapter_assessments, text
 from journey_api.course_workspace_models import CourseStudyRecord, WorkspaceCourse
 from journey_api.db import SessionLocal, get_db
@@ -35,29 +37,50 @@ FIELD_TYPES = {"套题": 3, "提交人": 11, "结果": 3, "提交时间": 5}
 
 
 def binding(raw):
-    """Empty means the existing in-platform submission workflow."""
+    """Explicit quiz bindings are still supported for Village courses."""
     return text(raw.get("feishuQuizSet"), 240)
 
 
-def ensure_unique_bindings(session, organization_id, course_id, course, work_id=None, quiz=None):
+def _course_names(course):
+    for chapter in course["chapters"]:
+        for task in chapter_assessments(chapter):
+            if course["scope"] == "academy":
+                yield from form_titles(task)
+            elif task.get("feishuQuizSet"):
+                yield task["feishuQuizSet"]
+
+
+def ensure_unique_bindings(session, organization_id, course_id, course, *, work_id=None, work=None):
+    """Validate within this publication and against the organization's live assignments."""
     from journey_api.academy_homework_models import AcademyHomework
+
+    requested = set()
+    for name in form_titles(work) if work is not None else _course_names(course):
+        if not name:
+            fail("请填写飞书表单的材料名称，须与飞书成绩表中的「套题」完全一致。")
+        if name in requested:
+            fail(f"材料名称「{name}」重复，请使用不同的名称。", 409)
+        requested.add(name)
+    if not requested:
+        return
+
+    # Serialise the check and publication, including approval of previously submitted drafts.
     if session.get_bind().dialect.name == "postgresql":
         session.execute(sql_text("SELECT pg_advisory_xact_lock(74107101)"))
     occupied = set()
-    for row in session.scalars(select(WorkspaceCourse).where(WorkspaceCourse.organization_id == organization_id,
-            WorkspaceCourse.scope.in_(("academy", "village")), WorkspaceCourse.live.is_not(None))):
-        if row.id == course_id and work_id is None:
+    for cid, live in session.execute(select(WorkspaceCourse.id, WorkspaceCourse.live).where(
+            WorkspaceCourse.organization_id == organization_id, WorkspaceCourse.scope.in_(("academy", "village")),
+            WorkspaceCourse.live.is_not(None))):
+        if cid == course_id and work_id is None:
             continue
-        occupied.update(t.get("feishuQuizSet") for ch in row.live["chapters"] for t in chapter_assessments(ch) if t.get("feishuQuizSet"))
-    for work in session.scalars(select(AcademyHomework).where(AcademyHomework.organization_id == organization_id,
-            AcademyHomework.status == "published")):
-        if work.id != work_id and work.content.get("feishuQuizSet"):
-            occupied.add(work.content["feishuQuizSet"])
-    requested = [quiz] if work_id else [t.get("feishuQuizSet") for ch in course["chapters"] for t in chapter_assessments(ch)]
-    for name in filter(None, requested):
-        if name in occupied:
-            fail("套题「" + name + "」已关联其他作业，请为每份作业选择不同的套题。", 409)
-        occupied.add(name)
+        occupied.update(_course_names(live))
+    for wid, content in session.execute(select(AcademyHomework.id, AcademyHomework.content).where(
+            AcademyHomework.organization_id == organization_id, AcademyHomework.status == "published")):
+        if wid != work_id:
+            occupied.update(material_names(content))
+    duplicate = min(requested & occupied, default=None)
+    if duplicate:
+        fail(f"材料名称「{duplicate}」已被其他作业使用，请使用不同的名称。", 409)
 
 
 def pages(client, path, params, body=None):
@@ -190,13 +213,12 @@ def replacement(previous, source):
                 expectedXp=0, awardedXp=0, feedback="", feishuResult=source, syncedAt=now().isoformat())
 
 
-def ingest(session, settings, records, form_quiz_sets=None):
+def ingest(session, settings, records, form_quiz_sets=None, *, catalog_loader=None):
     from journey_api.academy_homework_models import AcademyHomework, AcademyHomeworkRecipient, AcademyHomeworkSubmission
     from journey_api.course_learning import new_state
     from journey_api.models import (Assignment, AssignmentStatus, Enrollment, EnrollmentStatus,
         Submission, SubmissionVersion, TaskDefinition, TaskDefinitionStatus, TaskVersion)
     from journey_api.review_admin_models import PublishedTaskContent, ReviewAdminTask
-    form_map = form_quiz_sets or {}
     org = settings.feishu_learner_organization_id
     if not org:
         fail("尚未配置公司组织，无法匹配飞书学员。", 503)
@@ -212,45 +234,53 @@ def ingest(session, settings, records, form_quiz_sets=None):
         old = latest.get(k)
         if old is None or (source["submittedMs"], source["recordId"]) > (old["submittedMs"], old["recordId"]):
             latest[k] = source
-    targets = defaultdict(list)
-    form_targets = defaultdict(list)
-    unbound = []
+    academy_targets = defaultdict(list)
+    village_targets = defaultdict(list)
+    village_form_targets = defaultdict(list)
+    village_unbound = []
     courses = session.scalars(select(WorkspaceCourse).where(WorkspaceCourse.organization_id == org,
-        WorkspaceCourse.scope.in_(("academy", "village")), WorkspaceCourse.live.is_not(None))).all()
+        WorkspaceCourse.scope.in_(("academy", "village")), WorkspaceCourse.live.is_not(None),
+        WorkspaceCourse.draft["status"].as_string().is_distinct_from("deleted"))).all()
     published_works = session.scalars(select(AcademyHomework).where(
         AcademyHomework.organization_id == org, AcademyHomework.status == "published")).all()
-    course_ids = {c.id for c in courses}
+    academy_ids = {c.id for c in courses if c.scope == "academy"}
 
-    def register_form_tokens(entry, links, explicit_quiz):
+    def village_catalog():
+        nonlocal form_quiz_sets
+        if form_quiz_sets is None:
+            form_quiz_sets = catalog_loader() if catalog_loader else {}
+        return form_quiz_sets
+
+    def register_village_form(entry, links, explicit_quiz):
         for tok in share_tokens(links, explicit_quiz):
-            mapped_quiz = form_map.get(tok)
-            if mapped_quiz and entry not in form_targets[mapped_quiz]:
-                form_targets[mapped_quiz].append(entry)
+            mapped_quiz = village_catalog().get(tok)
+            if mapped_quiz and entry not in village_form_targets[mapped_quiz]:
+                village_form_targets[mapped_quiz].append(entry)
+
+    def register_academy(entry, task):
+        # Keep duplicate names even within a task. A grade identifies a single form by name only.
+        for name in material_names(task):
+            academy_targets[name].append(entry)
 
     for c in courses:
         c_unbound = []
         for ch in c.live["chapters"]:
             for task in chapter_assessments(ch):
                 entry = (c.id, ch["id"], task["id"], None)
-                register_form_tokens(entry, task.get("links", []), task.get("feishuQuizSet", ""))
+                if c.scope == "academy":
+                    register_academy(entry, task)
+                    continue
+                register_village_form(entry, task.get("links", []), task.get("feishuQuizSet", ""))
                 if task.get("feishuQuizSet"):
-                    targets[task["feishuQuizSet"]].append(entry)
+                    village_targets[task["feishuQuizSet"]].append(entry)
                 else:
                     link_names = tuple(v.strip() for v in (task.get("linkTitles") or {}).values() if isinstance(v, str) and v.strip())
                     c_unbound.append((entry, (c.live.get("title") or "").strip(), (ch.get("title") or "").strip(), (task.get("prompt") or "").strip(), link_names))
-        for w in published_works:
-            if w.course_id == c.id and not w.content.get("feishuQuizSet"):
-                link_names = tuple(v.strip() for v in (w.content.get("linkTitles") or {}).values() if isinstance(v, str) and v.strip())
-                c_unbound.append(((w.course_id, None, None, w.id), (c.live.get("title") or "").strip(),
-                                  (w.content.get("chapterTitle") or "").strip(), (w.content.get("title") or "").strip(), link_names))
         for entry, c_title, ch_title, item_title, link_names in c_unbound:
-            unbound.append((entry, c_title, ch_title, item_title, link_names, len(c_unbound)))
+            village_unbound.append((entry, c_title, ch_title, item_title, link_names, len(c_unbound)))
     for w in published_works:
-        if w.course_id in course_ids:
-            entry = (w.course_id, None, None, w.id)
-            register_form_tokens(entry, w.content.get("links", []), w.content.get("feishuQuizSet", ""))
-            if w.content.get("feishuQuizSet"):
-                targets[w.content["feishuQuizSet"]].append(entry)
+        if w.course_id in academy_ids:
+            register_academy((w.course_id, None, None, w.id), w.content)
 
     novice_rows = session.execute(
         select(TaskVersion.id, TaskVersion.task_definition_id, TaskVersion.version, PublishedTaskContent.content,
@@ -288,35 +318,40 @@ def ingest(session, settings, records, form_quiz_sets=None):
     for def_id, info in novice_by_def.items():
         snap_content = info["content"]
         entry = (def_id, "__novice_task__", None, None)
-        register_form_tokens(entry, info["urls"], snap_content.get("feishuQuizSet", ""))
+        register_village_form(entry, info["urls"], snap_content.get("feishuQuizSet", ""))
         if snap_content.get("feishuQuizSet"):
-            targets[snap_content["feishuQuizSet"]].append(entry)
+            village_targets[snap_content["feishuQuizSet"]].append(entry)
         else:
             form_title = (snap_content.get("assessmentTitle") or "").strip()
             link_names = (form_title,) if form_title else ()
-            unbound.append((entry, (snap_content.get("title") or "").strip(), "", form_title, link_names, 1))
-    def fallback_matches(quiz):
-        exact = [entry for entry, c_title, ch_title, item_title, link_names, _ in unbound
+            village_unbound.append((entry, (snap_content.get("title") or "").strip(), "", form_title, link_names, 1))
+
+    def village_fallback_matches(quiz):
+        exact = [entry for entry, c_title, ch_title, item_title, link_names, _ in village_unbound
                  if quiz in ({c_title, f"{c_title}课后作业", ch_title, f"{ch_title}课后作业", item_title, f"{item_title}课后作业", *link_names} - {"", "课后作业"})]
         if exact:
             return exact
-        return [entry for entry, c_title, _, _, _, count in unbound if count == 1 and len(c_title) >= 2 and c_title in quiz]
+        return [entry for entry, c_title, _, _, _, count in village_unbound if count == 1 and len(c_title) >= 2 and c_title in quiz]
 
-    def task_matches_quiz(explicit_quiz, links, quiz):
+    def village_task_matches_quiz(explicit_quiz, links, quiz):
         if explicit_quiz == quiz:
             return True
-        if any(form_map.get(tok) == quiz for tok in share_tokens(links, explicit_quiz)):
+        if any(village_catalog().get(tok) == quiz for tok in share_tokens(links, explicit_quiz)):
             return True
         return not explicit_quiz
 
     changed = unmatched = ambiguous = 0
     for (open_id, quiz), source in sorted(latest.items()):
-        explicit = targets.get(quiz)
-        by_form = form_targets.get(quiz) if not explicit else None
-        matches = explicit or by_form or fallback_matches(quiz)
-        if not matches or (not by_form and len(matches) != 1):
-            ambiguous += int(len(matches) > 1 and not by_form)
-            unmatched += int(not matches)
+        academy = academy_targets.get(quiz)
+        explicit = village_targets.get(quiz)
+        by_form = village_form_targets.get(quiz) if not explicit else None
+        village = explicit or by_form or village_fallback_matches(quiz)
+        matches = academy or village
+        if not matches:
+            unmatched += 1
+            continue
+        if (academy and village) or (not by_form and len(matches) != 1):
+            ambiguous += 1
             continue
         identity = session.scalar(select(ExternalIdentity).join(User, User.id == ExternalIdentity.user_id).where(
             ExternalIdentity.organization_id == org, ExternalIdentity.provider == "FEISHU", ExternalIdentity.revoked_at.is_(None),
@@ -354,7 +389,7 @@ def ingest(session, settings, records, form_quiz_sets=None):
                 snap = session.get(PublishedTaskContent, assignment.task_version_id)
                 if not snap or snap.content.get("completionMode") != "form":
                     continue
-                if not task_matches_quiz(snap.content.get("feishuQuizSet", ""), [snap.content.get("assessmentUrl", "")], quiz):
+                if not village_task_matches_quiz(snap.content.get("feishuQuizSet", ""), [snap.content.get("assessmentUrl", "")], quiz):
                     continue
                 submission = session.scalar(select(Submission).where(
                     Submission.assignment_id == assignment.id,
@@ -404,20 +439,29 @@ def ingest(session, settings, records, form_quiz_sets=None):
                 continue
             if course_cutoff and source["submittedMs"] <= course_cutoff.timestamp() * 1000:
                 continue  # Never resurrect a reset learner's pre-reset answers.
-            c = session.scalar(select(WorkspaceCourse).where(WorkspaceCourse.id == cid).with_for_update())
-            session.refresh(c)
-            if not c.live:
+            # Recheck the current published material after locking, in case it changed during sync.
+            c = session.get(WorkspaceCourse, cid, with_for_update=True, populate_existing=True)
+            if (not c or not c.live or c.organization_id != org or c.draft.get("status") == "deleted"
+                    or c.scope != ("academy" if academy else "village")):
                 continue
             if wid:
-                w = session.get(AcademyHomework, wid, with_for_update=True)
-                if w.status != "published" or not task_matches_quiz(w.content.get("feishuQuizSet", ""), w.content.get("links", []), quiz) or not session.get(AcademyHomeworkRecipient, (wid, principal)):
+                w = session.get(AcademyHomework, wid, with_for_update=True, populate_existing=True)
+                if (not w or w.organization_id != org or w.course_id != cid or w.status != "published"
+                        or material_names(w.content).count(quiz) != 1
+                        or not session.get(AcademyHomeworkRecipient, (wid, principal))):
                     continue
             else:
                 ch = next((ch for ch in c.live["chapters"] if ch["id"] == chid), None)
-                if not ch or not any(t["id"] == tid and task_matches_quiz(t.get("feishuQuizSet", ""), t.get("links", []), quiz) for t in chapter_assessments(ch)):
+                task = next((t for t in chapter_assessments(ch) if t["id"] == tid), None) if ch else None
+                if not task:
+                    continue
+                if c.scope == "academy":
+                    if material_names(task).count(quiz) != 1:
+                        continue
+                elif not village_task_matches_quiz(task.get("feishuQuizSet", ""), task.get("links", []), quiz):
                     continue
             record = session.get(CourseStudyRecord, (cid, owner, c.live["learningRevision"]), with_for_update=True)
-            if record and record.state.get("completionReview"):
+            if record and (record.state.get("completionReview") or completion_receipt(record.state)):
                 continue  # A finalized course and its award remain immutable on repeated sync.
             if wid:
                 sub = session.get(AcademyHomeworkSubmission, (wid, owner), with_for_update=True)
@@ -436,6 +480,14 @@ def ingest(session, settings, records, form_quiz_sets=None):
                 state = deepcopy(record.state)
                 cs = state["chapters"].setdefault(chid, {"reflection": None})
                 prev = assessment_answer(cs, tid)
+                # Rebinding a passed task must not import an older attempt from the
+                # replacement form over the learner's earned result. Empty tasks
+                # still accept historical grades, and new attempts follow normal sync.
+                if (c.scope == "academy" and assessment_passed(prev)
+                        and (prev.get("feishuResult") or {}).get("quizSet") not in material_names(task)
+                        and c.live.get("updatedAt")
+                        and source["submittedMs"] <= datetime.fromisoformat(c.live["updatedAt"]).timestamp() * 1000):
+                    continue
                 answer = replacement(prev, source)
                 if not answer:
                     continue
@@ -464,15 +516,18 @@ def sync_results(settings=None):
     try:
         gateway = results_gateway(settings)
         records = read_results(settings, gateway)
-        try:
-            form_map = read_quiz_form_catalog(settings, gateway)
-        except Exception:
-            form_map = {}
+
+        def load_village_catalog():
+            try:
+                return read_quiz_form_catalog(settings, gateway)
+            except Exception:
+                return {}
+
         with SessionLocal() as session:
             if session.get_bind().dialect.name == "postgresql":
                 if not session.scalar(sql_text("SELECT pg_try_advisory_xact_lock(74107102)")):
                     return sync_status(settings)
-            result = ingest(session, settings, records, form_quiz_sets=form_map)
+            result = ingest(session, settings, records, catalog_loader=load_village_catalog)
         _status.update(result, lastSuccessAt=now().isoformat(), error="")
     except ApiError as exc:
         code = (exc.details or {}).get("provider_code")
@@ -528,6 +583,14 @@ def staff_sync(request: Request, actor: Actor = Depends(get_actor)):
     return envelope(request, sync_results())
 
 
+def academy_feedback_quiz(task, submission):
+    names = material_names(task)
+    if len(names) == 1:
+        return names[0]
+    matched = ((submission or {}).get("feishuResult") or {}).get("quizSet")
+    return matched if matched and names.count(matched) == 1 else ""
+
+
 @router.get("/api/v1/me/academy-results/{course_id}")
 def feedback(course_id: str, request: Request, sync: bool = False, actor: Actor = Depends(get_actor), session: Session = Depends(get_db)):
     from journey_api.academy_homework_routes import inbox
@@ -552,19 +615,24 @@ def feedback(course_id: str, request: Request, sync: bool = False, actor: Actor 
         fail("课程不存在或已下架。", 404)
     access(session, actor, c)
     record = session.get(CourseStudyRecord, (c.id, actor.learner_record_id, c.live["learningRevision"]))
+    choices = manual_statuses(record.state if record else None)
     rows = []
     for ch in c.live["chapters"]:
         state = (record.state if record else {}).get("chapters", {}).get(ch["id"], {})
         for task in chapter_assessments(ch):
             answer = assessment_answer(state, task["id"])
+            manual = choices.get(f"assessment:{ch['id']}:{task['id']}")
             rows.append(dict(id=ch["id"] + "/" + task["id"], title=task["prompt"] or "课后作业", chapterTitle=ch["title"],
-                quizSet=task.get("feishuQuizSet", ""), submission=answer,
+                **({"manualStatus": manual} if manual else {}),
+                quizSet=academy_feedback_quiz(task, answer) if c.scope == "academy" else task.get("feishuQuizSet", ""),
+                submission=answer,
                 history=state.get("assessmentReviewHistory", {}).get(task["id"], [])))
     if c.scope == "academy":
         for work in inbox(session, actor)["works"]:
             if work["courseId"] == str(c.id):
                 sub = work.get("submission")
                 rows.append(dict(id=work["id"], title=work["title"], chapterTitle=work.get("chapterTitle", ""),
-                    quizSet=work.get("feishuQuizSet", ""), submission=sub, history=(sub or {}).get("history", [])))
+                    **({"manualStatus": work["manualStatus"]} if work.get("manualStatus") else {}),
+                    quizSet=academy_feedback_quiz(work, sub), submission=sub, history=(sub or {}).get("history", [])))
     status = sync_status()
     return envelope(request, dict(rows=rows, sync={k:status[k] for k in ("enabled", "lastSuccessAt", "error")}))

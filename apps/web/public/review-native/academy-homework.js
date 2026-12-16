@@ -1,6 +1,7 @@
 import {escapeHtml as e} from './core.js?v=20261030-member-action-spacing';
-import {chapterOptions,homeworkDetail,homeworkEditor,homeworkIssue,homeworkList,homeworkManager,homeworkResources} from './academy-homework-view.js?v=20261211-auto-pass-feishu';
-import {bindAssignmentMaterials} from './assignment-materials.js?v=20261211-named-brief-links';
+import {chapterOptions,homeworkDetail,homeworkEditor,homeworkIssue,homeworkList,homeworkManager,homeworkResources} from './academy-homework-view.js?v=20261216-form-titles';
+import {bindAssignmentMaterials, formTitleIssues, formTitleServerIssue} from './assignment-materials.js?v=20261216-form-titles';
+import {showFieldError} from './field-feedback.js';
 
 import {reviewCommand, reviewCourses, reviewPublishers, reviewRows, standaloneReview, stages, typeLabel} from './academy-homework-reviews.js?v=20261210-feishu-results';
 const endpoint='/api/review-native/academy-homework';
@@ -57,7 +58,7 @@ export function createHomeworkAdmin({request,dialog,ui,isActive}) {
     field.textContent=message;
     if(message)field.scrollIntoView({block:'nearest'});
   }
-  async function submit(element,makeBody,success) {
+  async function submit(element,makeBody,success,onError) {
     if (element.dataset.operationPending==='true') return;
     const token=++epoch;
     pending=null;
@@ -72,7 +73,7 @@ export function createHomeworkAdmin({request,dialog,ui,isActive}) {
       delete element.dataset.operationPending;
       if (element.isConnected && isActive()) success();
     } catch(err) {
-      if (element.isConnected) setError(element,err.message);
+      if (element.isConnected && !onError?.(err)) setError(element,err.message);
     } finally {
       delete element.dataset.operationPending;
       controls.forEach(c=>c.disabled=false);
@@ -91,7 +92,7 @@ export function createHomeworkAdmin({request,dialog,ui,isActive}) {
       });
     });
   }
-  function edit(work) {
+  function edit(work,conflict) {
     if (!data || !data.canPublish) return;
     const files=[...work.files], links=[...work.links], linkTitles={...(work.linkTitles||{})}, linkKinds={...(work.linkKinds||{})};
     launch(homeworkEditor(work,data),element=>{
@@ -105,6 +106,9 @@ export function createHomeworkAdmin({request,dialog,ui,isActive}) {
       }
       const materials=bindAssignmentMaterials(form.querySelector('[data-brief-tools]'),{
         links, linkTitles, linkKinds, files, draft:{}, addFiles:incoming=>files.push(...incoming),
+      });
+      if (conflict) queueMicrotask(()=>{
+        if (element.isConnected) showFieldError(form.querySelector(conflict.selector),conflict.message);
       });
       f.chapterId.innerHTML=chapterOptions(selectedCourse(),work.chapterId);
       f.courseId.onchange=()=>{f.chapterId.innerHTML=chapterOptions(selectedCourse(),'');};
@@ -120,9 +124,16 @@ export function createHomeworkAdmin({request,dialog,ui,isActive}) {
         const intent=event.submitter?.value==='draft'?'draft':'publish';
         const payload={id:work.id,revision:work.revision,courseId:f.courseId.value,chapterId:f.chapterId.value||null,
           title:f.title.value.trim(),text:f.text.value.trim(),links,linkTitles,linkKinds,reviewerId:f.reviewerId.value||null,
-          files,scope:f.scope.value,learnerIds:f.scope.value==='selected'?selectedPeople():[],xp:0,feishuQuizSet:work.feishuQuizSet||'',type:work.type||'assignment',reviewMode:'manual'};
+          files,scope:f.scope.value,learnerIds:f.scope.value==='selected'?selectedPeople():[],xp:0,type:work.type||'assignment',reviewMode:'manual'};
         const issue=homeworkIssue(payload,intent,data.reviewers);
-        if (issue) {setError(element,issue);return;}
+        if (issue) {
+          const field=intent==='publish' && formTitleIssues(payload)[0];
+          if (field?.message===issue) {
+            setError(element,'');
+            showFieldError(form.querySelector(field.selector),issue);
+          } else setError(element,issue);
+          return;
+        }
         if(intent==='draft') save(element,payload,intent); else confirm(payload);
       };
     });
@@ -133,6 +144,11 @@ export function createHomeworkAdmin({request,dialog,ui,isActive}) {
       ui.toast(intent==='draft'?'作业草稿已保存':'作业已布置');
       const published=data.works.find(w=>w.id===work.id);
       if(intent==='publish' && published) detail(published);else manage();
+    },err=>{
+      const conflict=intent==='publish' && formTitleServerIssue(work,err.message);
+      if (!conflict) return false;
+      edit(work,conflict);
+      return true;
     });
   }
   function confirm(work) {

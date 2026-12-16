@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { manualWorkLabels, type ManualWorkStatus } from "@/lib/academy-chapters";
 import "./academyAssignmentFeedback.css";
 
 type Answer = {
@@ -8,7 +9,7 @@ type Answer = {
   feishuResult?: { result: string; score?: number; correctCount?: number };
 };
 type Feedback = {
-  rows: { id: string; title: string; chapterTitle: string; quizSet: string; submission?: Answer; history: Answer[] }[];
+  rows: { id: string; title: string; chapterTitle: string; quizSet: string; submission?: Answer; manualStatus?: ManualWorkStatus; history: Answer[] }[];
   sync: { enabled: boolean; lastSuccessAt?: string; error?: string };
 };
 const labels: Record<string, string> = { submitted:"待作业审核", sync_pending:"等待飞书结果", returned:"待修改", passed:"作业已通过", awaiting_xp:"作业已通过" };
@@ -72,7 +73,7 @@ export function AcademyAssignmentFeedback({ courseId, villageCourse, onSynced }:
     const interval = window.setInterval(() => { if (document.visibilityState === "visible") void load(false); }, 30000);
     return () => { controller.abort(); clearInterval(interval); };
   }, [courseId, refresh, onSynced]);
-  const feedbackRows = data?.rows.filter(row => row.submission || row.history.length) ?? [];
+  const feedbackRows = data?.rows.filter(row => row.manualStatus || row.submission || row.history.length) ?? [];
   return <>
     <div className="academy-study-bar academy-feedback-bar">
       <h2>作业反馈</h2>
@@ -88,6 +89,13 @@ export function AcademyAssignmentFeedback({ courseId, villageCourse, onSynced }:
     {data && !!data.rows.length && (!data.sync.enabled || data.sync.error) && <p role="status">成绩同步暂未成功，已有反馈仍保留。请稍后刷新或联系管理员。</p>}
     {data && !data.rows.length && <p>本课程暂未布置作业。</p>}
     {feedbackRows.map(row => <article key={row.id} className="academy-feedback-entry">
+      {row.manualStatus && <div className="academy-feedback-decision">
+        <strong>{row.quizSet || row.title}</strong>
+        <span className="academy-feedback-badge" data-tone={row.manualStatus === "passed" ? "pass" : row.manualStatus === "todo" ? "pending" : "warn"}>
+          管理员设置 · {manualWorkLabels[row.manualStatus]}
+        </span>
+        {row.submission && <small>以下为原始提交记录</small>}
+      </div>}
       {row.submission && <Result answer={row.submission} />}
       {!!row.history.length && <details className="academy-feedback-history"><summary>历史提交（{row.history.length}）</summary>{[...row.history].reverse().map((answer, index) => <Result key={index} answer={answer} />)}</details>}
     </article>)}

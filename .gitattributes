@@ -24,3 +24,7 @@ apps/web/public/review-native/guild.css text eol=lf
 apps/web/public/review-native/academy-series.css text eol=lf
 apps/web/public/review-native/certification-center.css text eol=lf
 apps/web/public/review-native/offline-experience.css text eol=lf
+
+# Keep the original multimodal guild handoff and its inline CSP hashes intact.
+apps/web/src/app/guild/multimodal/enter/index.html -text whitespace=-trailing-space,-blank-at-eof
+apps/web/public/guild/multimodal/assets/** -text whitespace=-trailing-space,-blank-at-eof

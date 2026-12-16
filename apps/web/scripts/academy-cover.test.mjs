@@ -18,7 +18,7 @@ function load(path, dependencies, extras = {}) {
     Request, Response, Headers, URL, Uint8Array, AbortSignal, setTimeout: fn => { fn(); return 0; }, ...extras });
   return compiledModule.exports;
 }
-test('the review editor can read a locally selected video under the actual page CSP', () => {
+test('only the review editor accepts a local video blob and only the learner page allows Bilibili media', () => {
   const { proxy: applyPolicy } = load('proxy.ts', {
     'next/server': { NextResponse: { next: () => new Response() } },
     '@/lib/auth/cookies': { STAFF_SESSION_COOKIE: 'staff-session' },
@@ -27,7 +27,10 @@ test('the review editor can read a locally selected video under the actual page 
     const result = applyPolicy({ nextUrl: { pathname }, headers: new Headers(), cookies: { get: () => ({value:'staff'}) } });
     const directives = result.headers.get('Content-Security-Policy').split('; ');
     const media = directives.find(value => value.startsWith('media-src ')) ?? directives.find(value => value.startsWith('default-src '));
-    assert.equal(media, pathname === '/review' ? "media-src 'self' blob:" : "default-src 'self'");
+    assert.equal(media, pathname === '/review' ? "media-src 'self' blob:"
+      : pathname === '/app' ? "media-src 'self' https://*.bilivideo.com https://*.bilivideo.cn" : "default-src 'self'");
+    assert.equal(directives.find(value => value.startsWith('connect-src ')), "connect-src 'self'");
+    assert.ok(directives.filter(value => !value.startsWith('media-src ')).every(value => !value.includes('bilivideo.')));
   }
 });
 

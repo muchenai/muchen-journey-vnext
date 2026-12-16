@@ -325,6 +325,37 @@ def test_favorites_and_learning_are_durable_and_per_learner(academy):
     assert write(learner,'post',base+'/progress',dict(seconds=101,duration=100)).status_code == 422
 
 
+def test_legacy_video_measures_playback_separately_from_its_bookmark(academy, monkeypatch):
+    from journey_api import course_link_time
+
+    staff, learner = academy
+    started = upload(staff, b'\x00\x00\x00\x18ftypmp42' + b'a' * 32)
+    assert_ok(write(staff, 'post', OPS + '/uploads/' + started['id'] + '/complete', {}))
+    course = new_course(staff, type='video', url='', uploadId=started['id'])
+    base = ME + '/courses/' + course['id']
+    assert_ok(write(learner, 'post', base + '/progress', dict(seconds=20, duration=100)))
+    stamp = datetime.now(UTC)
+    monkeypatch.setattr(course_link_time, 'clock', lambda: stamp)
+    target = dict(scope='legacy', courseId=course['id'], revision=course['revision'], materialId='video')
+
+    def send(token, action, played):
+        cmd = dict(**target, action=action, sessionId=token, playedMs=played)
+        return assert_ok(write(learner, 'post', '/api/v1/me/course-link-time', cmd))
+
+    first, next_play = str(uuid.uuid4()), str(uuid.uuid4())
+    assert send(first, 'start', 0)['seconds'] == 20
+    stamp += timedelta(seconds=5)
+    assert send(first, 'stop', 5000)['seconds'] == 25
+    result = assert_ok(write(learner, 'post', base + '/progress', dict(seconds=30, duration=100)))
+    assert result['seconds'] == 30 and result['studySeconds'] == 25
+    assert result['linkStudySeconds'] == 0 and result['linkSecondsById'] == {}
+    stamp += timedelta(seconds=30)
+    assert send(next_play, 'start', 0)['seconds'] == 25
+    stamp += timedelta(seconds=2)
+    assert send(next_play, 'stop', 2000)['seconds'] == 27
+    assert assert_ok(learner[0].get(base))['studySeconds'] == 27
+
+
 def test_video_checkpoint_resume_and_completion_threshold(academy):
     staff, learner = academy
     started = upload(staff,b'\x00\x00\x00\x18ftypmp42' + b'a'*32)

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { academyMaterialProgressPercent, academyMediaSource, academyVideoProgressPercent, handleExternalAnchorClick, parseBilibiliEmbed, type AcademyMedia, type AcademyWatchSnapshot } from "@/lib/academy-learning-media";
-import { chapterAssessments, submittedWork, assessmentPassed, chapterCompleted, chapterDurationMet, chapterStudiedSeconds, academyOverallPercent, defaultChapter, type AcademyChapter } from "@/lib/academy-chapters";
+import { chapterAssessments, submittedWork, chapterTaskPassed, chapterTaskNeedsSubmission, chapterCompleted, chapterDurationMet, chapterStudiedSeconds, academyCourseCompleted, academyOverallPercent, defaultChapter, type AcademyChapter } from "@/lib/academy-chapters";
 import { taskNumber, taskMaterialType } from "../../../public/review-native/academy-task-label.js";
 import { AcademyHomework } from "./AcademyHomework";
 import { AcademyAssignmentFeedback } from "./AcademyAssignmentFeedback";
@@ -12,6 +12,7 @@ import { AcademyTrackedVideo } from "./AcademyTrackedVideo";
 import { ExternalLinkStudy } from "./ExternalLinkStudy";
 import { LearnerBack } from "./LearnerBack";
 import type { AcademyItem, AcademyReflection } from "./useAcademy";
+import { recordAssignmentOpen } from "@/lib/homework-answer";
 
 const failureMessage = (failure: unknown) => failure instanceof Error ? failure.message : "操作失败，请重试。";
 const homeworkNotificationEvent = "journey-homework-submitted";
@@ -94,14 +95,39 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
   const [liveWatches, setLiveWatches] = useState<Record<string, AcademyWatchSnapshot>>({});
   const [liveLinkSeconds, setLiveLinkSeconds] = useState<Record<string, number>>({});
   const watches = { ...course.videoProgressById };
+  let hasLiveProgress = false;
   for (const [id, live] of Object.entries(liveWatches)) {
     const saved = watches[id];
-    if (!saved || (!saved.completed && (live.completed || live.watchedSeconds >= saved.watchedSeconds))) watches[id] = live;
+    const manualStatus = course.materialStatuses?.[id];
+    if (manualStatus) {
+      if (!saved || live.watchedSeconds >= saved.watchedSeconds) {
+        watches[id] = { ...live, manualStatus, completed: manualStatus === "completed" };
+      }
+      continue;
+    }
+    if (saved?.completed && live.completed && (live.studySeconds ?? 0) > (saved.studySeconds ?? saved.watchedSeconds)) {
+      watches[id] = { ...saved, studySeconds: live.studySeconds };
+    } else if (!saved || (!saved.completed && (live.completed || live.watchedSeconds >= saved.watchedSeconds))) {
+      watches[id] = live;
+      if (live.completed || live.watchedSeconds > (saved?.watchedSeconds ?? 0)) hasLiveProgress = true;
+    }
   }
   const mergedLinkSeconds: Record<string, number> = { ...course.linkSecondsById };
+  let extraLinkSeconds = 0;
   for (const [id, sec] of Object.entries(liveLinkSeconds)) {
+    extraLinkSeconds += Math.max(0, sec - (mergedLinkSeconds[id] ?? 0));
     if (sec > (mergedLinkSeconds[id] ?? 0)) mergedLinkSeconds[id] = sec;
   }
+  const extraVideoSeconds = Object.entries(watches).reduce((extra, [id, current]) => {
+    const saved = course.videoProgressById?.[id];
+    return extra + Math.max(0, (current.studySeconds ?? current.watchedSeconds) -
+      (saved?.studySeconds ?? saved?.watchedSeconds ?? 0));
+  }, 0);
+  const displayedCourse = !villageCourse && (extraLinkSeconds || extraVideoSeconds) ? {
+    ...course,
+    studySeconds: (course.studySeconds ?? 0) + extraLinkSeconds + extraVideoSeconds,
+    linkStudySeconds: (course.linkStudySeconds ?? 0) + extraLinkSeconds,
+  } : course;
   const completedVideos = new Set(course.completedVideoIds);
   for (const [id, watch] of Object.entries(watches)) {
     if (watch.completed) completedVideos.add(id);
@@ -113,6 +139,10 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
   const isChapterDurationMet = (ch: AcademyChapter) =>
     chapterDurationMet(ch, watches, mergedLinkSeconds, chapterRecord(ch), courseAlreadyDone, learned);
   const isChapterDone = (ch: AcademyChapter) => chapterCompleted(ch, chapterRecord(ch), learned, !!villageCourse, isChapterDurationMet(ch));
+  const completedChapters = chapters.filter(isChapterDone).length;
+  const completed = academyCourseCompleted(course, villageCourse);
+  const optionalStudy = !villageCourse && completed && (completedChapters < chapters.length || !!course.requirementsPreserved);
+  const chapterAction = optionalStudy ? "查看本章作业" : "去完成本章作业";
   const [chapterId, setChapterId] = useState(() => {
     const unfinished = chapters.filter(ch => !isChapterDone(ch));
     const ids = unfinished.flatMap(ch => ch.sections.flatMap(section => section.materialIds));
@@ -195,7 +225,7 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
   const refreshedVideo = useRef(new Set<string>());
 
   function recordOpen(materialId: string) {
-    if (opened.has(materialId) || queued.current.has(materialId)) return;
+    if ((opened.has(materialId) && !course.materialStatuses?.[materialId]) || queued.current.has(materialId)) return;
     queued.current.add(materialId);
     queue.current = queue.current.then(async () => {
       try {
@@ -215,7 +245,7 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
   const onWatchProgress = useCallback((snapshot: AcademyWatchSnapshot, materialId: string) => {
     setLiveWatches(previous => {
       const last = previous[materialId];
-      if (last && last.watchedSeconds === snapshot.watchedSeconds && last.durationSeconds === snapshot.durationSeconds &&
+      if (last && last.watchedSeconds === snapshot.watchedSeconds && last.studySeconds === snapshot.studySeconds && last.durationSeconds === snapshot.durationSeconds &&
           last.completed === snapshot.completed) return previous;
       return { ...previous, [materialId]: snapshot };
     });
@@ -236,11 +266,8 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
   useEffect(() => {
     if (notificationAnchor && chapterWorkOnly) goToSection(notificationAnchor);
   }, [notificationAnchor, chapterWorkOnly]);
-  const remainingAssignments = assessments.filter(item => !assessmentPassed(submittedWork(record, item.id))).length;
-  const needsSubmission = assessments.some(item => {
-    const answer = submittedWork(record, item.id);
-    return !answer || answer.status === "returned";
-  });
+  const remainingAssignments = assessments.filter(item => !chapterTaskPassed(record, item.id)).length;
+  const needsSubmission = assessments.some(item => chapterTaskNeedsSubmission(record, item.id));
 
   async function favoriteCourse() {
     if (favoriting) return;
@@ -263,18 +290,22 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
   const featuredComplete = !!featuredVideo && completedVideos.has(featuredVideo.id);
   const videoLearning = featuredVideo && {
     title: featuredVideo.title,
-    watchedSeconds: featuredComplete ? featuredDuration : Math.min(featuredDuration, featuredWatch?.watchedSeconds ?? 0),
+    watchedSeconds: featuredComplete && !featuredWatch?.manualStatus ? featuredDuration : Math.min(featuredDuration, featuredWatch?.watchedSeconds ?? 0),
     durationSeconds: featuredDuration,
     completed: featuredComplete,
+    manualStatus: course.materialStatuses?.[featuredVideo.id],
   };
-  const liveMaterialPercent = academyMaterialProgressPercent(materials, course.openedMaterialIds ?? [], watches);
-  const learningPercent = Math.max(course.progress, academyOverallPercent(materials.length, liveMaterialPercent, chapters, chapterStates, !!villageCourse));
-  const overallPercent = course.completed ? 100 : villageCourse ? learningPercent : Math.min(99, learningPercent);
+  // The server preserves earned progress across editions. Only preview unsaved video progress locally.
+  const learningPercent = villageCourse || hasLiveProgress
+    ? Math.max(course.progress, academyOverallPercent(materials.length, academyMaterialProgressPercent(materials, course.openedMaterialIds ?? [], watches), chapters, chapterStates, !!villageCourse))
+    : course.progress;
+  const overallPercent = completed ? 100 : course.manualCourseStatus === "not_started" ? 0
+    : villageCourse ? learningPercent : Math.min(99, learningPercent);
   const assessmentDue = items.every(isRead) && isChapterDurationMet(chapter) && remainingAssignments > 0;
   const outstandingHomework = !villageCourse && course.completionStatus === "assignments";
-  const actionLabel = outstandingHomework ? "查看待完成作业" : assessmentDue ? (needsSubmission ? "完成课后作业" : "查看审核进度")
+  const actionLabel = optionalStudy ? "回顾课程" : outstandingHomework ? "查看待完成作业" : assessmentDue ? (needsSubmission ? "完成课后作业" : "查看审核进度")
     : isChapterDone(chapter) ? "回顾章节" : overallPercent > 0 || readCount || course.seconds || (videoLearning?.watchedSeconds ?? 0) > 0 ? "继续学习" : "开始学习";
-  const launchMaterial = !(assessmentDue || outstandingHomework || !items.length)
+  const launchMaterial = !(optionalStudy || assessmentDue || outstandingHomework || !items.length)
     ? (current && !isRead(current) ? current : nextMaterial ?? items[0]) : undefined;
   const launchHref = directMaterialHref(launchMaterial);
   function selectChapter(ch: AcademyChapter, material?: AcademyMedia) {
@@ -290,10 +321,7 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
   }
   function openChapterHomework(ch: AcademyChapter) {
     const tasks = chapterAssessments(ch);
-    const editable = tasks.find(task => {
-      const submission = submittedWork(chapterRecord(ch), task.id);
-      return !submission || submission.status === "returned";
-    });
+    const editable = tasks.find(task => chapterTaskNeedsSubmission(chapterRecord(ch), task.id));
     const target = editable ? assessmentAnchor(editable.id)
       : hasAssignedHomework(ch) ? assignedHomeworkAnchor : tasks.length ? assessmentAnchor(tasks[0].id) : workId;
     if (chapter.id !== ch.id) selectChapter(ch);
@@ -308,6 +336,7 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
     });
   }
   function startLearning() {
+    if (optionalStudy) { showTab(materialId); return; }
     if (assessmentDue || outstandingHomework || !items.length) {
       if (hasWorkSection) showTab(workId);
     } else if (launchMaterial && launchHref) {
@@ -319,7 +348,7 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
     }
   }
 
-  return <AcademyStudyLayout villageCourse={villageCourse} course={course} overallPercent={overallPercent} completedMaterialCount={readCount} videoLearning={videoLearning}
+  return <AcademyStudyLayout villageCourse={villageCourse} course={displayedCourse} overallPercent={overallPercent} optionalStudy={optionalStudy} completedMaterialCount={readCount} videoLearning={videoLearning}
     onClose={onClose} favoriteBusy={favoriteBusy || favoriting} favoriteError={favoriteError}
     onFavorite={() => void favoriteCourse()} actionLabel={actionLabel} launchHref={launchHref} onStart={startLearning}
     onPreviewVideo={featuredVideo ? () => openMaterial(featuredVideo, true) : undefined}
@@ -333,7 +362,7 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
       </section>}
       <section role="tabpanel" aria-labelledby={"go-"+materialId} hidden={tab !== materialId} id={materialSection.id} className="academy-study-section" tabIndex={-1}>
         {!reading && <><div className="academy-study-bar">
-          <span>已完成 {chapters.filter(isChapterDone).length} / {chapters.length} 章</span>
+          <span>已完成 {completedChapters} / {chapters.length} 章</span>
           {materials.some(m => m.kind === "video") && <span className="study-player-breadcrumb">{villageCourse && !course.required ? "任务视频进度" : "整套视频进度"} · 已看完 {materials.filter(m => m.kind === "video" && completedVideos.has(m.id)).length} / {materials.filter(m => m.kind === "video").length} 个视频</span>}
         </div>
         <nav className="study-syllabus" aria-label="章节与学习任务">
@@ -354,8 +383,8 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
               <h3><button type="button" className="study-chapter-toggle" aria-expanded={expanded.has(ch.id)}
                 aria-controls={panelId} onClick={() => toggleChapter(ch.id)}>
                 <span className="study-chapter-heading"><small>第 {chapterIndex + 1} 章</small><strong>{ch.title}</strong></span>
-                <span className="study-chapter-meta">{list.length} 个学习任务{reqSeconds > 0 ? ` · 要求学满 ${formatStudyTime(reqSeconds)}` : ""}</span>
-                <span className="study-chapter-progress" data-done={complete}>{complete ? "已完成" : `进度 ${chapterProgress}%`}</span>
+                <span className="study-chapter-meta">{list.length} 个学习任务{reqSeconds > 0 && !optionalStudy ? ` · 要求学满 ${formatStudyTime(reqSeconds)}` : ""}</span>
+                <span className="study-chapter-progress" data-done={complete}>{complete ? "已完成" : `${optionalStudy ? "选学" : "进度"} ${chapterProgress}%`}</span>
                 <span className="study-chapter-chevron" aria-hidden="true">⌄</span>
               </button></h3>
               <div id={panelId} hidden={!expanded.has(ch.id)}>
@@ -365,14 +394,15 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
                     const selected = ch.id === chapter.id && item.id === current?.id;
                     const read = isRead(item);
                     const watch = watches[item.id];
+                    const manual = course.materialStatuses?.[item.id];
                     const embedded = isEmbeddedMaterial(item);
                     const href = directMaterialHref(item);
                     const rowContent = <>
                       <span className="study-material-kind">{taskNumber(list.indexOf(item) + 1)}</span>
                       <span className="study-material-title"><strong>{taskName(item)}</strong><small>{embedded ? "内置视频" : taskMaterialType(item)} · {item.title}</small></span>
                       {selected && <span className="study-material-current">当前</span>}
-                      <span className="study-material-state" data-read={read}>{read ? "已学完"
-                        : watch?.watchedSeconds > 0 ? `已看 ${academyVideoProgressPercent(watch)}%` : "待学习"}</span>
+                      <span className="study-material-state" data-read={read}>{manual ? ({ completed:"已学完", learning:"学习中", not_started:"未开始" })[manual] + "（管理员设置）" : read ? "已学完"
+                        : watch?.watchedSeconds > 0 ? `已看 ${academyVideoProgressPercent(watch)}%` : optionalStudy ? "选学" : "待学习"}</span>
                     </>;
                     return href
                       ? <a key={item.id} href={href} target="_blank" rel="noopener noreferrer" className="study-material-row" aria-current={selected ? "true" : undefined}
@@ -391,7 +421,7 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
                 }}>课后作业 <span aria-hidden="true">→</span></button>}
               </div>
               {canOpenChapterWork(ch, list) ? <div className="study-chapter-footer">
-                <button type="button" className="study-work-action" onClick={() => openChapterHomework(ch)}>去完成本章作业 <span aria-hidden="true">→</span></button>
+                <button type="button" className="study-work-action" onClick={() => openChapterHomework(ch)}>{chapterAction} <span aria-hidden="true">→</span></button>
               </div> : (chapterAssessments(ch).length > 0 || (!villageCourse && hasAssignedHomework(ch))) && reqSeconds > 0 && !chDurationMet && <div className="study-chapter-footer">
                 <span className="study-duration-lock-pill">需累计学习满 {formatStudyTime(reqSeconds)} 后解锁课后任务（已学 {formatStudyTime(chStudied)}）</span>
               </div>}
@@ -421,7 +451,7 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
             : <ReadingMaterial material={current} onRead={() => recordOpen(current.id)} />}
           <div className="study-material-navigation">
             <LearnerBack onClick={() => showTab(materialId)}>返回课程目录</LearnerBack>
-            {canOpenChapterWork(chapter, items) ? <button type="button" className="study-work-action" onClick={() => openChapterHomework(chapter)}>去完成本章作业 <span aria-hidden="true">→</span></button>
+            {canOpenChapterWork(chapter, items) ? <button type="button" className="study-work-action" onClick={() => openChapterHomework(chapter)}>{chapterAction} <span aria-hidden="true">→</span></button>
             : !nextInReader && (chapterAssessments(chapter).length > 0 || (!villageCourse && hasAssignedHomework(chapter))) && (chapter.requiredSeconds ?? 0) > 0 && !isChapterDurationMet(chapter)
             ? <span className="study-duration-lock-pill">还需学习 {formatStudyTime(Math.max(1, (chapter.requiredSeconds ?? 0) - studiedInChapter(chapter)))} 解锁课后任务</span>
             : nextInReader && directMaterialHref(nextInReader) ? <a href={directMaterialHref(nextInReader)} target="_blank" rel="noopener noreferrer" className="study-material-next" onClick={event => handleExternalAnchorClick(event, directMaterialHref(nextInReader), () => {
@@ -474,7 +504,10 @@ export function AcademyStudyPage({ villageCourse, course, favoriteBusy, onFavori
             {villageCourse && <div className="academy-study-bar"><h2>{chapter.title} · 课后作业</h2><span>已提交 {assessments.length - remainingAssignments} / {assessments.length}</span></div>}
             {visibleAssessments.map((item, i) => <CourseworkSubmission key={JSON.stringify([course.id,course.revision,chapter.id,item.id,submittedWork(record, item.id)?.revision ?? 0,submittedWork(record,item.id)?.status])}
               number={i + 1} village={villageCourse} assessment={item} anchorId={assessmentAnchor(item.id)} materialTitle={item.materialId ? materialMap.get(item.materialId)?.title : undefined}
-              submission={submittedWork(record, item.id)} unlocked={items.every(isRead) && isChapterDurationMet(chapter)}
+              submission={submittedWork(record, item.id)} manualStatus={record?.assessmentOverrides?.[item.id]} unlocked={items.every(isRead) && isChapterDurationMet(chapter)}
+              onOpen={villageCourse ? undefined : () => recordAssignmentOpen({
+                id:course.id, revision:course.revision, chapterId:chapter.id, assessmentId:item.id,
+              })}
               onSubmit={async answer => {
                 const revision = submittedWork(record,item.id)?.revision ?? 0;
                 const updated = await learn({ command:"assessment", id:course.id, revision:course.revision, chapterId:chapter.id, assessmentId:item.id, submissionRevision:revision, ...answer });

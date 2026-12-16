@@ -1,8 +1,8 @@
 {
   "schema_version": 4,
-  "base_candidate": "c8f8f82a5675242547b5c9fe0eff1313645f7a47",
-  "base_web_candidate": "c8f8f82a5675242547b5c9fe0eff1313645f7a47",
-  "base_release": "/srv/journey-next-production/canary/releases/c8f8f82a5675242547b5c9fe0eff1313645f7a47-learner-roster",
+  "base_candidate": "77631d18af5ec32a56f40807ed7629928945ccb9",
+  "base_web_candidate": "77631d18af5ec32a56f40807ed7629928945ccb9",
+  "base_release": "/srv/journey-next-production/canary/releases/77631d18af5ec32a56f40807ed7629928945ccb9-learner-roster",
   "database": "journey_next_canary_20260901_c72fea5",
   "migrations": {
     "from": "0073_mall_exchange_delivery",

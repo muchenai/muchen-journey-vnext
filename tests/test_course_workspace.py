@@ -210,7 +210,9 @@ def test_teacher_chapter_homework_materials_publish_download_and_retire(people):
     assert data(learner.get(ME))["courses"][0]["revision"] == published["revision"]
     renamed["chapters"][0]["assessments"][1] = {**renamed["chapters"][0]["assessments"][1], "prompt": "更新的作业", "files": []}
     data(save(owner, renamed, "publish"))
-    assert data(learner.get(ME))["courses"][0]["revision"] != published["revision"]
+    updated = data(learner.get(ME))["courses"][0]
+    assert updated["revision"] == published["revision"]
+    assert updated["chapterProgress"]["ch"]["assessments"]["practice"] == answer
     assert learner.get(path).status_code == 404
 
 
@@ -358,7 +360,8 @@ def test_publish_review_live_version_and_real_learning(people):
     changed = {**republished, "materials": [{**m, "url": "https://example.com/new"} for m in republished["materials"]]}
     data(owner.post(OPS, json={"action": "saveCourse", "course": changed, "intent": "publish"}))
     learner = data(student.get(ME))["courses"][0]
-    assert learner["revision"] != cmd["revision"] and not learner["completed"]
+    assert learner["revision"] == cmd["revision"] and learner["completed"]
+    assert learner["progress"] == 100 and data(student.get(ME))["academyXp"] == 20
 
 
 @pytest.mark.parametrize("camp", ["academy", "village"])
@@ -705,8 +708,16 @@ def test_staff_reports_migrated_video_progress_under_the_current_learner(people,
     updated = data(owner.post(staff_path, json={"action": "saveCourse", "intent": "publish", "course": changed}))
     new_row = next(r for r in updated["progress"] if r["learnerId"] == str(current_id))
     assert new_row["courseRevision"] != current["courseRevision"]
-    assert new_row["watchedSeconds"] == new_row["percent"] == 0
-    assert new_row["status"] == "not_started" and new_row["updatedAt"] is None
+    if camp == "academy":
+        assert new_row["watchedSeconds"] == current["watchedSeconds"]
+        assert new_row["percent"] == current["percent"]
+        assert new_row["status"] == "learning" and new_row["updatedAt"] == current["updatedAt"]
+        video_state = data(learner.get(learner_path))["courses"][0]["videoProgressById"]["m1"]
+        assert video_state["durationSeconds"] == 120
+        assert video_state["watchedSeconds"] == pytest.approx(14.4)
+    else:
+        assert new_row["watchedSeconds"] == new_row["percent"] == 0
+        assert new_row["status"] == "not_started" and new_row["updatedAt"] is None
 
 
 @pytest.mark.parametrize("link", ["unused", "foreign_org", "staff_only"])

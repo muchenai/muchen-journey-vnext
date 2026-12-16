@@ -33,10 +33,11 @@ export function createCourseCompletions({request,refresh,reloadWorkspace,isActiv
       const key=keyOf(row);
       const granted=Number(row.awardedXp || 0);
       const date=row.reviewedAt ? new Date(row.reviewedAt).toLocaleString('zh-CN',{hour12:false}):'—';
-      const action=approved?(row.legacy?'历史结算 · ':'')+e(date):`<button type="button" class="ac-btn ac-btn-primary" data-completion-approve="${e(key)}" ${approving?'disabled':''}>${approving===key?'正在审核…':'审核通过'}</button>`;
-      const assignments=row.legacy?'按原结课规则':row.assignmentCount ? `${Number(row.assignmentCount)} / ${Number(row.assignmentCount)} 项已通过` : '未布置';
-      return `<tr><td>${e(row.learnerName)}</td><td>${e(row.courseTitle)}</td><td>${Number(row.materialCount)} / ${Number(row.materialCount)} 项已学完</td>
-        <td>${assignments}</td><td>${approved?'已发 '+granted:Number(row.rewardXp)} 经验</td><td>${action}</td></tr>`;
+      const action=approved?(row.manual?'手动结课 · ':row.legacy?'历史结算 · ':'')+e(date):`<button type="button" class="ac-btn ac-btn-primary" data-completion-approve="${e(key)}" ${approving?'disabled':''}>${approving===key?'正在审核…':'审核通过'}</button>`;
+      const assignments=row.legacy?'按原结课规则':row.assignmentCount ? `${Number(row.passedAssignmentCount ?? row.assignmentCount)} / ${Number(row.assignmentCount)} 项已通过` : '未布置';
+      const reward=approved||row.alreadyPaid?'已发 '+granted:Number(row.rewardXp);
+      return `<tr><td>${e(row.learnerName)}</td><td>${e(row.courseTitle)}</td><td>${Number(row.completedMaterialCount ?? row.materialCount)} / ${Number(row.materialCount)} 项已学完</td>
+        <td>${assignments}</td><td>${reward} 经验${!approved && row.alreadyPaid?'（不重复发放）':''}</td><td>${action}</td></tr>`;
     }).join('');
     if(!rows) return toolbar+alert+`<div class="ac-empty">${approved?'暂无已通过的课程完成记录':'暂无待审核的课程完成记录'}</div>`;
     return toolbar+alert+`<div class="ac-table-wrap"><table class="ac-table aw-table"><thead><tr>
