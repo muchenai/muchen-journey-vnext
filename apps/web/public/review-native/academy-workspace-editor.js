@@ -1,15 +1,15 @@
 import { hoursFromMinutes, minutesFromHours } from "./learning-duration.js";
 import { publicationReward } from './publish-content-type.js?v=20261126-task-delivery';
 import { escapeHtml as e } from './core.js?v=20261030-member-action-spacing';
-import { bindAssignmentMaterials } from './assignment-materials.js?v=20261211-named-brief-links';
+import { bindAssignmentMaterials } from './assignment-materials.js?v=20261216-form-titles';
 import { uploadAssessmentAsset } from './course-asset-upload.js?v=20261202-teacher-materials';
 import { uploadAcademyAsset } from './academy-upload.js';
 import { bindCourseCover, renderCourseCover } from './academy-workspace-cover.js';
 import { bindCoursePreview } from './village-course-preview.js?v=20261213-village-course-homework';
 import { bindFieldFeedback, showFieldError } from './field-feedback.js';
-import { courseIssues, materialControl, saveErrorControl, sectionControl } from './academy-course-validation.js?v=20261214-study-duration';
+import { courseIssues, materialControl, courseSaveError, sectionControl } from './academy-course-validation.js?v=20261216-course-progress';
 
-import { prepareChapters, currentChapter, currentSection, structureFields, captureStructure, bindStructure } from './academy-chapters.js?v=20261214-study-duration';
+import { prepareChapters, currentChapter, currentSection, structureFields, captureStructure, bindStructure } from './academy-chapters.js?v=20261216-course-progress';
 
 export function createEditor(course,scope='academy') {
   const editor = {
@@ -110,6 +110,22 @@ function videoDuration(url) {
   });
 }
 
+const videoPath = /\.(?:mp4|m4v|webm|ogg|ogv|mov)$/i;
+
+export async function changeMaterialUrl(material, value) {
+  if (material.assetId) throw new Error('上传的文件不能直接修改地址。');
+  const url=resourceUrl(value);
+  if (material.kind === 'link' && videoPath.test(url.pathname)) {
+    throw new Error('学习链接不能改为视频直链，请另行添加视频材料。');
+  }
+  if (material.kind === 'video') {
+    const seconds=await videoDuration(url.href);
+    if (seconds > 864000) throw new Error('视频时长过长，请检查地址。');
+    material.durationSeconds=seconds;
+  }
+  material.url=url.href;
+}
+
 function capture(editor,form) {
   for (const key of ['title','summary']) editor.course[key]=form.elements[key].value;
   captureStructure(editor,form);
@@ -121,7 +137,7 @@ function capture(editor,form) {
   for (const key of ['linkTitle','linkKind','linkUrl']) draft[key]=form.elements[key].value;
 }
 
-export function bindEditor(root,editor,{refresh,save,cancel,manageTags,icon}) {
+export function bindEditor(root,editor,{refresh,save,cancel,manageTags,editMaterialUrl,icon}) {
   const form=root.querySelector('[data-aw-editor]');
   if (!form) return;
   bindFieldFeedback(form);
@@ -130,7 +146,7 @@ export function bindEditor(root,editor,{refresh,save,cancel,manageTags,icon}) {
   const isVisibleIssue=issue=>(!issue.chapter || issue.chapter===currentChapter(editor).id) &&
     (!issue.section || issue.section===currentSection(editor).id);
   const targetFor=issue=>form.querySelector(issue.selector) || [...form.elements].find(el=>el.matches(issue.selector));
-  if (!editor.busy) {
+  function showIssues() {
     for (const issue of editor.issues.filter(isVisibleIssue)) {
       const target=targetFor(issue);
       if (!target) continue;
@@ -202,6 +218,8 @@ export function bindEditor(root,editor,{refresh,save,cancel,manageTags,icon}) {
     });
   }
   bindStructure(editor,form,refresh);
+  // Link title fields exist only after the current chapter's assignment rows are drawn.
+  if (!editor.busy) showIssues();
   bindCourseCover(form,editor,{work,redraw:()=>{capture(editor,form);refresh();}});
   const manageTagButton=form.querySelector('[data-aw-tags]');
   if(manageTagButton) manageTagButton.onclick=()=>{
@@ -216,13 +234,13 @@ export function bindEditor(root,editor,{refresh,save,cancel,manageTags,icon}) {
     capture(editor,form);
     editor.issues=courseIssues(editor,intent==='publish');
     if(editor.issues.length){reveal(editor.issues[0]);refresh();return;}
-    void work(()=>save(editor.course,intent),undefined,message=>({selector:saveErrorControl(message,intent)}));
+    void work(()=>save(editor.course,intent),undefined,message=>courseSaveError(editor,message,intent));
   };
   form.querySelector('[data-aw-add-link]').onclick=()=>void work(async()=>{
     const section=currentSection(editor);
     const draft=linkDraft(editor,section);
     const url=resourceUrl(draft.linkUrl);
-    const kind=draft.linkKind==='video' || /\.(mp4|m4v|webm|ogg|ogv|mov)$/i.test(url.pathname)?'video':draft.linkKind;
+    const kind=draft.linkKind==='video' || videoPath.test(url.pathname)?'video':draft.linkKind;
     const material={id:crypto.randomUUID(),title:draft.linkTitle.trim()||url.hostname,kind,url:url.href};
     if(kind==='video') material.durationSeconds=await videoDuration(url.href);
     editor.course.materials.push(material);
@@ -230,6 +248,14 @@ export function bindEditor(root,editor,{refresh,save,cancel,manageTags,icon}) {
     editor.linkDrafts.delete(section);
     clearIssue(sectionControl(editor,materialControl));
   },undefined,sectionControl(editor,'[name=linkUrl]'));
+  if (editor.scope==='academy') form.querySelectorAll('[data-aw-edit-url]').forEach(button=>{
+    button.onclick=()=>{
+      const material=editor.course.materials.find(item=>item.id===button.dataset.awEditUrl);
+      if (!material || material.assetId || editor.busy) return;
+      capture(editor,form);
+      editMaterialUrl(material);
+    };
+  });
   form.querySelectorAll('[data-aw-remove]').forEach(button=>{button.onclick=()=>{
     capture(editor,form);
     const index=editor.course.materials.findIndex(material=>material.id===button.dataset.awRemove);

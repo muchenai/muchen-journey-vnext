@@ -26,7 +26,7 @@ import { renderLibrary, bindLibrary, openTask, getLibraryCamp } from './library.
 import { learnerPortalHref } from './learner-links.js';
 import { openCertificationCenter } from './certification-center.js?v=20261208-owner-xp-grant';
 import { openAccountReset } from './account-reset.js?v=20261208-selective-reset';
-import { createAcademyWorkspace } from './academy-workspace.js?v=20261214-roster-multi';
+import { createAcademyWorkspace } from './academy-workspace.js?v=20261216-learning-status';
 import { bindOfflineExperience } from './offline-experience.js?v=20261208-xp-upgrade';
 import { renderVillagePublishType } from './publish-content-type.js?v=20261126-task-delivery';
 import { isInviteLoggedIn, getCurrentInviteUser, clearInviteSession, renderInviteLogin, bindInviteLogin, onInviteSessionChange } from './native-api.js?v=20261213-novice-completion';

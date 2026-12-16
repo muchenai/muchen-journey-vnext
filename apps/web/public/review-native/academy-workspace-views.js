@@ -3,7 +3,7 @@ import { publicationReward } from './publish-content-type.js?v=20261126-task-del
 import {taskAction, taskNumber, taskMaterialType} from './academy-task-label.js?v=20261126-task-delivery';
 import { escapeHtml as e } from './core.js?v=20261030-member-action-spacing';
 import { memberIdentity } from './member-access.js?v=20261126-progress-profile';
-export { learnerRoster, bindLearnerRoster } from './learner-roster.js?v=20261214-roster-multi';
+export { learnerRoster, bindLearnerRoster } from './learner-roster.js?v=20261216-roster-export';
 
 const courseStates = { draft: '草稿', pending: '待审核', returned: '已退回', published: '已上架', unpublished: '已下架' };
 const studyStates = {completed:'已完成', learning:'学习中', not_started:'未学习'};
@@ -15,7 +15,7 @@ const action = (name, value, label, css='ghost') => `<button type="button" class
 const selectOption = (value, name, current) => `<option value="${e(value)}" ${value === current ? 'selected' : ''}>${e(name)}</option>`;
 const formatTime = timestamp => timestamp && Number.isFinite(Date.parse(timestamp)) ? new Date(timestamp).toLocaleString('zh-CN',{hour12:false}) : '—';
 const tagsOf = tags => (tags || []).map(tag => `<span class="ac-badge">${e(tag)}</span>`).join('');
-const table = (headings, rows) => `<div class="ac-table-wrap"><table class="ac-table aw-table"><thead><tr>${headings.map(h=>`<th scope="col">${e(h)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+const table = (headings, rows, extra='') => `<div class="ac-table-wrap"><table class="ac-table aw-table${extra}"><thead><tr>${headings.map(h=>`<th scope="col">${e(h)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
 const empty = message => `<div class="ac-empty"><strong>${e(message)}</strong></div>`;
 
 export function permissions(data) {
@@ -93,14 +93,19 @@ function progressView(data,state,village) {
       name, avatar:profile.avatar, employee_no:profile.employeeNo, job_title:profile.jobTitle,
       department_paths:profile.departmentPaths, departments:profile.departments,
     })}</div>` : e(name);
-    const search = [row.learnerName,profile?.name,profile?.employeeNo,title].filter(Boolean).join(' ').toLowerCase();
-    const detail = row.legacy ? '—' : `<button type="button" class="ac-btn ac-btn-ghost" data-aw-reflections="${e(row.courseId)}" data-learner-id="${e(row.learnerId)}" data-course-revision="${e(row.courseRevision)}">查看提交</button>`;
+    const step = row.stage || {};
+    const search = [row.learnerName,profile?.name,profile?.employeeNo,title,step.label,step.detail].filter(Boolean).join(' ').toLowerCase();
+    const detail = row.legacy ? '' : `<button type="button" class="ac-btn ac-btn-ghost" data-aw-reflections="${e(row.courseId)}" data-learner-id="${e(row.learnerId)}" data-course-revision="${e(row.courseRevision)}">查看提交</button>`;
+    const change = !village && data.isSuperAdmin ? `<button type="button" class="ac-btn ac-btn-ghost" data-aw-adjust="${e(row.courseId)}" data-learner-id="${e(row.learnerId)}" data-course-revision="${Number(row.courseRevision)}" data-legacy="${!!row.legacy}" aria-label="修改状态 · ${e(row.learnerName)} · ${e(title)}">修改状态</button>` : '';
+    const description = [step.chapter,step.detail].filter(Boolean).join(' · ');
+    const stepCell = village ? '' : `<td class="aw-stage" title="${e(description)}"><strong>${e(step.label || '—')}</strong>${step.detail ? `<small class="ac-row-summary">${e(step.detail)}</small>` : ''}</td>`;
+    const stateLabel = !village && row.status==='pending' ? '待审核' : !village && stage==='not_started' ? '未开始' : studyStates[stage];
     const linkTime = Number(row.linkStudySeconds)||0;
-    return `<tr data-aw-searchable="${e(search)}"><td>${person}</td><td>${e(title)}${row.courseRevision ? `<small class="ac-row-summary">在架版本 ${Number(row.courseRevision)}</small>` : ''}</td><td><progress max="100" value="${percent}" aria-label="课程进度"></progress> ${percent}%<small class="ac-row-summary">${Number(row.completedChapters)||0} / ${Number(row.chapterCount)||1} 章已完成</small></td><td>${elapsed(Number(row.studySeconds) || watched)}<small class="ac-row-summary">视频 ${elapsed(watched)} · 外链 ${elapsed(linkTime)}</small></td><td>${studyStates[stage]}</td><td>${e(formatTime(row.studyUpdatedAt || row.updatedAt))}</td><td>${detail}</td></tr>`;
+    return `<tr data-aw-searchable="${e(search)}"><td>${person}</td><td>${e(title)}${row.courseRevision ? `<small class="ac-row-summary">在架版本 ${Number(row.courseRevision)}</small>` : ''}</td><td><progress max="100" value="${percent}" aria-label="课程进度"></progress> ${percent}%<small class="ac-row-summary">${Number(row.completedChapters)||0} / ${Number(row.chapterCount)||1} 章已完成</small></td><td>${elapsed(Number(row.studySeconds) || watched)}<small class="ac-row-summary">视频 ${elapsed(watched)} · 外链 ${elapsed(linkTime)}</small></td>${stepCell}<td>${stateLabel}${!village && row.manual?'<small class="aw-adjusted">已调整</small>':''}</td><td>${e(formatTime(row.studyUpdatedAt || row.updatedAt))}</td><td><div class="aw-progress-actions">${detail}${change}${!detail && !change?'—':''}</div></td></tr>`;
   };
-  const columns = ['学员','课程','学习进度','累计学习时长','学习状态','最近学习','操作'];
+  const columns = ['学员','课程','学习进度','累计学习时长',...(!village?['当前学习阶段']:[]),'学习状态','最近学习','操作'];
   const sections = Object.entries(groups).map(([stage, group]) => `<section aria-label="${studyStates[stage]}">
-    <h3>${studyStates[stage]}（${group.length}）</h3>${group.length ? table(columns,group.map(row=>renderRow(row,stage)).join(''))
+    <h3>${studyStates[stage]}（${group.length}）</h3>${group.length ? table(columns,group.map(row=>renderRow(row,stage)).join(''),village?'':' aw-progress-table')
       : empty('暂无'+studyStates[stage]+'记录')}</section>`).join('');
   const rosterButton = !village && permissions(data).canPublish ? action('learners','','学员名单','secondary') : '';
   return `<div class="ac-toolbar aw-filters"><input type="search" data-aw-search value="${e(state.search)}" aria-label="搜索学员或课程" placeholder="搜索学员或课程"><select aria-label="选择进度课程" data-aw-filter="progressCourse">${selectOption('','全部课程',selectedCourse)}${[...options].map(([id,title])=>selectOption(id,title,selectedCourse)).join('')}</select>${action('reload','','刷新','secondary')}${rosterButton}</div>

@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#090f20">
+<title>多模态数据交付线 · Journey</title>
+<style>
+:root{color-scheme:dark;--bg:#090f20;--panel:#111e34;--line:#2a3d5d;--ink:#f1f6ff;--muted:#acbfd8;--cyan:#74ebff;--purple:#d9ccff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 "PingFang SC","Microsoft YaHei",system-ui,sans-serif}a{color:inherit;text-decoration:none}button{font:inherit;cursor:pointer}button:focus-visible,a:focus-visible{outline:2px solid var(--cyan);outline-offset:4px}p,h1,h2,h3{margin:0}p{color:var(--muted)}[hidden]{display:none!important}
+.shell{min-height:100vh;display:grid;grid-template-columns:222px minmax(0,1fr)}.rail{padding:30px 19px;background:linear-gradient(160deg,#10213b,#0b1326 65%);border-right:1px solid #273a58;position:sticky;top:0;height:100dvh;display:flex;flex-direction:column;gap:42px}.brand{display:flex;align-items:center;gap:12px;padding:0 6px;color:#e6f5ff;line-height:1.14;font-weight:780;letter-spacing:.11em}.brand b{display:block;color:#82eaff;font-size:15px}.mark{width:36px;height:36px;border-radius:11px;background:linear-gradient(145deg,#85efff,#5268e9);display:grid;place-items:center;box-shadow:0 0 25px #5d9dea42;color:#071529;font-size:24px}.nav-label,.rail-foot{color:#91a8c8;font-size:13px;padding:0 10px}.rail-foot{margin-top:auto}.rail nav{display:grid;gap:7px}.rail nav a{font-size:14px;padding:10px 12px;border:1px solid transparent;border-radius:10px;color:#bccce1}.rail nav a.current{background:#152e4a;border-color:#345d7e;color:var(--cyan)}.rail nav a:hover,.soft:hover{border-color:#6890b6}.navicon{display:inline-block;width:24px}
+.top{height:66px;border-bottom:1px solid #223451;padding:0 clamp(20px,4vw,52px);display:flex;align-items:center;justify-content:space-between;gap:10px}.crumb{display:flex;align-items:center;gap:10px;color:#b3c5df;font-size:14px}.crumb span{color:#7b97ba}.crumb strong{color:#f0f5ff;font-weight:630}
+main{width:min(100%,1450px);margin:auto;padding:30px clamp(20px,4vw,52px) 42px}.mast{position:relative;isolation:isolate;overflow:hidden;min-height:240px;padding:34px clamp(24px,4vw,49px);display:flex;align-items:center;border:1px solid #305174;border-radius:21px;background:linear-gradient(105deg,#17314c,#142844 54%,#111d38)}.mast-text{max-width:550px}.mast h1{font-size:clamp(32px,4vw,51px);font-weight:790;letter-spacing:-.045em;line-height:1.17;margin:10px 0 13px}.mast p{max-width:485px;color:#c0d3ea}.eyebrow{display:flex;align-items:center;gap:8px;font-size:14px;color:#a7e8fa;font-weight:640}.dot{width:7px;height:7px;border-radius:50%;background:var(--cyan);box-shadow:0 0 13px #72eaffb3}
+.art{position:absolute;inset:0 0 0 auto;width:50%;z-index:-1;background:radial-gradient(ellipse at 64% 66%,#2b6eac63,transparent 63%)}.art::before{content:"";position:absolute;inset:0;background-image:radial-gradient(circle,#8cbce9 1px,transparent 1.7px),radial-gradient(circle,#8bd9ff 1px,transparent 1.55px);background-position:8px 20px,47px 55px;background-size:89px 77px,131px 113px;opacity:.65;mask-image:linear-gradient(90deg,transparent,#000)}.planet{position:absolute;width:clamp(160px,19vw,239px);aspect-ratio:1;right:16%;top:2%;border-radius:50%;transform:rotate(-17deg);border:1px solid #84d8ff;background:radial-gradient(ellipse at 25% 22%,#a8f5ff,#4a8fce 15%,transparent 47%),repeating-linear-gradient(154deg,#69a8e762 0 3px,#134c8b13 8px 13px,#54caf440 19px 25px),radial-gradient(ellipse at 28% 34%,#3d83c6,#182a59 60%,#0d1736 83%);box-shadow:inset -26px -25px 39px #080f2acc,0 0 55px #65bfff45}.orbit{position:absolute;width:80%;height:41%;right:2%;top:32%;border:1px solid #91defcb0;border-radius:50%;transform:rotate(-16deg);box-shadow:0 0 22px #70c9f53c}.orbit.second{width:89%;right:-3%;height:50%;top:28%;opacity:.38}.moon{position:absolute;top:20%;right:12%;width:9px;height:9px;border-radius:50%;background:#ccf0ff;box-shadow:0 0 17px #74e5ff}
+.switch{display:flex;gap:27px;border-bottom:1px solid var(--line);margin:15px 0 22px}.switch a{display:block;padding:12px 3px 11px;font-weight:680;color:#b5c6dc;border-bottom:2px solid transparent}.switch a[aria-current]{color:var(--cyan);border-color:var(--cyan)}.section-head{display:flex;align-items:center;justify-content:space-between;gap:13px;margin:0 0 12px}.section-head h2{font-size:22px;letter-spacing:-.025em}.status{display:inline-flex;gap:7px;align-items:center;border:1px solid #316765;background:#143a40;border-radius:99px;color:#a7f1df;padding:4px 10px;font-size:13px;font-weight:640}.status .dot{width:6px;height:6px;background:#7aebcf;box-shadow:none}
+.feature{border:1px solid #3d6184;border-radius:17px;overflow:hidden;background:linear-gradient(104deg,#172e46,#131e35);display:grid;grid-template-columns:1.15fr .85fr;min-height:218px}.feature-copy{padding:22px 27px}.feature h3{font-size:39px;line-height:1.12;letter-spacing:-.045em;margin:0 0 7px}.pills{display:flex;gap:8px;margin:13px 0 15px}.pill{padding:3px 9px;border-radius:7px;font-size:13px;background:#21465b;color:#c4f0f8}.pill.purple{background:#393252;color:#e2d7ff}.btn{display:inline-flex;align-items:center;justify-content:center;padding:8px 15px;min-height:41px;border-radius:9px;background:var(--cyan);border:1px solid transparent;color:#071a2e;font-weight:740;font-size:14px}.btn:hover{background:#a3f5ff}.soft{background:#172942;border-color:#3a5376;color:#e5efff}.soft:hover{background:#213956}
+.visual{padding:18px;display:grid;place-items:center;position:relative;isolation:isolate;overflow:hidden;background:radial-gradient(ellipse at 53% 47%,#1d577b,#13243d 66%)}.visual:before{content:"";position:absolute;inset:0;z-index:-1;background-image:linear-gradient(#66b2e22c 1px,transparent 1px),linear-gradient(90deg,#66b2e22c 1px,transparent 1px);background-size:25px 25px;mask-image:radial-gradient(ellipse,#000 10%,transparent 74%)}.tile{width:min(207px,88%);border:1px solid #6aa4c7;background:#0e223ce8;padding:10px;border-radius:13px;transform:rotate(-7deg);box-shadow:0 16px 38px #050b1880}.tile-scene{height:80px;border-radius:6px;background:radial-gradient(ellipse at 68% 15%,#8edaef,#3b6899 34%,#192f59 75%);position:relative;overflow:hidden}.tile-scene:before,.tile-scene:after{content:"";position:absolute;bottom:0;width:100%;height:70%;clip-path:polygon(0 80%,25% 18%,46% 67%,67% 22%,100% 86%,100% 100%,0 100%);background:#15345a}.tile-scene:after{height:48%;background:#0b1c38;transform:scaleX(-1)}.bars{display:grid;gap:6px;padding:10px 4px 3px}.bars i{height:4px;width:90%;border-radius:4px;background:#5f8ead}.bars i+i{width:63%;background:#8cefff}.cc{position:absolute;right:19%;bottom:21%;transform:rotate(7deg);background:#193e56;border:1px solid #72a9cb;border-radius:9px;padding:5px 14px;color:#d9f7ff;font-weight:760;letter-spacing:.1em}
+.later{margin-top:23px}.project-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:11px}.mini{background:#111c30;border:1px solid #263b5b;border-radius:12px;padding:13px 15px}.mini h3{font-size:15px}.mini p{font-size:13px;margin-top:2px}
+.detail-head{display:flex;align-items:end;justify-content:space-between;gap:14px;margin-bottom:16px}.detail-head h2{font-size:29px;line-height:1.18}.detail-head p{margin-top:5px}.detail-columns{display:grid;grid-template-columns:1.05fr 1fr;gap:15px;align-items:start}.demo,.course,.stage,.lesson{background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden}.demo-scene{height:178px;position:relative;display:grid;place-items:center;overflow:hidden;background:radial-gradient(ellipse at 50% 28%,#315e86,#152641 64%,#102038)}.robot{position:relative;width:107px;height:84px;border-radius:26px;background:linear-gradient(155deg,#90eeff,#5377d0 68%);display:grid;place-items:center;box-shadow:inset 0 0 0 2px #9decff6a,0 12px 33px #07122d8a;transform:translateX(-12px)}.robot:before{content:"";position:absolute;width:4px;height:16px;background:#72b5e5;top:-16px;border-radius:4px}.robot:after{content:"";position:absolute;width:9px;height:9px;background:#9bf4ff;top:-21px;border-radius:50%;box-shadow:0 0 15px #85f6ff}.face{background:#0c2344;border-radius:15px;width:74%;height:57%;display:flex;align-items:center;justify-content:center;gap:18px}.face i{width:8px;height:12px;background:#99f7ff;border-radius:6px;box-shadow:0 0 8px #95f3ff9c}.cup{position:absolute;top:110px;left:calc(50% + 44px);width:35px;height:38px;border:2px solid #ffc88f;border-radius:4px 4px 10px 10px;background:#db965e;transition:transform .55s}.cup:after{content:"";position:absolute;right:-13px;top:6px;width:12px;height:16px;border:2px solid #ffc88f;border-radius:0 8px 8px 0}.demo-scene[data-step="1"] .cup,.demo-scene[data-step="2"] .cup{transform:translate(-16px,-31px) rotate(-7deg)}.demo-copy,.course,.stage,.lesson{padding:15px 18px}.demo-copy h3,.course h3{font-size:19px}.demo-copy p{min-height:50px;margin:4px 0 10px}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.course-list{display:grid;gap:11px}.course p{margin:4px 0 10px}.course .course-meta{margin:0 0 3px;color:var(--cyan);font-size:13px;font-weight:680}.course:nth-child(2) .course-meta{color:var(--purple)}.stage-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:13px}.stage-code{color:var(--cyan);font-weight:740;font-size:14px}.stage h3,.stage p{margin:4px 0 9px}.stage details{border-top:1px solid var(--line);padding-top:9px;font-size:14px}.stage summary{cursor:pointer;color:#d5e6fd}.stage ul,.lesson ol{color:#c9d8ed;padding-left:21px}.lesson h3{margin-bottom:6px}.lesson .row{margin-top:12px}.lesson+.lesson{margin-top:12px}.feedback{background:#102e35;border:1px solid #2b6668;border-radius:10px;padding:8px 12px;color:#adf2df;margin-top:9px}.footer{margin-top:26px;border-top:1px solid #22334f;padding-top:11px;color:#98aecb;font-size:13px}
+@media(max-width:1000px){.shell{grid-template-columns:167px minmax(0,1fr)}.rail{padding-inline:11px}.mast-text{max-width:70%}.mast h1{font-size:39px}.project-grid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:740px){.shell{display:block}.rail{height:auto;position:static;padding:9px 14px;flex-direction:row;justify-content:space-between;align-items:center;gap:6px}.brand{padding:0;font-size:12px}.brand b{font-size:11px}.mark{width:29px;height:29px}.nav-label,.rail-foot,.navicon{display:none}.rail nav{display:flex;gap:3px}.rail nav a{padding:5px 7px;font-size:12px}.top{height:48px}.crumb{font-size:12px}.mast{min-height:196px;padding:19px}.mast h1{font-size:30px}.mast-text{max-width:85%}.mast p{font-size:14px}.art{width:55%;opacity:.54}.planet{right:-13%;width:155px}.feature-copy{padding:19px}.feature h3{font-size:34px}.visual{padding:8px}.cc{display:none}.detail-columns,.stage-grid{grid-template-columns:1fr}.detail-head{align-items:start}.detail-head h2{font-size:24px}}
+@media(max-width:430px){main{padding:17px 14px 25px}.top{padding-inline:14px}.crumb{gap:5px}.mast-text{max-width:100%}.art{opacity:.28}.feature{grid-template-columns:1fr}.visual{display:none}.detail-head{display:block}.detail-head .btn{margin-top:8px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<link rel="stylesheet" href="assets/journey-visuals.css?v=guild-audio-bell">
+<link rel="stylesheet" href="assets/caption-ascii.css">
+<link rel="stylesheet" href="assets/guild-glow.css">
+<body>
+<section id="guild" class="guild" data-view aria-labelledby="guild-heading">
+  <div class="guild-scene" aria-hidden="true"></div>
+  <video id="guild-intro" class="guild-intro" muted playsinline preload="none" aria-hidden="true"
+    poster="assets/guild-opening.webp?v=intro-audio" data-src="assets/guild-intro.mp4?v=intro-audio" hidden></video>
+  <div class="guild-shade" aria-hidden="true"></div>
+  <div id="guild-glow" class="guild-glow" aria-hidden="true"></div>
+  <button id="guild-audio" class="guild-audio" type="button" aria-label="开启声音" hidden>
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M12 2v1.5M10 20a2.25 2.25 0 0 0 4 0"/>
+      <path class="bell-on" d="M6 9.5a6 6 0 0 1 12 0c0 3 .8 4.7 2 6.4a1 1 0 0 1-.8 1.6H4.8a1 1 0 0 1-.8-1.6c1.2-1.7 2-3.4 2-6.4Z"/>
+      <path class="bell-off" d="M3 3l18 18M9.5 4.05A6 6 0 0 1 18 9.5c0 1.7.25 3.1.8 4.3M6.7 6.7A6 6 0 0 0 6 9.5c0 3-.8 4.7-2 6.4a1 1 0 0 0 .8 1.6H17.5"/>
+    </svg>
+  </button>
+  <div class="guild-content" id="guild-content">
+    <h1 id="guild-heading" class="guild-wordmark" tabindex="-1"><span id="guild-title-text">探索无限可能</span></h1>
+    <a class="guild-cta" href="#projects">进入多模态交付线</a>
+  </div>
+</section>
+<div class="shell" id="workspace" hidden><canvas id="workspace-rings" class="workspace-rings" aria-hidden="true"></canvas><aside class="rail"><a class="brand" href="#guild"><span class="mark" aria-hidden="true"></span><span>MuChen <b>AI</b></span></a><nav aria-label="工会导航"><p class="nav-label">交付线工会</p><a href="#projects" data-nav="projects"><span class="navicon" aria-hidden="true">◈</span>项目学习</a><a href="#certification" data-nav="certification"><span class="navicon" aria-hidden="true">◇</span>公会认证</a></nav><div class="rail-foot">多模态数据交付线</div></aside>
+<div><header class="top"><div class="crumb"><a href="#guild">交付线工会</a><span aria-hidden="true">/</span><strong id="crumb">多模态数据交付线</strong></div></header>
+<main>
+<section class="mast" aria-labelledby="title"><div class="mast-text"><div class="eyebrow"><span class="dot" aria-hidden="true"></span>交付线工会</div><h1 id="title">多模态数据交付线</h1><p>处理图片、音频、视频和文本等数据。日常任务包括描述素材内容、判断模型输出是否准确，以及按要求编写创作指令。</p></div><div class="mast-symbol" aria-hidden="true"></div></section>
+<nav class="switch" aria-label="页面切换"><a href="#projects" data-nav="projects">项目学习</a><a href="#certification" data-nav="certification">公会认证</a></nav>
+<section id="projects" data-view aria-labelledby="projects-heading">
+<h2 class="projects-heading" id="projects-heading" tabindex="-1">项目学习</h2>
+<article class="feature">
+  <div id="caption-ascii" class="feature-ascii" aria-hidden="true"></div>
+  <div class="feature-copy">
+    <span class="status"><span class="dot" aria-hidden="true"></span>首期项目</span>
+    <h3>Caption</h3>
+    <p>用文字描述音视频内容，或检查现有描述是否准确。</p>
+    <div class="pills"><span class="pill">标注</span><span class="pill purple">评测</span></div>
+    <a class="btn" href="#caption">进入 Caption</a>
+  </div>
+</article>
+<section class="later" aria-labelledby="later-heading">
+  <div class="section-head"><h2 id="later-heading">后续开放</h2></div>
+  <div class="project-grid">
+    <article class="mini mini-sft">
+      <div class="mini-head"><h3>SFT-多模态</h3><span class="mini-state">未开放</span></div>
+      <p>制作和审核多模态训练样本</p>
+    </article>
+    <article class="mini mini-r2v">
+      <div class="mini-head"><h3>R2V多模态</h3><span class="mini-state">未开放</span></div>
+      <p>结合参考素材完成视频任务</p>
+    </article>
+    <article class="mini mini-pe">
+      <div class="mini-head"><h3>PE标注&amp;评测</h3><span class="mini-state">未开放</span></div>
+      <p>生成指令撰写与评估</p>
+    </article>
+    <article class="mini mini-aigc">
+      <div class="mini-head"><h3>AIGC创作</h3><span class="mini-state">未开放</span></div>
+      <p>用生成工具完成创作任务</p>
+    </article>
+  </div>
+</section>
+</section>
+<section id="caption" data-view hidden aria-labelledby="caption-heading"><div class="detail-head"><div><h2 id="caption-heading" tabindex="-1">Caption 项目</h2><p>先看案例，或直接进入对应方向的规则课。</p></div><a href="#projects" class="btn soft">返回项目列表</a></div>
+<div class="detail-columns">
+<article class="demo"><div class="demo-scene" id="scene" data-step="0" aria-hidden="true"><div class="robot"><div class="face"><i></i><i></i></div></div><div class="cup"></div></div><div class="demo-copy"><h3>Caption 是什么</h3><p id="demo-text" aria-live="polite">动画示例。看同一个端杯动作，了解标注与评测分别要做什么。</p><button class="btn soft" type="button" id="demo-next">开始演示</button></div></article>
+<div class="course-list"><article class="course"><p class="course-meta"><i class="course-icon ic-mark" aria-hidden="true"></i>标注方向</p><h3>Caption 标注</h3><p>观察或听辨素材，把可以确认的内容写清楚。</p><div class="row"><a class="btn" href="#annotation">学习标注规则</a><a class="btn soft" href="#annotation-test">查看标注测试</a></div></article>
+<article class="course"><p class="course-meta"><i class="course-icon ic-review" aria-hidden="true"></i>评测方向</p><h3>Caption 评测</h3><p>对照素材，检查描述中的错写、漏写和无依据推断。</p><div class="row"><a class="btn" href="#evaluation">学习评测规则</a><a class="btn soft" href="#evaluation-test">查看评测测试</a></div></article></div></div></section>
+<section id="annotation" data-view hidden aria-labelledby="annotation-heading"><div class="detail-head"><div><h2 id="annotation-heading" tabindex="-1">Caption 标注规则</h2><p>课程样例</p></div><a class="btn soft" href="#caption">返回 Caption</a></div><article class="lesson"><h3>看素材，写描述</h3><ol><li>确认主体和动作，按素材发生顺序记录。</li><li>优先写画面能看到、音频能听到的内容。</li><li>复查动作、意图和因果是否有素材依据。</li></ol><p>示例写法：角色将杯子端到嘴边。</p><div class="row"><a class="btn" href="#annotation-test">查看标注测试</a></div></article></section>
+<section id="evaluation" data-view hidden aria-labelledby="evaluation-heading"><div class="detail-head"><div><h2 id="evaluation-heading" tabindex="-1">Caption 评测规则</h2><p>课程样例</p></div><a class="btn soft" href="#caption">返回 Caption</a></div><article class="lesson"><h3>对照素材，判断描述</h3><ol><li>检查主体、动作和先后顺序是否与素材一致。</li><li>检查关键内容是否有遗漏。</li><li>指出无法从画面或音频确认的推断，并说明依据。</li></ol><p>示例判断：“喝了一口，嫌烫”加入了素材无法确认的饮用动作和感受。</p><div class="row"><a class="btn" href="#evaluation-test">查看评测测试</a></div></article></section>
+<section id="annotation-test" data-view hidden aria-labelledby="annotation-test-heading"><div class="detail-head"><div><h2 id="annotation-test-heading" tabindex="-1">Caption 标注测试</h2><p>表单待接入</p></div><a class="btn soft" href="#caption">返回 Caption</a></div><article class="lesson"><h3>考核标准</h3><p>满分 100 分，80 分及以上合格。</p><div class="row"><a class="btn soft" href="#annotation">返回标注规则课</a></div></article></section>
+<section id="evaluation-test" data-view hidden aria-labelledby="evaluation-test-heading"><div class="detail-head"><div><h2 id="evaluation-test-heading" tabindex="-1">Caption 评测测试</h2><p>满分 100 分，80 分及以上合格。</p></div><a class="btn soft" href="#caption">返回 Caption</a></div><article class="lesson"><h3>前往飞书答题</h3><p>将在新窗口打开飞书测试表单。</p><div class="row"><a class="btn" href="https://zx6w57w0j34.feishu.cn/share/base/form/shrcnIp5GbcZwmNVCqZ8dXlw6Le" target="_blank" rel="noopener noreferrer">打开评测表单</a><a class="btn soft" href="#evaluation">返回评测规则课</a></div></article><article class="lesson"><h3>成绩反馈示例</h3><p class="feedback"><strong>86 / 100 · 合格</strong></p></article></section>
+<section id="certification" data-view hidden aria-labelledby="certification-heading"><div class="detail-head"><div><h2 id="certification-heading" tabindex="-1">公会认证</h2><p>查看各阶段实践任务和认证条件。</p></div></div><div class="stage-grid">
+<article class="stage"><span class="stage-code">G1 · 见习成员</span><h3>需求澄清与验收边界</h3><p>在交付前明确需求范围、验收口径与负责人。</p><details><summary>查看阶段条件</summary><ul><li>已加入目标公会</li><li>进入规范实践阶段</li><li>至少取得 1 枚一级蓝色徽章</li><li>完成本阶段认证任务</li></ul></details></article>
+<article class="stage"><span class="stage-code">G2 · 正式成员</span><h3>质检返修与进度调整</h3><p>判断质量风险，安排返修、复检与剩余交付计划。</p><details><summary>查看阶段条件</summary><ul><li>完成规范实践阶段</li><li>至少取得 1 枚一级蓝色和 1 枚二级紫色徽章</li><li>完成本阶段认证任务</li></ul></details></article>
+<article class="stage"><span class="stage-code">G3 · 公会骨干</span><h3>复杂交付变更与验收复盘</h3><p>评估需求变更影响，协调客户确认、交付与复盘。</p><details><summary>查看阶段条件</summary><ul><li>完成协同攻坚阶段</li><li>至少取得 1 枚一级蓝色、1 枚二级紫色和 1 枚三级金色徽章</li><li>完成本阶段认证任务</li></ul></details></article>
+</div></section>
+<footer class="footer">Journey · 多模态数据交付线</footer>
+</main></div></div>
+<script>
+const views = [...document.querySelectorAll('[data-view]')];
+const crumb = document.getElementById('crumb');
+const workspace = document.getElementById('workspace');
+const guild = document.getElementById('guild');
+const intro = document.getElementById('guild-intro');
+const introAudio = document.getElementById('guild-audio');
+const guildContent = document.getElementById('guild-content');
+const guildTitle = document.getElementById('guild-title-text');
+const guildGlow = document.getElementById('guild-glow');
+const glowPreference = window.matchMedia('(any-hover: hover) and (any-pointer: fine) and (prefers-reduced-motion: no-preference)');
+let stopGuildGlow;
+
+function syncGuildGlow() {
+  if (guild.hidden || !glowPreference.matches) {
+    stopGuildGlow?.();
+    stopGuildGlow = undefined;
+    return;
+  }
+  if (stopGuildGlow) return;
+  import('./assets/guild-glow.js').then(({ mountGuildGlow }) => {
+    if (!guild.hidden && glowPreference.matches && !stopGuildGlow) {
+      stopGuildGlow = mountGuildGlow(guildGlow);
+    }
+  }).catch(() => {
+    // The opening still works when this decorative layer is unavailable.
+  });
+}
+
+glowPreference.addEventListener('change', syncGuildGlow);
+let animateGuildTitle;
+let guildTitleAnimated = false;
+let introStarted = false;
+let introDeadline;
+
+function revealGuild() {
+  if (!guild.hidden && !guildTitleAnimated && animateGuildTitle) {
+    animateGuildTitle(guildTitle, guildTitle.textContent);
+    guildTitleAnimated = true;
+  }
+  guildContent.inert = false;
+  guild.classList.add('guild-revealed');
+}
+
+function syncIntroAudio() {
+  introAudio.hidden = Boolean(intro.error);
+  introAudio.classList.toggle('is-muted', !intro.hidden && intro.muted);
+  introAudio.setAttribute('aria-label', intro.hidden ? '有声重播' : intro.muted ? '开启声音' : '静音');
+}
+
+function finishIntro() {
+  clearTimeout(introDeadline);
+  intro.pause();
+  intro.hidden = true;
+  revealGuild();
+  syncIntroAudio();
+}
+
+function playIntro(muted) {
+  guildContent.inert = true;
+  guild.classList.remove('guild-revealed');
+  guild.classList.add('guild-playing');
+  intro.hidden = false;
+  intro.muted = muted;
+  if (!intro.hasAttribute('src')) intro.src = intro.dataset.src;
+  else intro.currentTime = 0;
+  syncIntroAudio();
+  introDeadline = setTimeout(finishIntro, 9000);
+  intro.play().catch(() => {
+    if (!intro.hidden) finishIntro();
+  });
+}
+
+function startIntro() {
+  if (introStarted) return;
+  introStarted = true;
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    revealGuild();
+    syncIntroAudio();
+    return;
+  }
+  import('./assets/guild-title.js?v=glow-cursor')
+    .then(({ mountGuildTitle }) => { animateGuildTitle = mountGuildTitle; })
+    .catch(() => { /* The static title is already in the page. */ });
+  playIntro(true);
+}
+
+introAudio.addEventListener('click', () => {
+  if (intro.hidden) {
+    playIntro(false);
+    return;
+  }
+  intro.muted = !intro.muted;
+  if (!intro.muted) intro.play().catch(finishIntro);
+  syncIntroAudio();
+});
+
+intro.addEventListener('timeupdate', () => {
+  if (intro.currentTime >= intro.duration - 0.95) revealGuild();
+});
+intro.addEventListener('ended', finishIntro);
+intro.addEventListener('error', finishIntro);
+
+let captionASCIIRequested = false;
+
+function showRoute(moveFocus) {
+  const route = location.hash.slice(1);
+  const active = views.find(view => view.id === route) || views[0];
+  const landing = active.id === 'guild';
+  workspace.hidden = landing;
+  workspace.classList.toggle('projects-home', active.id === 'projects');
+  if (landing) startIntro();
+  else if (!intro.hidden) finishIntro();
+  const area = active.id === 'certification' ? 'certification' : 'projects';
+  for (const view of views) view.hidden = view !== active;
+  if (active.id === 'projects' && !captionASCIIRequested) {
+    captionASCIIRequested = true;
+    import('./assets/caption-ascii.js').then(({ mountCaptionASCII }) => {
+      mountCaptionASCII(document.getElementById('caption-ascii'));
+    }).catch(() => {
+      captionASCIIRequested = false;
+    });
+  }
+  syncGuildGlow();
+  for (const link of document.querySelectorAll('[data-nav]')) {
+    const selected = link.dataset.nav === area;
+    link.classList.toggle('current', selected);
+    if (selected) link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
+  }
+  const heading = document.getElementById(active.getAttribute('aria-labelledby'));
+  crumb.textContent = active.id === 'projects' ? '多模态数据交付线' : heading.textContent;
+  if (moveFocus) {
+    if (!landing || !guildContent.inert) heading.focus({preventScroll:true});
+    const top = ['guild','projects','certification'].includes(active.id) ? 0 : document.querySelector('.switch').getBoundingClientRect().top + window.scrollY - 13;
+    window.scrollTo(0, top);
+  }
+}
+window.addEventListener('hashchange', () => showRoute(true));
+showRoute(false);
+const steps = [
+  ['动画示例。看同一个端杯动作，了解标注与评测分别要做什么。','开始演示'],
+  ['标注：角色将杯子端到嘴边。把看见的动作写清楚。','看看怎么评测'],
+  ['评测：“喝了一口，嫌烫”加入了无法确认的饮用动作和感受。','重新演示']
+];
+let step = 0;
+const demoButton = document.getElementById('demo-next');
+demoButton.addEventListener('click', () => {
+  step = (step + 1) % steps.length;
+  document.getElementById('scene').dataset.step = step;
+  document.getElementById('demo-text').textContent = steps[step][0];
+  demoButton.textContent = steps[step][1];
+});
+</script>
+<script type="module" src="assets/workspace-rings.js?v=1"></script>
+</body>
+</html>

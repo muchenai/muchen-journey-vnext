@@ -32,7 +32,7 @@ export async function POST(request: NextRequest) {
     if (body?.command === "reflection" && Buffer.byteLength(raw) > 40000) return NextResponse.json({error:"提交内容过长。"},{status:413,headers});
     if (!body || typeof body !== "object") return NextResponse.json({ error: "请求参数无效。" }, { status: 400, headers });
     let path = "", payload: Record<string, unknown> = {}, method = "POST";
-    if (["readMaterial","assessment","reflection"].includes(body.command) || body.command === "favorite" && body.enhanced === true) {
+    if (["readMaterial","openAssignment","assessment","reflection"].includes(body.command) || body.command === "favorite" && body.enhanced === true) {
       path = "/api/v1/me/course-workspace?camp=academy"; payload=body;
     } else if (body.command === "favorite" && uuid(body.id) && typeof body.saved === "boolean") {
       path = `/api/v1/me/academy/courses/${body.id}/favorite`; payload = { saved: body.saved };

@@ -545,6 +545,28 @@ test('switching modules hides the previous search before any reset effect can ru
   }
 });
 
+test('module breadcrumbs clear the current search and return to their own hall', () => {
+  for (const [module, menu] of [
+    ['dashboard', 'knowledge'], ['village', 'badges'], ['academy', 'homework'], ['guild', 'multimodal'],
+  ]) {
+    const flow = createModuleFlow(module);
+    const header = tree => find(tree, node => node.type === flow.ModuleHeader).props;
+    const sidebar = tree => find(tree, node => node.type === flow.ModuleSidebar).props;
+    sidebar(flow.render()).onMenu(menu);
+    header(flow.render()).onQuery('搜索条件');
+    const before = flow.render();
+    assert.equal(header(before).menu, menu);
+    assert.equal(header(before).query, '搜索条件');
+    header(before).onModuleHome();
+    const after = flow.render();
+    assert.equal(header(after).menu, 'hall');
+    assert.equal(header(after).query, '');
+    assert.equal(sidebar(after).activeMenu, 'hall');
+    assert.deepEqual(flow.calls, module === 'dashboard' ? ['hall'] : []);
+    assert.deepEqual(flow.navigations, []);
+  }
+});
+
 test('guild lab is available to real learners and retains search and work across hall navigation', () => {
   const { render, ModuleSidebar, ModuleHeader, DeliveryLab } = createModuleFlow('guild');
   let tree = render();
@@ -575,6 +597,35 @@ test('guild lab is available to real learners and retains search and work across
   tree = render();
   assert.equal(find(tree, node => node.type === DeliveryLab).props.session, session,
     'returning to the lab must preserve this session\'s draft and progress');
+  find(tree, node => node.type === ModuleHeader).props.onModuleHome();
+  tree = render();
+  assert.equal(find(tree, node => node.type === ModuleSidebar).props.activeMenu, 'hall');
+  find(tree, node => node.type === ModuleSidebar).props.onMenu('lab');
+  assert.equal(find(render(), node => node.type === DeliveryLab).props.session, session);
+});
+
+test('multimodal replaces only the guild content pane and the Journey sidebar returns to the hall', () => {
+  const { render, ModuleSidebar, ModuleHeader, GuildGrowthPage } = createModuleFlow('guild');
+  const hall = tree => find(tree, node => node.type === GuildGrowthPage);
+  const sidebar = tree => find(tree, node => node.type === ModuleSidebar);
+  const frame = tree => find(tree, node => node.type === 'iframe' && node.props.title === '多模态数据交付线');
+  let tree = render();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.equal(hall(tree).props.view, 'hall');
+    assert.equal(frame(tree), null);
+    hall(tree).props.onView('multimodal');
+    tree = render();
+    const content = find(tree, node => node.props.className === 'module-content-frame');
+    assert.equal(frame(content)?.props.src, '/guild/multimodal/enter');
+    assert.equal(hall(tree), null);
+    assert.equal(find(content, node => node.type === 'footer'), null);
+    assert.ok(find(tree, node => node.type === ModuleHeader));
+    assert.equal(sidebar(tree).props.activeMenu, 'hall');
+    sidebar(tree).props.onMenu('hall');
+    tree = render();
+  }
+  assert.equal(hall(tree).props.view, 'hall');
+  assert.equal(frame(tree), null);
 });
 
 test('guild certification opens the real ability map without preview mode', () => {

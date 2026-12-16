@@ -98,7 +98,7 @@ test("pending blocks duplicate applications and returned requests permit retry w
 });
 
 const nativeRequire = createRequire(import.meta.url);
-function guildPage(state, react = React) {
+function guildPage(state, react = React, browser) {
   const compiledModule = { exports: {} };
   const source = ts.transpileModule(readFileSync(new URL("./GuildGrowthPage.tsx", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const dependencies = {
@@ -113,7 +113,7 @@ function guildPage(state, react = React) {
     "./badgeArtwork": load("./badgeArtwork"),
     "./guildGrowth.css": {},
   };
-  vm.runInNewContext(source, { module: compiledModule, exports: compiledModule.exports, require: name => Object.hasOwn(dependencies, name) ? dependencies[name] : nativeRequire(name) });
+  vm.runInNewContext(source, { window: browser, module: compiledModule, exports: compiledModule.exports, require: name => Object.hasOwn(dependencies, name) ? dependencies[name] : nativeRequire(name) });
   return compiledModule.exports.GuildGrowthPage;
 }
 function renderGuild(state, view = "hall") {
@@ -152,9 +152,11 @@ function pageHarness(initialState, view = "arena") {
     useEffect() {},
     useLayoutEffect(effect) { layoutEffects.push(effect); },
   };
-  const Page = guildPage(() => state, fakeReact);
+  const navigations = [];
+  const Page = guildPage(() => state, fakeReact, { location: { assign: url => navigations.push(url) } });
   return {
     views,
+    navigations,
     render(patch = {}) {
       Object.assign(state, patch);
       cursor = 0;
@@ -236,6 +238,103 @@ test("task completion validates length and accepts empty or partial legacy check
 });
 
 const renderState = state => ({ snapshot: state, account: economy.adaptMedals({ medals: [], redemptions: [], wallet: { badgeBalances: {} } }), error: "", busy: false, refreshing: false, refresh() {} });
+test("the active multimodal card opens inside Journey without navigating the browser away", async () => {
+  const state = snapshot();
+  const joins = [];
+  const hall = pageHarness({ ...renderState(state), join: async id => { joins.push(id); return true; } }, "hall");
+  const click = async (name, label) => {
+    const card = elements(hall.render(), hasClass("guild-hall-card")).find(node => textContent(node).includes(name));
+    const button = elements(card, node => node.type === "button")[0];
+    assert.equal(textContent(button).trim(), label);
+    button.props.onClick();
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  const title = "多模态数据交付线";
+  await click(title, "加入该公会");
+  assert.deepEqual(joins, ["multimodal"]);
+  assert.equal(elements(hall.render(), hasClass("module-toast")).length, 0, "Joining a guild should be silent");
+  assert.deepEqual(hall.navigations, []);
+  assert.deepEqual(hall.views, []);
+
+  state.halls.find(item => item.id === "multimodal").joined = true;
+  state.joinedGuild = "multimodal";
+  await click(title, "进入本公会认证");
+  await click(title, "进入本公会认证");
+  assert.deepEqual(hall.navigations, []);
+  assert.deepEqual(joins, ["multimodal"]);
+  assert.deepEqual(hall.views, ["multimodal", "multimodal"]);
+  hall.views.length = 0;
+
+  state.joinedGuild = "multilingual";
+  await click("多语种数据交付线", "进入本公会认证");
+  assert.deepEqual(joins, ["multimodal"]);
+  assert.deepEqual(hall.views, []);
+  assert.equal(textContent(elements(hall.render(), hasClass("module-toast"))[0]), "该功能暂未开放");
+  await click(title, "切换回该公会");
+  assert.deepEqual(joins, ["multimodal", "multimodal"]);
+  assert.deepEqual(hall.views, []);
+  assert.equal(elements(hall.render(), hasClass("module-toast")).length, 0, "Switching guilds should clear any prior notice without showing a new one");
+  assert.deepEqual(hall.navigations, []);
+});
+
+function joinedSnapshot(id) {
+  const state = snapshot();
+  state.joinedGuild = id;
+  state.halls.find(item => item.id === id).joined = true;
+  return state;
+}
+
+function expectUnavailable(page, button) {
+  assert.ok(button);
+  assert.ok(!button.props.disabled);
+  button.props.onClick();
+  const tree = page.render();
+  assert.deepEqual(elements(tree, hasClass("module-toast")).map(textContent), ["该功能暂未开放"]);
+  assert.equal(elements(tree, node => node.type === "textarea").length, 0);
+  assert.deepEqual(page.views, []);
+  assert.deepEqual(page.navigations, []);
+}
+
+test("all seven other guilds keep membership and show a notice instead of opening certification", () => {
+  const joins = [];
+  for (const [id] of hallDefinitions) {
+    if (id === "multimodal") continue;
+    const page = pageHarness({ ...renderState(joinedSnapshot(id)), join: async value => joins.push(value) }, "hall");
+    const card = elements(page.render(), hasClass("is-joined"))[0];
+    const button = elements(card, node => node.type === "button")[0];
+    assert.equal(textContent(button).trim(), "进入本公会认证");
+    expectUnavailable(page, button);
+  }
+  assert.deepEqual(joins, []);
+});
+
+test("both arena entries stay closed including for multimodal members, while the ability map opens", () => {
+  const state = snapshot();
+  state.joinedGuild = null;
+  state.halls.forEach(item => { item.joined = false; });
+  const unjoined = pageHarness(renderState(state), "hall");
+  expectUnavailable(unjoined, elements(unjoined.render(), node => node.type === "button" && textContent(node).trim() === "进入认证竞技场")[0]);
+  for (const id of ["multilingual", "multimodal"]) {
+    for (const label of ["进入认证竞技场", "进入本公会认证竞技场"]) {
+      const page = pageHarness(renderState(joinedSnapshot(id)), "hall");
+      expectUnavailable(page, elements(page.render(), node => node.type === "button" && textContent(node).trim() === label)[0]);
+      elements(page.render(), node => node.type === "button" && textContent(node).trim() === "进入能力地图")[0].props.onClick();
+      assert.deepEqual(page.views, ["certification"]);
+    }
+  }
+});
+
+test("the hall and ability map shortcuts cannot open closed guild tasks or reapplications", () => {
+  const completed = pageHarness(renderState(snapshot(3)), "hall");
+  expectUnavailable(completed, buttonNamed(completed.render(), "查看认证条件"));
+  const state = snapshot();
+  state.requests = [{ id: "returned", guildId: state.joinedGuild, level: 1, status: "returned", evidence: [], submittedAt: "2026-11-01T00:00:00Z" }];
+  for (const [view, label] of [["hall", "核对成果并申请认证"], ["hall", "修改成果并重新申请"], ["certification", "查看「规范实践」任务"], ["capability-map", "核对公会认证条件"]]) {
+    const page = pageHarness(renderState(state), view);
+    expectUnavailable(page, buttonNamed(page.render(), label));
+  }
+});
+
 test("hall renders eight selectable guilds and independent joined progress", () => {
   const state = snapshot();
   state.halls[7].joined = true;
@@ -246,7 +345,7 @@ test("hall renders eight selectable guilds and independent joined progress", () 
   assert.match(html, /已加入 · 协同攻坚/);
   assert.match(html, /切换回该公会/);
   assert.match(html, /当前公会 · 待启用/);
-  assert.doesNotMatch(html, /刷新或切换登录会清除/);
+  assert.doesNotMatch(html, /刷新或切换登录会清除|成果、申请和审核记录保存到当前账号|guild-growth-note|module-toast/);
 });
 
 test("arena uses backend task templates and never claims a fictional mentor publication", () => {
@@ -294,7 +393,7 @@ test("an unjoined arena keeps its guild selection prompt", () => {
 });
 
 test("the task dialog submits text with empty checks and allows the saved revision to be applied without checkboxes", async () => {
-  const state = snapshot();
+  const state = joinedSnapshot("multimodal");
   state.requirements[0] = { ...state.requirements[0], eligible: false, taskSubmitted: false };
   const saves = [], applications = [];
   const harness = pageHarness({ ...renderState(state),
@@ -317,12 +416,12 @@ test("the task dialog submits text with empty checks and allows the saved revisi
   assert.equal(saves[0].submit, true);
   const submitted = { ...state,
     requirements: state.requirements.map(row => row.level === 1 ? { ...row, eligible: true, taskSubmitted: true } : row),
-    submissions: [{ guildId: "multilingual", level: 1, taskId: "task-1", artifact, checks: [], status: "submitted", revision: 3 }],
+    submissions: [{ guildId: state.joinedGuild, level: 1, taskId: "task-1", artifact, checks: [], status: "submitted", revision: 3 }],
   };
   tree = harness.render({ snapshot: submitted });
   assert.equal(buttonNamed(tree, "提交认证申请").props.disabled, false);
   await buttonNamed(tree, "提交认证申请").props.onClick();
-  assert.deepEqual(applications, [["multilingual", 1, 3]]);
+  assert.deepEqual(applications, [[state.joinedGuild, 1, 3]]);
   elements(tree, node => node.type === "textarea")[0].props.onChange({ target: { value: `${artifact}补充说明` } });
   tree = harness.render();
   assert.equal(buttonNamed(tree, "提交认证申请").props.disabled, true, "Edited evidence must be submitted again");
@@ -330,7 +429,7 @@ test("the task dialog submits text with empty checks and allows the saved revisi
 });
 
 test("removing checklist UI does not unlock tasks or applications without badge entry eligibility", () => {
-  const state = snapshot();
+  const state = joinedSnapshot("multimodal");
   state.requirements[0] = { ...state.requirements[0], eligible: false, entryEligible: false, taskSubmitted: false, fulfilled: 0 };
   const tree = pageHarness(renderState(state)).openTask();
   assert.equal(elements(tree, node => node.type === "fieldset")[0].props.disabled, true);

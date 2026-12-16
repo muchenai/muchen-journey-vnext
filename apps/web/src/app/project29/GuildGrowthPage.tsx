@@ -25,24 +25,30 @@ const views: { id: GuildView; title: string; description: string; icon: string }
 ];
 export function GuildGrowthPage({ view, identity, onView, onBadges, onAcademy, onLab, query, active = true }: {
   view: GuildView; identity: string; active?: boolean;
-  onView: (view: GuildView) => void; onBadges: () => void;
+  onView: (view: Exclude<GuildView, "arena"> | "multimodal") => void; onBadges: () => void;
   onAcademy: () => void; onLab: () => void; query: string;
 }) {
   const [group, setGroup] = useState("points");
   const [focused, setFocused] = useState("product");
   const [selection, setSelection] = useState<{ guildId: string; level: 1 | 2 | 3 } | null>(null);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<{ text: string; view: GuildView } | null>(null);
+  const notify = (text: string) => setMessage({ text, view });
+  const showUnavailable = () => notify("该功能暂未开放");
   const [taskDrafts, setTaskDrafts] = useState<Record<string, GuildTaskDraft>>({});
   const [taskError, setTaskError] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const { snapshot, account, error, busy, refreshing, refresh, join, saveTask, submit } = useGuildGrowth(identity, active);
-  const target = selection && selection.guildId === snapshot?.joinedGuild ? selection.level : null;
+  const activeGuild = snapshot && guildActiveHall(snapshot);
+  const certificationOpen = activeGuild?.id === "multimodal";
+  const target = selection && selection.guildId === activeGuild?.id ? selection.level : null;
   const closeTarget = () => setSelection(null);
-  const openTarget = (level: 1 | 2 | 3) => {
-    if (!snapshot?.joinedGuild) { onView("hall"); return; }
+  const openTarget = (level: 1 | 2 | 3 | null) => {
+    if (!activeGuild) return onView("hall");
+    if (!certificationOpen) return showUnavailable();
+    if (!level) return onView("certification");
     setTaskError("");
-    setSelection({ guildId: snapshot.joinedGuild, level });
+    setSelection({ guildId: activeGuild.id, level });
   };
   useEffect(() => {
     const element = dialog.current;
@@ -50,16 +56,15 @@ export function GuildGrowthPage({ view, identity, onView, onBadges, onAcademy, o
     else element?.close();
     return () => element?.close();
   }, [target, selection?.guildId, active]);
-  useEffect(() => { const timer = window.setTimeout(() => { setSelection(null); setTaskDrafts({}); setMessage(""); }, 0); return () => window.clearTimeout(timer); }, [identity]);
+  useEffect(() => { const timer = window.setTimeout(() => { setSelection(null); setTaskDrafts({}); setMessage(null); }, 0); return () => window.clearTimeout(timer); }, [identity]);
   useEffect(() => { scroll.current?.scrollTo({ top: 0 }); }, [view]);
   useEffect(() => {
     if (!message) return;
-    const timer = window.setTimeout(() => setMessage(""), 5000);
+    const timer = window.setTimeout(() => setMessage(null), message.view === view ? 5000 : 0);
     return () => window.clearTimeout(timer);
-  }, [message]);
+  }, [message, view]);
   if (!snapshot || !account) return <div className="guild-growth-page"><div className="guild-growth-heading"><div><span className="module-eyebrow">DELIVERY / GUILD GROWTH</span><h1>{views.find(item => item.id === view)?.title || "交付线公会"}</h1></div></div><ModulePanel className="guild-empty"><p role={error ? "alert" : "status"}>{error || "正在读取你的公会认证和徽章凭证…"}</p>{error && <button className="module-secondary" disabled={refreshing} onClick={() => void refresh()}>{refreshing ? "正在读取…" : "重新读取"}</button>}</ModulePanel></div>;
   const { badges, wallet } = account;
-  const activeGuild = guildActiveHall(snapshot);
   const current = activeGuild ? snapshot.level : 0;
   const owned = guildOwnedBadges(badges, wallet.owned);
   const capabilities = guildCapabilityRows(badges, wallet.owned);
@@ -84,12 +89,12 @@ export function GuildGrowthPage({ view, identity, onView, onBadges, onAcademy, o
   const selected = mapRows.find(row => row.id === focused) || mapRows[0];
   const evidence = (check?.grades || []).flatMap(grade => { const match = owned.find(badge => guildBadgeGrade(badge) === grade); return match ? [match] : []; });
   const badgePicture = (badge: Badge, large = false) => <Medal badge={badge} large={large} />;
-  const selectGuild = async (id: string, openArena = false) => {
-    if (await join(id)) {
-      closeTarget();
-      setMessage(`当前已进入「${snapshot.halls.find(hall => hall.id === id)?.title || "公会"}」。各公会成果与认证进度独立保存。`);
-      if (openArena) onView("arena");
+  const selectGuild = async (id: string) => {
+    if (id === activeGuild?.id) {
+      return certificationOpen ? onView("multimodal") : showUnavailable();
     }
+    setMessage(null);
+    if (await join(id)) closeTarget();
   };
   const updateDraft = (patch: Partial<GuildTaskDraft>) => {
     setTaskError("");
@@ -103,7 +108,7 @@ export function GuildGrowthPage({ view, identity, onView, onBadges, onAcademy, o
     if (await saveTask(activeGuild.id, target, taskDraft, submitResult)) {
       setTaskDrafts(previous => { const updated = { ...previous }; delete updated[savedScope]; return updated; });
       setTaskError("");
-      setMessage(submitResult ? "任务成果已提交，请核对后提交认证申请。" : "本公会本阶段的成果草稿已保存。");
+      notify(submitResult ? "任务成果已提交，请核对后提交认证申请。" : "本公会本阶段的成果草稿已保存。");
     }
   };
   const requirements = (level: 1 | 2 | 3) => {
@@ -140,15 +145,15 @@ export function GuildGrowthPage({ view, identity, onView, onBadges, onAcademy, o
       <div className="guild-rank-emblem" data-grade={current}><span>GUILD PROGRESS</span><strong>{activeGuild ? guildStageNames[current] : "未加入公会"}</strong><small>{activeGuild ? guildLevelNames[current] : "先选择目标公会"}</small></div>
       <div className="guild-growth-intro">{view === "arena" && activeGuild ? <h2>当前公会 · <span>{activeGuild.title}</span></h2> : <><span className="module-eyebrow">{activeGuild ? `当前公会 · ${activeGuild.title}` : "先加入公会，再开始三阶认证"}</span><h2>让每一次进阶，<span>都有任务成果作证。</span></h2></>}<p>{activeGuild ? `当前在「${activeGuild.title}」内按规范实践、协同攻坚、复杂交付三阶推进。` : "请先在下方 8 个公会中选择一个加入，进入对应公会的认证竞技场。"}<br />各公会认证进度独立记录，认证不会扣点或重复发奖。</p></div>
       <div className="guild-growth-numbers"><div><strong>{owned.length}</strong><span>已获得徽章</span></div><div><strong>{covered}<small> / {capabilities.length}</small></strong><span>已有徽章依据的领域</span></div><div><strong>{activeRecords.length}<small> / 3</small></strong><span>当前公会已认证阶段</span></div></div>
-      <div className="guild-growth-hero-action">{view !== "arena" && <span>{!activeGuild ? "尚未加入公会 · 共 8 个公会可选" : next ? `下一目标「${guildStageNames[next]}」· 徽章条件 ${nextStatus!.fulfilled}/${nextStatus!.required}` : "已完成当前公会全部阶段"}</span>}<button className="module-primary" disabled={busy} onClick={() => !activeGuild ? onView("hall") : next ? openTarget(next) : onView("certification")}>{!activeGuild ? "先选择要加入的公会" : nextStatus?.eligible ? "核对成果并申请认证" : nextStatus?.entryEligible ? "领取本阶段认证任务" : "查看认证条件"}<ModuleIcon file="b5042" size={16} /></button>{view !== "arena" && <small>{activeGuild ? "在当前公会内逐阶认证" : "加入后开放本公会三阶认证"}</small>}</div>
+      <div className="guild-growth-hero-action">{view !== "arena" && <span>{!activeGuild ? "尚未加入公会 · 共 8 个公会可选" : next ? `下一目标「${guildStageNames[next]}」· 徽章条件 ${nextStatus!.fulfilled}/${nextStatus!.required}` : "已完成当前公会全部阶段"}</span>}<button className="module-primary" disabled={busy} onClick={() => openTarget(next)}>{!activeGuild ? "先选择要加入的公会" : nextStatus?.eligible ? "核对成果并申请认证" : nextStatus?.entryEligible ? "领取本阶段认证任务" : "查看认证条件"}<ModuleIcon file="b5042" size={16} /></button>{view !== "arena" && <small>{activeGuild ? "在当前公会内逐阶认证" : "加入后开放本公会三阶认证"}</small>}</div>
     </ModulePanel>
 
     {error && <p className="guild-action-error" role="alert">{error} <button disabled={refreshing || busy} onClick={() => void refresh()}>重新读取</button></p>}
     <div ref={scroll} className="guild-growth-scroll" role="region" tabIndex={0} aria-label="公会内容，可滚动查看">
       {view === "hall" ? <>
-        <section className="guild-halls" aria-labelledby="guild-halls-title"><div className="guild-halls-heading"><div><span className="module-eyebrow">EIGHT GUILDS / ONE DELIVERY NETWORK</span><h3 id="guild-halls-title">先选择你要加入的公会</h3><p>七条交付线与一个综合职能公会。加入后在该公会内进行规范实践、协同攻坚、复杂交付三阶认证。</p></div><span>{activeGuild ? `当前公会：${activeGuild.title}` : "尚未加入 · 共 8 个公会"}</span></div><div className="guild-halls-grid">{snapshot.halls.filter(item => `${item.title} ${item.description}`.toLowerCase().includes(search)).map(item => { const joined = snapshot.joinedGuild === item.id; const stage = item.level; return <ModulePanel key={item.id} className={`guild-hall-card${joined ? " is-joined" : ""}`}><div className="module-row"><ModuleIcon pack={guildHallIconPacks[item.icon] || "guild"} file={item.icon} size={24} /><small data-joined={joined}>{joined ? `当前公会 · ${guildStageNames[stage]}` : item.joined ? `已加入 · ${guildStageNames[stage]}` : "未加入"}</small></div><span>{item.type}</span><h4>{item.title}</h4><p>{item.description}</p><button className={joined ? "module-primary" : "module-secondary"} disabled={busy} onClick={() => void selectGuild(item.id, joined)}>{joined ? "进入本公会认证" : item.joined ? "切换回该公会" : "加入该公会"} <ModuleIcon file="b5042" size={14} /></button></ModulePanel>; })}</div>{!snapshot.halls.some(item => `${item.title} ${item.description}`.toLowerCase().includes(search)) && <p className="guild-empty">没有匹配的公会入口，请调整顶部搜索词。</p>}</section>
-        <div className="guild-entry-grid">{views.map(item => <ModulePanel key={item.id} className="guild-entry"><ModuleIcon pack="guild" file={item.icon} size={28} /><h3>{item.title}</h3><p>{item.description}</p><button className="module-secondary" onClick={() => onView(item.id)}>进入{item.title} <ModuleIcon file="b5042" size={15} /></button></ModulePanel>)}</div>
-        <div className="guild-two-column"><ModulePanel className="guild-next-step"><div className="module-row"><h3>{!activeGuild ? "第一步 · 先加入一个公会" : next ? `${activeGuild.title} · 下一阶段「${guildStageNames[next]}」` : `${activeGuild.title} · 三阶认证已完成`}</h3><span className="module-tag">{!activeGuild ? "待加入公会" : nextStatus?.eligible ? "待申请认证" : nextStatus?.entryEligible ? "待完成认证任务" : next ? "补齐徽章凭证" : "已完成"}</span></div>{next && requirements(next)}<p className="guild-muted">先在上方选择并加入一个公会，再在该公会内完成三阶认证任务；不同公会的认证进度分开保存。</p><div className="guild-next-actions"><button className="module-primary" disabled={!activeGuild} onClick={() => onView("arena")}>{activeGuild ? "进入本公会认证竞技场" : "请先在上方加入公会"}</button><button className="module-secondary" onClick={onBadges}>去查看徽章凭证</button><button className="module-secondary" onClick={onAcademy}>去 AI 学院补强</button></div></ModulePanel>{historyPanel}</div>
+        <section className="guild-halls" aria-labelledby="guild-halls-title"><div className="guild-halls-heading"><div><span className="module-eyebrow">EIGHT GUILDS / ONE DELIVERY NETWORK</span><h3 id="guild-halls-title">先选择你要加入的公会</h3><p>七条交付线与一个综合职能公会。加入后在该公会内进行规范实践、协同攻坚、复杂交付三阶认证。</p></div><span>{activeGuild ? `当前公会：${activeGuild.title}` : "尚未加入 · 共 8 个公会"}</span></div><div className="guild-halls-grid">{snapshot.halls.filter(item => `${item.title} ${item.description}`.toLowerCase().includes(search)).map(item => { const joined = activeGuild?.id === item.id; const stage = item.level; return <ModulePanel key={item.id} className={`guild-hall-card${joined ? " is-joined" : ""}`}><div className="module-row"><ModuleIcon pack={guildHallIconPacks[item.icon] || "guild"} file={item.icon} size={24} /><small data-joined={joined}>{joined ? `当前公会 · ${guildStageNames[stage]}` : item.joined ? `已加入 · ${guildStageNames[stage]}` : "未加入"}</small></div><span>{item.type}</span><h4>{item.title}</h4><p>{item.description}</p><button className={joined ? "module-primary" : "module-secondary"} disabled={busy} onClick={() => void selectGuild(item.id)}>{joined ? "进入本公会认证" : item.joined ? "切换回该公会" : "加入该公会"} <ModuleIcon file="b5042" size={14} /></button></ModulePanel>; })}</div>{!snapshot.halls.some(item => `${item.title} ${item.description}`.toLowerCase().includes(search)) && <p className="guild-empty">没有匹配的公会入口，请调整顶部搜索词。</p>}</section>
+        <div className="guild-entry-grid">{views.map(item => <ModulePanel key={item.id} className="guild-entry"><ModuleIcon pack="guild" file={item.icon} size={28} /><h3>{item.title}</h3><p>{item.description}</p><button className="module-secondary" onClick={() => item.id === "arena" ? showUnavailable() : onView(item.id)}>进入{item.title} <ModuleIcon file="b5042" size={15} /></button></ModulePanel>)}</div>
+        <div className="guild-two-column"><ModulePanel className="guild-next-step"><div className="module-row"><h3>{!activeGuild ? "第一步 · 先加入一个公会" : next ? `${activeGuild.title} · 下一阶段「${guildStageNames[next]}」` : `${activeGuild.title} · 三阶认证已完成`}</h3><span className="module-tag">{!activeGuild ? "待加入公会" : nextStatus?.eligible ? "待申请认证" : nextStatus?.entryEligible ? "待完成认证任务" : next ? "补齐徽章凭证" : "已完成"}</span></div>{next && requirements(next)}<p className="guild-muted">先在上方选择并加入一个公会，再在该公会内完成三阶认证任务；不同公会的认证进度分开保存。</p><div className="guild-next-actions"><button className="module-primary" disabled={!activeGuild} onClick={showUnavailable}>{activeGuild ? "进入本公会认证竞技场" : "请先在上方加入公会"}</button><button className="module-secondary" onClick={onBadges}>去查看徽章凭证</button><button className="module-secondary" onClick={onAcademy}>去 AI 学院补强</button></div></ModulePanel>{historyPanel}</div>
         <ModulePanel className="guild-lab-link"><div><span className="module-eyebrow">SIMULATION LAB · 保持现有内容</span><h3>从客户需求到验收 · 完成一次数据交付</h3><p>现有九阶段模拟实验室保持不变，不作为本次额外晋级门槛，也不追加奖励。</p></div><button className="module-secondary" onClick={onLab}>进入模拟实验室 <ModuleIcon file="b5042" size={16} /></button></ModulePanel>
       </> : view === "certification" || view === "capability-map" ? <>
         <ModulePanel className="guild-cert-intro"><h3>能力地图 · {activeGuild ? activeGuild.title : "请先加入公会"}</h3><p>在地图中汇集已获得的徽章，并在所加入的公会内完成当前阶段认证任务。徽章只是准入凭证，不能直接代替任务成果。</p><div><span>01 加入目标公会</span><i /><span>02 汇集徽章凭证</span><i /><span>03 完成本阶段认证任务</span></div><button className="module-primary" onClick={() => activeGuild ? openTarget(next || 3) : onView("hall")}>{!activeGuild ? "去公会大厅选择公会" : next ? `查看「${guildStageNames[next]}」任务` : "查看综合交付任务凭证"}</button></ModulePanel>
@@ -179,7 +184,7 @@ export function GuildGrowthPage({ view, identity, onView, onBadges, onAcademy, o
       </> : null}
       {legacyPanel}
     </div>
-    <div className="guild-growth-note" role="status">{message || "成果、申请和审核记录保存到当前账号，各公会进度独立。管理员审核通过后阶段生效；认证不扣点、不发奖。"}</div>
+    {message?.view === view && <div className="module-toast" role="status">{message.text}</div>}
     <dialog ref={dialog} className="module-dialog journey-dialog guild-cert-dialog" aria-labelledby="guild-cert-title" onCancel={closeTarget}><JourneyDialogSurface>
       <div className="module-dialog-heading"><span className="module-eyebrow">GUILD CERTIFICATION</span><button aria-label="关闭公会认证" onClick={closeTarget}>关闭</button></div>
       {target && check && targetTask && <><h2 id="guild-cert-title">{activeGuild?.title} · {guildStageNames[target]} · {guildLevelNames[target]}</h2><p className="guild-dialog-subtitle">在当前公会完成本阶段认证任务，提交成果并申请；管理员审核通过后才能进入下一阶段。</p>{requirements(target)}
@@ -196,7 +201,7 @@ export function GuildGrowthPage({ view, identity, onView, onBadges, onAcademy, o
         </section>
         {(current >= target || pending || !check.entryEligible) && <p className="guild-dialog-warning">{current >= target ? "本阶段已通过审核，可查看原任务成果与认证记录。" : pending ? `「${guildStageNames[pending.level]}」认证申请正在等待管理员审核，请勿重复提交。` : !check.previousMet ? `请先在本公会通过「${guildStageNames[target - 1]}」阶段审核，不能跳过阶段。` : "徽章条件尚未满足。请先按原有任务与兑换规则获得相应徽章。"}</p>}
         {error && <p className="guild-action-error" role="alert">{error} <button disabled={refreshing || busy} onClick={() => void refresh()}>重新读取</button></p>}
-        <div className="guild-dialog-actions"><button className="module-secondary" disabled={busy} onClick={() => { closeTarget(); onBadges(); }}>去查看徽章</button><button className="module-primary" disabled={!canApply || busy || !!error} onClick={async () => { if (activeGuild && submittedTask && await submit(activeGuild.id, target, submittedTask.revision)) { setMessage(`「${activeGuild.title} · ${guildStageNames[target]}」认证申请已提交，等待管理员审核。`); closeTarget(); } }}>{busy ? "正在保存…" : pending ? "申请待审核" : current >= target ? "已通过认证" : "提交认证申请"}</button></div>
+        <div className="guild-dialog-actions"><button className="module-secondary" disabled={busy} onClick={() => { closeTarget(); onBadges(); }}>去查看徽章</button><button className="module-primary" disabled={!canApply || busy || !!error} onClick={async () => { if (activeGuild && submittedTask && await submit(activeGuild.id, target, submittedTask.revision)) { notify(`「${activeGuild.title} · ${guildStageNames[target]}」认证申请已提交，等待管理员审核。`); closeTarget(); } }}>{busy ? "正在保存…" : pending ? "申请待审核" : current >= target ? "已通过认证" : "提交认证申请"}</button></div>
       </>}
     </JourneyDialogSurface></dialog>
   </div>;

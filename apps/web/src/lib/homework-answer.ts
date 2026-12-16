@@ -1,6 +1,20 @@
 type UploadedFile = { name: string; data: string };
 export type HomeworkAnswer = { text: string; links: string[]; files: (UploadedFile | { id: string })[] };
 
+type AssignmentTarget = { id: string } & (
+  { revision: number; chapterId: string; assessmentId: string } |
+  { workId: string; workRevision: number }
+);
+
+export function recordAssignmentOpen(target: AssignmentTarget) {
+  // Leaving for a form must not wait for activity reporting or count as a submission.
+  void fetch("/api/learner/academy", {
+    method: "POST", credentials: "same-origin", keepalive: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ command: "openAssignment", ...target }),
+  }).catch(() => undefined);
+}
+
 export function readFile(file: File): Promise<UploadedFile> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

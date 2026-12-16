@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { reviewLabels, type ReviewStatus } from "@/lib/academy-chapters";
-import { handleHomeworkLinkClick, validLink } from "@/lib/homework-answer";
+import { manualWorkLabels, reviewLabels, type ManualWorkStatus, type ReviewStatus } from "@/lib/academy-chapters";
+import { handleHomeworkLinkClick, recordAssignmentOpen, validLink } from "@/lib/homework-answer";
 import "./homeworkComposer.css";
 import "./academyHomework.css";
 
@@ -12,9 +12,12 @@ type Submission = Content & { revision: number; status: ReviewStatus; feedback: 
 type Work = Content & {
   id: string; title: string; courseId: string; courseTitle: string; chapterId?: string | null; chapterTitle?: string;
   type?: "assignment" | "reflection"; xp: number; feishuQuizSet?: string; submission: Submission | null;
+  manualStatus?: ManualWorkStatus;
+  revision: number;
 };
 const statuses = { todo: "待提交", ...reviewLabels };
 type Status = keyof typeof statuses;
+const workStatus = (work: Work): Status => work.manualStatus ?? work.submission?.status ?? "todo";
 const endpoint = "/api/learner/academy-homework";
 
 async function requestWorks(init?: RequestInit): Promise<Work[]> {
@@ -24,10 +27,11 @@ async function requestWorks(init?: RequestInit): Promise<Work[]> {
   return body.works;
 }
 
-function MaterialLinks({ value, divided }: { value: Content; divided?: boolean }) {
+function MaterialLinks({ value, divided, onOpen }: { value: Content; divided?: boolean; onOpen?: () => void }) {
   const links = value.links.filter(validLink);
   if (!links.length && !value.files.length) return null;
-  return <ul className="homework-materials" data-divided={divided || undefined}>
+  return <ul className="homework-materials" data-divided={divided || undefined}
+    onClickCapture={event => { if ((event.target as Element).closest("a")) onOpen?.(); }}>
     {links.map(url => <li key={url}><a className="homework-material-btn" href={url} target="_blank" rel="noopener noreferrer" onClick={event => handleHomeworkLinkClick(event, url)}><span className="homework-btn-label">{value.linkTitles?.[url]?.trim() || url}</span></a></li>)}
     {value.files.map(file => <li key={file.id}>
       <a className="homework-material-btn" href={"/api/learner/homework-files/" + encodeURIComponent(file.id)} download={file.name}><span className="homework-btn-label">{file.name}</span></a>
@@ -37,7 +41,7 @@ function MaterialLinks({ value, divided }: { value: Content; divided?: boolean }
 
 function statusToneOf(status?: string) {
   if (status === "returned") return "warn";
-  if (status === "submitted" || status === "sync_pending") return "pending";
+  if (status === "todo" || status === "submitted" || status === "sync_pending") return "pending";
   return "pass";
 }
 
@@ -47,17 +51,19 @@ function HomeworkQuestion({ work, showTitle }: {
   const submission = work.submission;
   const requirement = work.text.trim();
   const prompt = showTitle ? (requirement || work.title) : (requirement === work.title.trim() ? "" : requirement);
-  const hasPlatformAnswer = Boolean(submission && !submission.feishuResult && submission.status !== "returned" && (submission.text || submission.links.length || submission.files.length));
-  const statusText = submission?.feishuResult && submission.status === "returned" ? "未合格" : submission ? reviewLabels[submission.status] : "";
+  const hasPlatformAnswer = Boolean(submission && !submission.feishuResult && (work.manualStatus || submission.status !== "returned") && (submission.text || submission.links.length || submission.files.length));
+  const statusText = work.manualStatus ? `管理员设置 · ${manualWorkLabels[work.manualStatus]}`
+    : submission?.feishuResult && submission.status === "returned" ? "未合格" : submission ? reviewLabels[submission.status] : "";
   const xpText = (submission?.awardedXp ?? 0) > 0 ? ` · 已获得 ${submission!.awardedXp} 经验` : "";
   const hasReviewNotes = Boolean(submission && (submission.feedback || submission.xpFeedback));
 
   return <div className="homework-question">
-    {(prompt || submission) && <div className="homework-card-top">
+    {(prompt || statusText) && <div className="homework-card-top">
       {prompt ? <p className="homework-prompt">{prompt}</p> : <span />}
-      {submission && <span role="status" className="homework-status-pill" data-tone={statusToneOf(submission.status)}>{statusText}{xpText}</span>}
+      {statusText && <span role="status" className="homework-status-pill" data-tone={statusToneOf(workStatus(work))}>{statusText}{xpText}</span>}
     </div>}
-    <MaterialLinks value={work} divided={Boolean(prompt || submission)}/>
+    <MaterialLinks value={work} divided={Boolean(prompt || statusText)}
+      onOpen={() => recordAssignmentOpen({id:work.courseId, workId:work.id, workRevision:work.revision})}/>
     {hasReviewNotes && submission && <div className="homework-review">
       {submission.feedback && <p>老师评语 · {submission.feedback}</p>}
       {submission.xpFeedback && <p>经验审核意见 · {submission.xpFeedback}</p>}
@@ -101,7 +107,7 @@ export function AcademyHomework({ courseId, chapterId, targetWorkId, query="", l
   const lockedSet = new Set(lockedChapterIds ?? []);
   const needle=query.trim().toLowerCase();
   const list=(works || []).filter(w=>(!courseId || w.courseId===courseId) && (!chapterId || w.chapterId===chapterId)
-    && (Boolean(w.submission) || (!w.chapterId ? !courseLocked : !lockedSet.has(w.chapterId)))
+    && (Boolean(w.submission || w.manualStatus) || (!w.chapterId ? !courseLocked : !lockedSet.has(w.chapterId)))
     && (!targetWorkId || (w.id===targetWorkId && !!w.submission))
     && (!needle || [w.title,w.courseTitle,w.chapterTitle,w.text].join(" ").toLowerCase().includes(needle)));
   const visibleTarget = targetWorkId && list.length ? targetWorkId : undefined;
@@ -112,7 +118,7 @@ export function AcademyHomework({ courseId, chapterId, targetWorkId, query="", l
     }
   }, [visibleTarget]);
   if (chapterId) {
-    const editable = (work: Work) => !work.submission || work.submission.status === "returned";
+    const editable = (work: Work) => ["todo", "returned"].includes(workStatus(work));
     list.sort((a,b) => Number(editable(b)) - Number(editable(a)));
   }
   const failure=error && <p role="alert" className="academy-error">{error} <button type="button" className="module-secondary" onClick={()=>void refresh()}>重试</button></p>;
@@ -123,21 +129,21 @@ export function AcademyHomework({ courseId, chapterId, targetWorkId, query="", l
       {list.map(work => <HomeworkQuestion key={work.id} work={work} showTitle/>)}
     </section>;
   }
-  const visible=list.filter(w=>filter==="all" || (w.submission?.status || "todo")===filter);
+  const visible=list.filter(w=>filter==="all" || workStatus(w)===filter);
   return <section className="academy-homework" aria-label="我的作业">
     <header><h2>我的作业</h2><button className="module-secondary" onClick={()=>void refresh()}>刷新作业</button></header>
     <label className="homework-filter">作业状态 <select value={filter} onChange={e=>setFilter(e.target.value as typeof filter)}>
-      <option value="all">全部（{list.length}）</option>{(Object.keys(statuses) as Status[]).map(s=><option key={s} value={s}>{statuses[s]}（{list.filter(w=>(w.submission?.status||"todo")===s).length}）</option>)}</select></label>
+      <option value="all">全部（{list.length}）</option>{(Object.keys(statuses) as Status[]).map(s=><option key={s} value={s}>{statuses[s]}（{list.filter(w=>workStatus(w)===s).length}）</option>)}</select></label>
     {failure}
     {!error && !works && <p role="status">正在读取作业…</p>}
     {!error && works && !visible.length && <p>{filter!=="all" || needle?"没有符合条件的作业。":"当前账号还没有收到作业。"}</p>}
     {visible.map(work=>{
-      const status=work.submission?.status || "todo";
+      const status=workStatus(work);
       const isOpen=openId===work.id;
       return <article key={work.id}><div className="homework-row"><div>
         <small>{work.courseTitle} · {work.chapterTitle || "整门课程"}</small><h3>{work.title}</h3></div>
-        {!isOpen && <span className="module-tag">{statuses[status]}</span>}
-        <button className="module-secondary" aria-expanded={isOpen} onClick={()=>setOpenId(isOpen?"":work.id)}>{isOpen?"收起":status==="todo"?"查看作业":status==="returned"?"修改作业":"查看提交"}</button></div>
+        {!isOpen && <span className="module-tag">{work.manualStatus ? `管理员设置 · ${manualWorkLabels[work.manualStatus]}` : statuses[status]}</span>}
+        <button className="module-secondary" aria-expanded={isOpen} onClick={()=>setOpenId(isOpen?"":work.id)}>{isOpen?"收起":status==="todo" || !work.submission?"查看作业":status==="returned"?"修改作业":"查看提交"}</button></div>
         {isOpen && <div className="homework-detail"><HomeworkQuestion work={work} showTitle={false}/></div>}
       </article>;
     })}

@@ -5,8 +5,9 @@ from collections import defaultdict
 from sqlalchemy import select
 
 from journey_api.academy_homework_models import AcademyHomework, AcademyHomeworkRecipient, AcademyHomeworkSubmission
+from journey_api.academy_material_names import material_names
 from journey_api.course_answers import assessment_answer
-from journey_api.course_completion_reviews import independent_counts
+from journey_api.academy_progress import independent_steps, manual_statuses
 from journey_api.course_learning import reviewed_progress
 from journey_api.course_link_time import link_totals, study_metrics
 from journey_api.course_workspace_content import chapter_assessments
@@ -19,9 +20,9 @@ from journey_api.review_admin_routes import cached_directory_profiles
 def _resolve_work_title(task_or_work: dict, feishu: dict | None, fallback: str) -> str:
     if feishu and isinstance(feishu.get("quizSet"), str) and feishu["quizSet"].strip():
         return feishu["quizSet"].strip()
-    explicit_quiz = (task_or_work.get("feishuQuizSet") or "").strip()
-    if explicit_quiz:
-        return explicit_quiz
+    names = material_names(task_or_work)
+    if names:
+        return "、".join(names)
     link_titles = task_or_work.get("linkTitles") or {}
     for url in task_or_work.get("links") or []:
         named = (link_titles.get(url) or "").strip()
@@ -96,6 +97,14 @@ def _normalize_attempt(raw_answer: dict | None, raw_status: str | None, allowed_
     }
 
 
+def _apply_work_decision(normalized, choice):
+    if choice:
+        status, label = {"passed": ("passed", "已及格"), "returned": ("failed", "未及格"),
+                         "todo": ("unsubmitted", "待完成")}[choice]
+        normalized.update(gradeStatus=status, resultLabel=label + "（管理员设置）",
+                          originalResultLabel=normalized["resultLabel"], manualStatus=choice)
+
+
 def build_learner_roster_details(
     session,
     actor,
@@ -104,6 +113,7 @@ def build_learner_roster_details(
     records: dict,
     people: list,
     inherited: dict,
+    assignments=None,
 ) -> list[dict]:
     if not rights.get("canPublish"):
         return []
@@ -131,13 +141,9 @@ def build_learner_roster_details(
 
     course_ids = [c.id for c in report_courses]
     link_times = link_totals(session, actor.organization_id, "academy", course_ids, owners) if course_ids else {}
-    work_counts = (
-        independent_counts(
-            session, actor.organization_id, course_ids, {p.id: inherited.get(p.id, p.id) for p in people}
-        )
-        if course_ids
-        else {}
-    )
+    if assignments is None:
+        assignments = independent_steps(
+            session, actor.organization_id, course_ids, {p.id: inherited.get(p.id, p.id) for p in people})
 
     awards_by_owner_course: dict[tuple, int] = defaultdict(int)
     settled_pairs: set[tuple] = set()
@@ -225,7 +231,7 @@ def build_learner_roster_details(
                 live,
                 state,
                 course.scope,
-                work_counts.get((course.id, person.id), (0, 0)),
+                assignments.get((course.id, person.id), ()),
                 link_times=course_times,
                 settled=(record_owner, course.id) in settled_pairs,
             )
@@ -244,7 +250,7 @@ def build_learner_roster_details(
             elif completion_stage == "pending":
                 study_stage = "pending_review"
                 started_courses += 1
-            elif timing["studyStatus"] == "learning" or (learning["status"] and learning["status"] != "not_started"):
+            elif learning["studyStatus"] == "learning":
                 study_stage = "learning"
                 started_courses += 1
             else:
@@ -279,6 +285,7 @@ def build_learner_roster_details(
                     ans = assessment_answer(ch_state, task["id"])
                     feishu = ans.get("feishuResult") if isinstance(ans, dict) and isinstance(ans.get("feishuResult"), dict) else None
                     normalized = _normalize_attempt(ans, ans.get("status") if isinstance(ans, dict) else None, allowed)
+                    _apply_work_decision(normalized, manual_statuses(state).get(f"assessment:{ch['id']}:{task['id']}"))
                     history = ch_state.get("assessmentReviewHistory", {}).get(task["id"], [])
                     normalized["attemptCount"] = (1 + len(history)) if ans else 0
                     work_title = _resolve_work_title(task, feishu, f"{ch['title']} · 课后作业")
@@ -302,6 +309,7 @@ def build_learner_roster_details(
                 raw_sub = dict(sub.content, status=sub.status) if sub else None
                 feishu = raw_sub.get("feishuResult") if isinstance(raw_sub, dict) and isinstance(raw_sub.get("feishuResult"), dict) else None
                 normalized = _normalize_attempt(raw_sub, sub.status if sub else None, allowed)
+                _apply_work_decision(normalized, manual_statuses(state).get(f"homework:{work.id}"))
                 normalized["attemptCount"] = (1 + len((sub.content or {}).get("history", []))) if sub else 0
                 work_title = _resolve_work_title(work.content, feishu, work.content.get("title") or "独立课后作业")
                 items.append({

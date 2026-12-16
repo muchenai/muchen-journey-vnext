@@ -3,7 +3,7 @@
 import { estimatedTime } from "../../../public/review-native/learning-duration.js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { academyMaterialNames, academyVideoProgressPercent, handleExternalAnchorClick } from "@/lib/academy-learning-media";
-import { completionStageLabel, DEFAULT_SERIES_XP } from "@/lib/academy-chapters";
+import { academyCourseCompleted, completionStageLabel, DEFAULT_SERIES_XP } from "@/lib/academy-chapters";
 import { videoTime } from "./academyVideoProgress";
 import { AcademyCourseCover, academyArtworkIndex } from "./AcademyCourseCover";
 import { LearnerBack } from "./LearnerBack";
@@ -24,8 +24,9 @@ type LayoutProps = {
   villageCourse?: boolean;
   course: AcademyItem;
   overallPercent: number;
+  optionalStudy?: boolean;
   completedMaterialCount?: number;
-  videoLearning?: { title: string; watchedSeconds: number; durationSeconds: number; completed: boolean };
+  videoLearning?: { title: string; watchedSeconds: number; durationSeconds: number; completed: boolean; manualStatus?: "completed" | "learning" | "not_started" };
   onClose: () => void;
   onFavorite: () => void;
   favoriteBusy: boolean;
@@ -46,7 +47,7 @@ function ProgressMeter({ label, percent }: { label: string; percent: number }) {
   </div>;
 }
 
-export function AcademyStudyLayout({ villageCourse, course, overallPercent, completedMaterialCount, videoLearning, onClose, onFavorite, favoriteBusy, favoriteError, actionLabel, launchHref, onStart, onPreviewVideo, children, sectionLinks = [], tab, onTab }: LayoutProps) {
+export function AcademyStudyLayout({ villageCourse, course, overallPercent, optionalStudy, completedMaterialCount, videoLearning, onClose, onFavorite, favoriteBusy, favoriteError, actionLabel, launchHref, onStart, onPreviewVideo, children, sectionLinks = [], tab, onTab }: LayoutProps) {
   const overview = { id: "academy-course-overview", label: "课程介绍" };
   const hasOverview = Boolean(onTab || course.summary);
   const sections = hasOverview ? [overview, ...sectionLinks] : sectionLinks;
@@ -74,7 +75,9 @@ export function AcademyStudyLayout({ villageCourse, course, overallPercent, comp
       window.removeEventListener("resize", updateSection);
     };
   }, [course.id, course.revision, tab]);
-  const state = course.completed ? "已完成"
+  const completed = academyCourseCompleted(course, villageCourse);
+  const state = course.manualCourseStatus ? ({ completed: "已完成", learning: "学习中", not_started: "未开始" })[course.manualCourseStatus] + "（管理员设置）"
+    : completed ? "已完成"
     : completionStageLabel(course.completionStatus) || (course.studyStatus === "learning" || overallPercent > 0 || course.seconds > 0 || (videoLearning?.watchedSeconds ?? 0) > 0 || course.openedMaterialIds?.length ? "学习中" : "未学习");
   const kind = course.enhanced
     ? [...new Set(course.materials?.map(item => academyMaterialNames[item.kind]))].join(" · ") || "图文"
@@ -108,14 +111,17 @@ export function AcademyStudyLayout({ villageCourse, course, overallPercent, comp
             {course.tags.map(tag => <span key={tag}>{tag}</span>)}
           </div>}
           <div className="study-progress-card">
-            <div className="study-progress-title"><h2>课程整体学习进度</h2><span data-complete={course.completed}>{state}</span></div>
+            <div className="study-progress-title"><h2>课程整体学习进度</h2><span data-complete={completed}>{state}</span></div>
             <ProgressMeter label="课程整体学习进度" percent={overallPercent} />
+            {optionalStudy && <p className="study-progress-caption">{course.manualCourseStatus === "completed"
+              ? "管理员已确认结课，剩余内容可选学，不影响完课状态。"
+              : "你已完成这门课程，新增内容可选学，不影响完课状态。"}</p>}
             <p className="study-progress-caption">累计学习 {studyDuration(course.studySeconds ?? course.watchedSeconds ?? 0)}
               {(course.linkStudySeconds ?? 0) > 0 && <span>其中外链 {studyDuration(course.linkStudySeconds!)}</span>}</p>
             {completedMaterialCount !== undefined && !!course.materials?.length &&
               <p className="study-progress-caption">已学完 {completedMaterialCount} / {course.materials.length} 份材料</p>}
             {videoLearning && <div className="study-video-learning">
-              <div className="study-progress-title"><h3>视频学习进度</h3></div>
+              <div className="study-progress-title"><h3>视频学习进度</h3>{videoLearning.manualStatus && <span>管理员设置</span>}</div>
               <ProgressMeter label="视频学习进度" percent={academyVideoProgressPercent(videoLearning)} />
               <p className="study-progress-caption"><span>{videoLearning.title}</span>
                 <span>已看 {videoTime(videoLearning.watchedSeconds)} / {videoLearning.durationSeconds > 0 ? videoTime(videoLearning.durationSeconds) : "--:--"}</span></p>

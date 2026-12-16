@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { academyVideoProgressPercent, videoTime } from "./academyVideoProgress";
+import { AcademyVideoRate } from "./AcademyVideoRate";
 import "./academyVideoPlayer.css";
 
 type Props = {
@@ -14,6 +15,7 @@ type Props = {
   learningDuration?: number;
   overallPercent?: number;
   playing: boolean;
+  allowSpeed?: boolean;
   ready: boolean;
   completed: boolean;
   busy?: boolean;
@@ -40,8 +42,9 @@ function PlayerIcon({ name }: { name: IconName }) {
 }
 
 export function AcademyVideoPlayer({ title, children, videoRef, position, watchedSeconds, duration, learningDuration = duration, overallPercent, playing, ready, completed,
-  busy = false, error = "", onTogglePlayback, onReplayPrevious, onRetry }: Props) {
+  busy = false, error = "", allowSpeed = false, onTogglePlayback, onReplayPrevious, onRetry }: Props) {
   const surface = useRef<HTMLDivElement>(null);
+  const [speed, setSpeed] = useState(1);
   const [muted, setMuted] = useState(false);
   const [buffering, setBuffering] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -62,17 +65,21 @@ export function AcademyVideoPlayer({ title, children, videoRef, position, watche
     const video = videoRef.current;
     if (!video) return;
     const volumeChanged = () => setMuted(video.muted || video.volume === 0);
+    const speedChanged = () => setSpeed(video.playbackRate);
     const waiting = () => setBuffering(!video.paused);
     const clearBuffering = () => setBuffering(false);
     const fullscreenChanged = () => setFullscreen(document.fullscreenElement === surface.current);
     setFullscreenAvailable(Boolean(document.fullscreenEnabled && surface.current?.requestFullscreen));
     volumeChanged();
+    speedChanged();
+    video.addEventListener("ratechange", speedChanged);
     video.addEventListener("volumechange", volumeChanged);
     video.addEventListener("waiting", waiting);
     video.addEventListener("playing", clearBuffering);
     video.addEventListener("pause", clearBuffering);
     document.addEventListener("fullscreenchange", fullscreenChanged);
     return () => {
+      video.removeEventListener("ratechange", speedChanged);
       video.removeEventListener("volumechange", volumeChanged);
       video.removeEventListener("waiting", waiting);
       video.removeEventListener("playing", clearBuffering);
@@ -93,6 +100,7 @@ export function AcademyVideoPlayer({ title, children, videoRef, position, watche
 
   return <div ref={surface} className="tracked-learning-video academy-tracked-video" data-completed={completed}
     role="group" aria-label={title + " 视频播放器"} onKeyDown={event => {
+      if (event.target instanceof HTMLSelectElement) return;
       if (!event.altKey && !event.ctrlKey && !event.metaKey &&
           ["arrowleft", "arrowright", "home", "end", "j", "l"].includes(event.key.toLowerCase())) {
         event.preventDefault();
@@ -126,6 +134,13 @@ export function AcademyVideoPlayer({ title, children, videoRef, position, watche
         </button>
         <span className="academy-video-time"><span className="academy-video-time-label">当前播放</span> <strong>{videoTime(elapsed)}</strong><span> / </span>{total ? videoTime(total) : "--:--"}</span>
         <div className="academy-video-tools">
+          {allowSpeed && <AcademyVideoRate value={speed} disabled={busy} onChange={rate => {
+            const video = videoRef.current;
+            if (video) {
+              video.defaultPlaybackRate = video.playbackRate = rate;
+              setSpeed(rate);
+            }
+          }}/>}
           {onReplayPrevious && <button type="button" className="academy-video-button" onClick={onReplayPrevious}
             disabled={!ready || !!error || busy || elapsed <= 0} title="回看 10 秒" aria-label="回看 10 秒">
             <PlayerIcon name="rewind" /><span>回看 10 秒</span>

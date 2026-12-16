@@ -34,10 +34,12 @@ export function AcademyCourseEntry({ courseId, villageCourse=false }: { courseId
     return () => { document.title = originalTitle; };
   }, [course?.title,villageCourse]);
 
+  // Discard temporary video previews on content changes and administrative adjustments.
+  const editionKey = course && JSON.stringify([course.id, course.revision, villageCourse ? null : course.updatedAt, course.manualUpdatedAt]);
   return <div className="academy-study-entry-content">
-    {course?.enhanced ? <AcademyStudyPage key={course.id + ":" + course.revision} course={course} villageCourse={villageCourse}
+    {course?.enhanced ? <AcademyStudyPage key={editionKey} course={course} villageCourse={villageCourse}
       onClose={close} onFavorite={item=>academy.favorite(item.id,!item.favorite)} favoriteBusy={false} learn={academy.learn} refresh={academy.refresh} />
-      : course ? <AcademyLegacyStudyPage key={course.id + ":" + course.revision} course={course} villageCourse={villageCourse}
+      : course ? <AcademyLegacyStudyPage key={editionKey} course={course} villageCourse={villageCourse}
       onClose={close} onFavorite={item => academy.favorite(item.id, !item.favorite)}
       onProgress={academy.progress} /> : <section className="academy-course-state">
         <a className="learner-back-control" href={catalog}>{villageCourse ? "返回新手村" : "返回 AI 学院"}</a>

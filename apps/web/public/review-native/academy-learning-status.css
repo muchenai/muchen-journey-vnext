@@ -1,0 +1,76 @@
+/* Align the added stage and action columns across all Academy status groups. */
+.academy-page .aw-progress-table { table-layout: fixed; min-width: 1050px; }
+.aw-progress-table :is(th,td) { padding-inline: 12px; overflow-wrap: anywhere; }
+.aw-progress-table :is(th,td):first-child { width: 9%; min-width: 0; }
+.aw-progress-table th:nth-child(2) { width: 16%; }
+.aw-progress-table th:nth-child(3) { width: 13%; }
+.aw-progress-table th:nth-child(4) { width: 15%; }
+.aw-progress-table th:nth-child(5) { width: 18%; }
+.aw-progress-table th:nth-child(6) { width: 9%; }
+.aw-progress-table th:last-child { width: 136px; }
+.aw-progress-table td:last-child { padding-inline: 5px; }
+.aw-progress-table .ac-row-summary { max-width: 100%; }
+.aw-progress-table td.aw-stage strong { font-weight: 550; }
+.aw-progress-table .aw-progress-actions { display: flex; flex-wrap: wrap; }
+.aw-progress-table .aw-progress-actions .ac-btn { font-size: 12px; padding-inline: 6px; }
+.aw-progress-table .aw-adjusted { display: block; color: var(--primary); font-size: 11px; }
+
+.modal.aw-status-modal {
+  width: min(750px, calc(100vw - 28px)); max-width: min(750px, calc(100vw - 28px));
+  scroll-padding-bottom: 84px;
+}
+.aw-status-modal .modal-content { padding-bottom: 0; }
+.aw-status-modal [data-status-content] > p { padding-bottom: 24px; }
+.aw-status-modal h2 { margin: 0 30px 6px 0; font-size: 20px; color: var(--ink); }
+.aw-status-form { color: var(--text); font-size: 13px; line-height: 1.6; }
+.aw-status-form fieldset { margin: 0; padding: 0; min-inline-size: 0; border: 0; }
+.aw-status-form .aw-status-person { width: 100%; color: var(--muted); margin: 0 0 16px; overflow-wrap: anywhere; }
+.aw-course-setting, .aw-status-item, .aw-status-head {
+  display: grid; grid-template-columns: minmax(0,1fr) 112px 185px; align-items: center; gap: 10px;
+  padding: 11px 15px; overflow-wrap: anywhere;
+}
+.aw-course-setting { grid-template-columns: minmax(0,1fr) 185px; background: var(--primary-soft); border-radius: 10px; }
+.aw-course-setting strong { font-size: 14px; color: var(--ink); }
+.aw-status-percent { margin-left: 10px; color: var(--primary); font-weight: 600; }
+.aw-status-form small { display: block; color: var(--muted); margin-top: 2px; font-size: 12px; }
+.aw-status-form .aw-status-select {
+  min-width: 0; width: 100%; height: 37px; padding: 6px 26px 6px 10px; font-size: 13px;
+  color: var(--ink); background-color: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+}
+.aw-status-form .is-changed .aw-status-select { border-color: var(--primary); color: var(--primary); }
+.aw-status-select:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.aw-status-reward { margin: 9px 0 16px; color: var(--text); }
+.aw-status-steps {
+  border: 1px solid var(--border); border-radius: 10px; overflow: auto;
+  max-height: clamp(176px, calc(90vh - 460px), 365px); scroll-padding-top: 40px;
+}
+.aw-status-head { position: sticky; top: 0; background: var(--surface-alt); color: var(--muted); font-size: 12px; padding-block: 8px; }
+.aw-status-steps h4 { margin: 0; font-size: 12px; color: var(--primary); padding: 9px 15px 4px; overflow-wrap: anywhere; border-top: 1px solid var(--border); }
+.aw-status-item + .aw-status-item { border-top: 1px solid var(--border); }
+.aw-status-item strong { font-size: 13px; color: var(--ink); font-weight: 550; }
+.aw-status-explain { font-size: 12px; color: var(--muted); margin: 12px 0; }
+.aw-status-form .ac-field textarea { width: 100%; font-size: 13px; min-height: 68px; padding: 8px 10px; }
+.aw-status-history { margin-top: 14px; overflow-wrap: anywhere; }
+.aw-status-history summary { cursor: pointer; color: var(--primary); }
+.aw-status-history article { padding: 11px 0 4px; border-top: 1px solid var(--border); margin-top: 9px; }
+.aw-status-history time { color: var(--muted); margin-left: 6px; font-size: 12px; }
+.aw-status-history p { margin: 4px 0; }
+.aw-status-form .ac-modal-footer {
+  margin-top: 14px; padding-block: 12px 18px; position: sticky; bottom: 0; z-index: 1;
+  background: var(--surface);
+}
+.aw-status-form [data-aw-change-count] { margin-right: auto; }
+.aw-status-form button[hidden] { display: none; }
+@media (max-width:620px) {
+  .modal.aw-status-modal { scroll-padding-bottom: 106px; }
+  .aw-status-steps { max-height: max(215px, 30vh); scroll-padding-top: 0; }
+  .aw-status-form .aw-status-head { display: none; }
+  .aw-status-form .aw-status-item { grid-template-columns: minmax(0,1fr) auto; padding: 10px 12px; gap: 7px; }
+  .aw-status-steps h4 { padding-inline: 12px; }
+  .aw-status-current { text-align:right; }
+  .aw-course-setting { grid-template-columns: minmax(0,1fr); }
+  .aw-status-select { grid-column: 1/-1; }
+  .aw-status-form .ac-modal-footer { gap: 6px; }
+  .aw-status-form .ac-btn { padding-inline: 11px; }
+  .aw-status-form [data-aw-change-count]:not(:empty) { width:100%; }
+}

@@ -42,6 +42,28 @@ const {GrowthHistoryContent}=load(path.join(root,'app/project29/GrowthHistoryDia
 const {AccountSwitchDialog}=load(path.join(root,'app/project29/AccountSwitchDialog.tsx'));
 const {ModuleHeader}=load(path.join(root,'app/project29/ModuleShell.tsx'));
 
+test('each learner breadcrumb links only its module name to the matching hall', () => {
+  for (const [module, name, menu, page] of [
+    ['dashboard', '探索营', 'knowledge', '知识库'],
+    ['village', '新手村', 'mine', '我的任务'],
+    ['village', '新手村', 'course', '课程学习'],
+    ['academy', 'AI学院', 'course', '课程学习'],
+    ['academy', 'AI学院', 'homework', '我的作业'],
+    ['guild', '交付线公会', 'certification', '能力地图'],
+    ['guild', '交付线公会', 'hall', '公会大厅'],
+  ]) {
+    const html = renderToStaticMarkup(React.createElement(ModuleHeader, {
+      module, menu, identity: '学员', query: '旧搜索', onQuery() {}, onHome() {}, onProfile() {},
+    }));
+    const crumbs = html.match(/<div class="module-breadcrumb">([\s\S]*?)<\/div>/)?.[1];
+    assert.match(crumbs, /<button[^>]*>主页<\/button>/);
+    assert.equal(crumbs.match(/<a\b/g)?.length, 1);
+    assert.ok(crumbs.includes('href="/app?view=' + module + '"'));
+    assert.ok(crumbs.includes('>' + name + '</a>'));
+    assert.ok(crumbs.endsWith('<span>' + page + '</span>'));
+  }
+});
+
 test('retained original exploration tasks are linked from header tools without shifting the dashboard canvas',()=>{
   const props={module:'dashboard',menu:'hall',identity:'真实学员',query:'',onQuery(){},onHome(){},onProfile(){}};
   for(const available of [false,true]){

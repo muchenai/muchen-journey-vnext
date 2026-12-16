@@ -1,58 +1,90 @@
-"""Retain material learning when only a Feishu quiz binding changes."""
+"""Preserve learning evidence when a published course is edited."""
 from copy import deepcopy
 
 from sqlalchemy import select
 
 from journey_api.account_learning_owner import archived_owner
-from journey_api.course_workspace_content import study_signature
+from journey_api.course_workspace_content import chapter_assessments
 from journey_api.course_workspace_models import CourseStudyAward, CourseStudyRecord
 
 
-def binding_only_change(prior, current):
-    if not prior or prior.get("scope") != "academy" or current.get("scope") != "academy":
-        return False
-    def without_bindings(course):
-        clean = deepcopy(course)
-        for chapter in clean["chapters"]:
-            for task in chapter.get("assessments", []):
-                task.pop("feishuQuizSet", None)
-        return study_signature(clean)
-    return (study_signature(prior) != study_signature(current)
-            and without_bindings(prior) == without_bindings(current))
+def learning_requirements(course):
+    """Only the structure needed to evaluate a learner before an Academy edit."""
+    materials = []
+    for m in course["materials"]:
+        item = {"id": m["id"], "kind": m["kind"]}
+        if m["kind"] == "video":
+            item.update(durationSeconds=m["durationSeconds"], source=m.get("assetId") or m.get("url"))
+        materials.append(item)
+    chapters = [
+        dict(id=ch["id"], requiredSeconds=ch.get("requiredSeconds", 0),
+             sections=[{"materialIds": sorted(mid for s in ch["sections"] for mid in s["materialIds"])}],
+             assessments=[{"id": tid} for tid in sorted(t["id"] for t in chapter_assessments(ch))])
+        for ch in course["chapters"]
+    ]
+    return dict(materials=sorted(materials, key=lambda m: m["id"]),
+                chapters=sorted(chapters, key=lambda ch: ch["id"]))
 
 
-def preserve_binding_material_progress(session, row, prior, current):
-    """Copy only verified material progress; answers and approvals belong to each edition."""
-    from journey_api.course_learning import new_state
+def _update_watches(state, previous_videos, videos):
+    for mid, entry in state.get("watches", {}).items():
+        video = videos.get(mid)
+        if video == previous_videos.get(mid) and video:
+            continue
+        # An old player cannot send new checkpoints for a replacement resource.
+        entry["session"] = None
+        if not video:
+            continue
+        duration = video["durationSeconds"]
+        old_duration = entry.get("durationSeconds") or duration
+        if duration != old_duration:
+            # Map the playback position, not the number of seconds actually studied.
+            entry.setdefault("studySeconds", entry["watchedSeconds"])
+            entry["watchedSeconds"] = duration if entry["completed"] else min(
+                duration, entry["watchedSeconds"] / old_duration * duration)
+            entry["positionSeconds"] = min(entry["watchedSeconds"],
+                                           entry.get("positionSeconds", 0) / old_duration * duration)
+            entry["durationSeconds"] = duration
 
-    if (not binding_only_change(prior, current)
-            or prior["learningRevision"] == current["learningRevision"]):
-        return 0
-    sources = session.scalars(select(CourseStudyRecord).where(
+
+def preserve_academy_progress(session, row, prior, current):
+    """The record stays in place. Reconcile only requirements that actually changed."""
+    from journey_api.course_learning import completed_chapter_ids, progress
+    from journey_api.course_link_time import link_totals
+
+    requirements = learning_requirements(current)
+    if prior == requirements:
+        return
+    rev = current["learningRevision"]
+    records = session.scalars(select(CourseStudyRecord).where(
         CourseStudyRecord.course_id == row.id,
-        CourseStudyRecord.revision == prior["learningRevision"],
+        CourseStudyRecord.revision == rev,
         ~archived_owner(row.organization_id, CourseStudyRecord.user_id)).with_for_update()).all()
-    changed = 0
-    for source in sources:
-        if not source.state.get("opened") and not source.state.get("watches"):
-            continue
-        target = session.get(CourseStudyRecord, (row.id, source.user_id, current["learningRevision"]), with_for_update=True)
-        state = deepcopy(target.state) if target else new_state()
-        previous = deepcopy(state)
-        state["opened"] = sorted(set(state.get("opened", [])) | set(source.state.get("opened", [])))
-        for material_id, watched in source.state.get("watches", {}).items():
-            if material_id not in state.setdefault("watches", {}):
-                state["watches"][material_id] = {**deepcopy(watched), "session": None}
-        if state == previous:
-            continue
-        state["updatedAt"] = state.get("updatedAt") or source.state.get("updatedAt")
-        state["materialProgressInheritedFrom"] = prior["learningRevision"]
-        if target is None:
-            target = CourseStudyRecord(course_id=row.id, user_id=source.user_id, revision=current["learningRevision"])
-        target.state = state
-        session.add(target)
-        changed += 1
-    return changed
+    if not records:
+        return
+    times = link_totals(session, row.organization_id, row.scope, [row.id], [r.user_id for r in records])
+    old_videos = {m["id"]: m for m in (prior or {}).get("materials", []) if m["kind"] == "video"}
+    videos = {m["id"]: m for m in requirements["materials"] if m["kind"] == "video"}
+    timed = {ch["id"] for ch in requirements["chapters"] if ch["requiredSeconds"]}
+    for record in records:
+        state = deepcopy(record.state)
+        user_times = times.get((row.id, record.user_id, rev))
+        _update_watches(state, old_videos, videos)
+        if prior:
+            # Manual decisions are reversible and must not become permanent study evidence.
+            original = {k: v for k, v in record.state.items() if k != "manualStatuses"}
+            if timed:
+                done = completed_chapter_ids(prior, original, link_times=user_times)
+                for cid in timed & done:
+                    state["chapters"].setdefault(cid, {})["durationSatisfied"] = True
+            if not state.get("completionReview"):
+                before = progress(prior, original, scope="academy", link_times=user_times)
+                after = progress(current, {k: v for k, v in state.items() if k != "manualStatuses"},
+                                 scope="academy", link_times=user_times)
+                if before["percent"] > after["percent"]:
+                    state["progressFloor"] = max(state.get("progressFloor", 0), min(99, before["percent"]))
+        if state != record.state:
+            record.state = state
 
 
 def preserve_completed_duration_progress(session, row, prior, current):

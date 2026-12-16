@@ -20894,6 +20894,19 @@
               "stop"
             ],
             "title": "Action"
+          },
+          "playedMs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2000000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Playedms"
           }
         },
         "additionalProperties": false,

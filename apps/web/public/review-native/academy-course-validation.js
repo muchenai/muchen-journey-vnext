@@ -1,4 +1,5 @@
-import { chapterAssignments, currentChapter, currentSection } from './academy-chapters.js?v=20261214-study-duration';
+import { chapterAssignments, currentChapter, currentSection } from './academy-chapters.js?v=20261216-course-progress';
+import { formTitleIssues, formTitleServerIssue } from './assignment-materials.js?v=20261216-form-titles';
 
 const inRange = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
 const length = value => Array.from(value || '').length;
@@ -10,6 +11,7 @@ export function sectionControl(editor, selector) {
 
 export function courseIssues(editor, publish) {
   const c = editor.course, issues = [];
+  const formTitles = new Set();
   const add = (selector,message,chapter,section) => issues.push({selector,message,chapter,section});
   if (!c.title.trim()) add('[name=title]', '请填写课程名称。');
   else if (length(c.title) > 150) add('[name=title]', '课程名称最多 150 字。');
@@ -40,9 +42,26 @@ export function courseIssues(editor, publish) {
       if (publish && !task.prompt.trim() && !(task.links?.length || task.files?.length)) {
         add(field+' [data-assessment-prompt]', '请填写作业要求，或添加云文档、图片或文件。', chapterId);
       }
+      if (publish && editor.scope === 'academy') {
+        for (const {selector, message} of formTitleIssues(task, formTitles)) {
+          add(field+' '+selector, message, chapterId);
+        }
+      }
     }
   }
   return issues;
+}
+
+export function courseSaveError(editor, message, intent) {
+  if (editor.scope === 'academy' && intent === 'publish') {
+    for (const chapter of editor.course.chapters) {
+      for (const task of chapterAssignments(chapter)) {
+        const issue = formTitleServerIssue(task, message);
+        if (issue) return {chapter:chapter.id, selector:`[data-assessment="${task.id}"] ${issue.selector}`};
+      }
+    }
+  }
+  return {selector:saveErrorControl(message, intent)};
 }
 
 // The API can discover stale or unreadable resources after local checks pass.

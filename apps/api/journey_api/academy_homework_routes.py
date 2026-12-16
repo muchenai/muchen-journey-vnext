@@ -6,11 +6,12 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from journey_api.academy_homework_models import AcademyHomework, AcademyHomeworkRecipient, AcademyHomeworkSubmission
+from journey_api.academy_progress import duration_exempt, manual_statuses
 from journey_api.academy_routes import audit, fail, now, require_staff_entry
 from journey_api.account_learning_owner import lock_learning_round
 from journey_api.auth import Actor, TEMPORARY_IDENTITY_PROVIDERS, get_actor, inherited_learner_ids, require_company_learner, require_role
 from journey_api.course_workspace_content import assignment_type, identifier, integer, items, obj, safe_url, text
-from journey_api.course_workspace_models import WorkspaceCourse
+from journey_api.course_workspace_models import CourseStudyRecord, WorkspaceCourse
 from journey_api.course_workspace_routes import learner_directory, lookup
 from journey_api.db import get_db
 from journey_api.idempotency import find_replay, store_result
@@ -88,7 +89,23 @@ def inbox(session, actor):
     works = session.scalars(inbox_query(actor).order_by(AcademyHomework.updated_at.desc(), AcademyHomework.id)).all()
     submissions = {s.work_id: s for s in session.scalars(select(AcademyHomeworkSubmission).where(
         AcademyHomeworkSubmission.work_id.in_([w.id for w in works]), AcademyHomeworkSubmission.user_id == actor.learner_record_id))}
-    return {"works": [dict(work_view(w), submission=submission_view(submissions.get(w.id))) for w in works]}
+    choices = {}
+    if works:
+        for record, live in session.execute(select(CourseStudyRecord, WorkspaceCourse.live)
+                .join(WorkspaceCourse, WorkspaceCourse.id == CourseStudyRecord.course_id).where(
+                    CourseStudyRecord.course_id.in_({w.course_id for w in works}),
+                    CourseStudyRecord.user_id == actor.learner_record_id,
+                    WorkspaceCourse.organization_id == actor.organization_id, WorkspaceCourse.scope == "academy")):
+            if live and record.revision == live["learningRevision"]:
+                choices[record.course_id] = manual_statuses(record.state)
+    result = []
+    for work in works:
+        item = dict(work_view(work), submission=submission_view(submissions.get(work.id)))
+        manual = choices.get(work.course_id, {}).get(f"homework:{work.id}")
+        if manual:
+            item["manualStatus"] = manual
+        result.append(item)
+    return {"works": result}
 
 
 def publisher_fields(session, organization_id, courses, works):
@@ -195,7 +212,7 @@ def save_work(session, actor, body, rights, wid):
     selected_reviewer = raw.get("reviewerId", work.content.get("reviewerId") if work else None)
     reviewer = reviewer_fields(reviewer_options(session, actor), selected_reviewer, required=publishing)
     title, prompt = text(raw.get("title"), 150, True), text(raw.get("text"), 8000)
-    from journey_api.academy_results import binding, ensure_unique_bindings
+    from journey_api.academy_results import ensure_unique_bindings
     links, xp = clean_links(raw.get("links", [])), 0
     raw_titles = raw.get("linkTitles") or {}
     if not isinstance(raw_titles, dict):
@@ -205,9 +222,9 @@ def save_work(session, actor, body, rights, wid):
     if not isinstance(raw_kinds, dict):
         fail("链接类型格式无效。")
     link_kinds = {url: raw_kinds[url] for url in links if raw_kinds.get(url) in ("link", "form", "document")}
-    quiz = binding(raw)
     if publishing:
-        ensure_unique_bindings(session, actor.organization_id, course.id, course.live, wid, quiz)
+        ensure_unique_bindings(session, actor.organization_id, course.id, course.live, work_id=wid,
+                               work=dict(links=links, linkTitles=link_titles, linkKinds=link_kinds))
     kind = assignment_type(raw.get("type", work.content.get("type", "assignment") if work else "assignment"))
     scope = raw.get("scope")
     if scope not in ("all", "selected"):
@@ -234,7 +251,7 @@ def save_work(session, actor, body, rights, wid):
     work.course_id = course.id
     work.content = dict(title=title, text=prompt, links=links, files=files, xp=xp, reviewMode="manual", type=kind, scope=scope,
                         learnerIds=sorted(map(str, selected)), courseTitle=course.live["title"],
-                        chapterId=chapter_id or None, chapterTitle=chapter["title"] if chapter else "", feishuQuizSet=quiz,
+                        chapterId=chapter_id or None, chapterTitle=chapter["title"] if chapter else "",
                         **({"linkTitles": link_titles} if link_titles else {}),
                         **({"linkKinds": link_kinds} if link_kinds else {}), **reviewer)
     work.revision += 1
@@ -316,7 +333,6 @@ def submit(request: Request, body: dict, actor: Actor = Depends(get_actor), sess
     if course and course.live:
         from journey_api.course_learning import chapter_elapsed_seconds, merged_link_seconds
         from journey_api.course_link_time import link_totals
-        from journey_api.course_workspace_models import CourseStudyRecord
         target_ch_id = work.content.get("chapterId")
         gated_chapters = [
             ch for ch in course.live.get("chapters", ())
@@ -335,13 +351,14 @@ def submit(request: Request, body: dict, actor: Actor = Depends(get_actor), sess
                     CourseStudyAward.award_key == "series-completion",
                 )
             )
-            if not (settled_award or st.get("completionReview") or st.get("durationGrandfathered")):
+            if not duration_exempt(st, settled_award):
                 ch_states = st.get("chapters") or {}
                 times = link_totals(session, actor.organization_id, "academy", [course.id], [owner]).get((course.id, owner, rev))
                 link_sec = merged_link_seconds(st, times)
                 watches = st.get("watches", {})
                 for ch in gated_chapters:
-                    if (ch_states.get(ch["id"]) or {}).get("durationSatisfied"):
+                    if ((ch_states.get(ch["id"]) or {}).get("durationSatisfied")
+                            or manual_statuses(st).get("duration:" + ch["id"]) == "completed"):
                         continue
                     if chapter_elapsed_seconds(ch, watches, link_sec) < int(ch["requiredSeconds"]):
                         fail("请先达到课程要求的学习时长，再提交作业。", 409)

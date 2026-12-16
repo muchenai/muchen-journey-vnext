@@ -194,7 +194,10 @@ test('academy homework reports both review stages and village keeps its reflecti
     chapters: [{ id: 'ch', title: '必修表单', sections: [{ id: 's', title: '整章材料', materialIds: ['form-1'] }], assessments: [] }],
     openedMaterialIds: [], completedVideoIds: [], chapterProgress: { ch: { reflection: null } },
   };
-  const externalStudy = load('app/project29/ExternalLinkStudy.tsx', { react: React, 'react/jsx-runtime': jsx });
+  const externalStudy = load('app/project29/ExternalLinkStudy.tsx', {
+    react: React, 'react/jsx-runtime': jsx,
+    './BilibiliEpisodeList': load('app/project29/BilibiliEpisodeList.tsx', {'react/jsx-runtime': jsx}),
+  });
   const linkMarkup = renderToStaticMarkup(React.createElement(externalStudy.ExternalLinkStudy, {
     target: { scope: 'village', courseId: id, revision: 1, materialId: 'form-1' },
     href: formUrl, label: '打开学习链接', savedSeconds: 0,
@@ -261,6 +264,145 @@ test('academy homework reports both review stages and village keeps its reflecti
   assert.doesNotMatch(feedbackHtml, /看链接填表v单|初步认识ai|暂未收到你的表单结果|套题：|1111https/);
 });
 
+test('opening a homework link records activity only and keeps the request alive when leaving for Feishu', () => {
+  const calls=[];
+  const {recordAssignmentOpen}=load('lib/homework-answer.ts', {}, {
+    fetch: async (url, init) => calls.push([url,init]),
+  });
+  const targets=[{id,revision:1,chapterId:'c',assessmentId:'a'}, {id,workId:'w',workRevision:3}];
+  for (const target of targets) recordAssignmentOpen(target);
+  assert.equal(calls.length,targets.length);
+  for (const [i,[path,init]] of calls.entries()) {
+    assert.equal(path,'/api/learner/academy');
+    assert.equal(init.keepalive,true);
+    assert.deepEqual(JSON.parse(init.body),{command:'openAssignment',...targets[i]});
+  }
+});
+
+test('manual results affect tasks and chapters without fabricating or overwriting an answer', () => {
+  const model = load('lib/academy-chapters.ts', {});
+  const media = load('lib/academy-learning-media.ts', {});
+  const submitted = {status:'passed', time:'2026-12-11T04:00:00Z', feishuResult:{result:'及格',score:90}};
+  const state = {assessments:{exam:submitted}, assessmentOverrides:{a:'passed', exam:'returned'}};
+  const chapter = {id:'ch', sections:[{materialIds:[]}], assessments:[{id:'a'},{id:'exam'}]};
+  assert.equal(model.submittedWork(state,'a'),undefined);
+  assert.equal(model.submittedWork(state,'exam'),submitted);
+  assert.equal(model.chapterTaskNeedsSubmission(state,'a'),false);
+  assert.equal(model.chapterTaskNeedsSubmission(state,'exam'),true);
+  assert.equal(model.academyOverallPercent(0,0,[chapter],{ch:state}),50);
+  assert.equal(model.chapterCompleted(chapter,state,new Set()),false);
+  delete state.assessmentOverrides.exam;
+  assert.equal(model.chapterCompleted(chapter,state,new Set()),true);
+  assert.equal(submitted.feishuResult.score,90);
+  const video={durationSeconds:30,watchedSeconds:18,completed:false};
+  assert.equal(media.academyVideoProgressPercent({...video,manualStatus:'not_started'}),0);
+  assert.equal(media.academyVideoProgressPercent({...video,manualStatus:'completed',completed:true}),100);
+  assert.equal(media.academyVideoProgressPercent(video),60);
+});
+
+test('learner feedback shows the staff decision separately from the original grade or missing answer', () => {
+  const model = load('lib/academy-chapters.ts', {});
+  const rows=[
+    {id:'a', title:'表单甲', manualStatus:'passed', history:[]},
+    {id:'b', title:'试卷乙', quizSet:'表单乙', manualStatus:'todo', history:[],
+      submission:{status:'passed',time:'2026-12-11T04:00:00Z',feishuResult:{result:'及格',score:90}}},
+  ];
+  const hooks={...React, useState:initial=>React.useState(initial===null?{rows,sync:{enabled:true}}:initial)};
+  const feedback = load('app/project29/AcademyAssignmentFeedback.tsx', {
+    react:hooks,'react/jsx-runtime':jsx,'@/lib/academy-chapters':model,
+  });
+  const html = renderToStaticMarkup(React.createElement(feedback.AcademyAssignmentFeedback,{courseId:id}));
+  assert.match(html,/表单甲[\s\S]*管理员设置 · 已及格/);
+  assert.match(html,/表单乙[\s\S]*管理员设置 · 待完成[\s\S]*原始提交记录[\s\S]*飞书作业结果[\s\S]*90/);
+  assert.equal((html.match(/提交时间/g)||[]).length,1);
+});
+
+test('replacement video playback keeps its percentage while chapter time uses actual study seconds', () => {
+  const {chapterStudiedSeconds, chapterDurationMet}=load('lib/academy-chapters.ts',{});
+  const {academyWatchPreview, academyVideoProgressPercent}=load('lib/academy-learning-media.ts',{});
+  const chapter={requiredSeconds:40,sections:[{materialIds:['video','link']}]};
+  const saved={watchedSeconds:90,studySeconds:30,positionSeconds:90,durationSeconds:180,completed:false};
+  assert.equal(academyVideoProgressPercent(saved),50);
+  assert.equal(chapterStudiedSeconds(chapter,{video:saved},{link:5}),35);
+  assert.equal(chapterDurationMet(chapter,{video:saved},{link:5}),false);
+  const live=academyWatchPreview(saved,95,95);
+  assert.equal(live.studySeconds,35);
+  assert.equal(chapterDurationMet(chapter,{video:live},{link:5}),true);
+  assert.equal(academyWatchPreview(live,95,10).studySeconds,35);
+  assert.equal(academyWatchPreview(saved,90,90).studySeconds,30);
+  assert.equal(chapterStudiedSeconds(chapter,{video:{watchedSeconds:20,studySeconds:0}}),0);
+  assert.equal(chapterStudiedSeconds(chapter,{video:{watchedSeconds:20,studySeconds:60}}),60);
+  assert.equal(chapterStudiedSeconds(chapter,{video:academyWatchPreview({watchedSeconds:20},25,25)}),25);
+});
+
+test('only a new Academy edition resets the open reader, not regular progress updates', () => {
+  const course={id,enhanced:true,revision:1,updatedAt:'2026-12-10T10:00:00Z'};
+  const {AcademyCourseEntry}=load('app/project29/AcademyCourseEntry.tsx',{
+    react:{...React,useEffect:()=>{}},'react/jsx-runtime':jsx,
+    './useAcademy':{useAcademy:()=>({courses:[course]})},
+    './AcademyStudyPage':{AcademyStudyPage:()=>null},
+  });
+  const key=(villageCourse=false)=>AcademyCourseEntry({courseId:id,villageCourse}).props.children.key;
+  const old=key(), village=key(true);
+  course.progressUpdatedAt='2026-12-11T10:00:00Z';
+  assert.equal(key(),old);
+  course.updatedAt='2026-12-12T10:00:00Z';
+  assert.notEqual(key(),old);
+  assert.equal(key(true),village);
+});
+
+test('republishing preserves completion without marking new materials or homework as learned', () => {
+  const deps = {
+    react:React, 'react/jsx-runtime':jsx, '@/lib/academy-chapters':load('lib/academy-chapters.ts',{}),
+    '@/lib/academy-learning-media':load('lib/academy-learning-media.ts',{}),
+    '../../../public/review-native/academy-task-label.js':taskLabels,
+    '../../../public/review-native/learning-duration.js':{estimatedTime},
+    './LearnerBack':{LearnerBack:({children})=>children}, './ModuleShell':{ModuleIcon:()=>null},
+    './AcademyCourseCover':{AcademyCourseCover:()=>null,academyArtworkIndex:()=>0},
+    './ExternalLinkStudy':{studyDuration:seconds=>seconds+' 秒'},
+    './useAcademy':{courseUpdateTime:()=>undefined},
+    './CourseworkSubmission':{CourseworkSubmission:({submission})=>submission?.feishuResult?.score ?? null},
+  };
+  const {AcademyStudyPage}=load('app/project29/AcademyStudyPage.tsx',{
+    ...deps,'./AcademyStudyLayout':load('app/project29/AcademyStudyLayout.tsx',deps),
+  });
+  const course = {
+    id, revision:2, enhanced:true, title:'新版课程', author:{name:'导师'}, tags:[], completed:true,
+    completionStatus:'approved', requirementsPreserved:true, progress:100, seriesRewardSettled:true,
+    materials:['old','new'].map(key=>({id:key,title:key,kind:'link',url:'https://example.org/'+key})),
+    openedMaterialIds:['old'], completedVideoIds:[],
+    chapters:[{id:'ch',title:'第一章',sections:[{id:'s',materialIds:['old','new']}],
+      assessments:[{id:'previous',prompt:'旧题'},{id:'added',prompt:'新增作业'}]}],
+    chapterProgress:{ch:{assessments:{previous:{status:'passed',feishuResult:{score:92}}}}},
+  };
+  const render=(overrides={},villageCourse=false)=>renderToStaticMarkup(React.createElement(AcademyStudyPage,{
+    course:{...course,...overrides},villageCourse,
+  }));
+  const approved=render();
+  assert.match(approved,/data-complete="true">已完成/);
+  assert.match(approved,/aria-label="课程整体学习进度" max="100" value="100"/);
+  assert.match(approved,/新增内容可选学，不影响完课状态/);
+  assert.match(approved,/已学完 1 \/ 2 份材料/);
+  assert.match(approved,/回顾课程/);
+  assert.match(approved,/data-read="false">选学/);
+  assert.doesNotMatch(approved,/待学习|继续学习|去完成本章作业/);
+  const onlyWork=render({completed:false,openedMaterialIds:['old','new']});
+  assert.match(onlyWork,/查看本章作业/);
+  assert.doesNotMatch(onlyWork,/去完成本章作业|完成课后作业/);
+  const active=render({completed:false,completionStatus:null,requirementsPreserved:false,progress:83});
+  assert.match(active,/aria-label="课程整体学习进度" max="100" value="83"/);
+  assert.match(active,/继续学习/);
+  assert.match(active,/待学习/);
+  assert.match(active,/进度 50%/);
+  const pending=render({completed:false,completionStatus:'pending',requirementsPreserved:false,progress:99});
+  assert.match(pending,/待课程完成审核/);
+  assert.match(pending,/aria-label="课程整体学习进度" max="100" value="99"/);
+  assert.doesNotMatch(pending,/选学/);
+  const village=render({},true);
+  assert.doesNotMatch(village,/选学|回顾课程/);
+  assert.match(village,/待学习/);
+});
+
 test('the academy catalog renders mixed courses in date order when a new course has no learning timestamp', () => {
   const common = {type:'link', tags:[], author:{name:'导师'}, minutes:15, progress:0, seconds:0};
   const courses = [
@@ -271,6 +413,7 @@ test('the academy catalog renders mixed courses in date order when a new course 
   ];
   const useAcademyModule = load('app/project29/useAcademy.ts', {react:React});
   const {AcademyLearning} = load('app/project29/AcademyLearning.tsx', {
+    '@/lib/academy-chapters':load('lib/academy-chapters.ts',{}),
     react:React, 'react/jsx-runtime':jsx, './ModuleShell':{ ModuleIcon:() => null },
     './AcademyCatalogCard':{ AcademyCatalogSection:({courses: items}) => items.map(item => item.title).join('，') },
     './useAcademy':{...useAcademyModule, useAcademy:() => ({courses, shares:[], tags:[]})},
@@ -429,6 +572,9 @@ test('course homework opens each teacher prompt directly and hides an empty inde
     return renderToStaticMarkup(React.createElement(AcademyHomework, {courseId:'c',chapterId}));
   }
   assert.equal(screen([{...base, courseId:'other'}]), '');
+  assert.match(screen([{...base, manualStatus:'passed'}]), /管理员设置 · 已及格/);
+  assert.match(screen([{...base, manualStatus:'returned',
+    submission:{status:'passed',revision:1,links:[],files:[],text:'已答'}}]), /管理员设置 · 未及格[\s\S]*已答/);
   const works = [base,{...base,id:'finished',text:'已完成的本章题',chapterId:'ch',
     submission:{status:'passed',revision:1,links:[],files:[],text:'已答'}},
     {...base,id:'to-do',text:'待提交的本章题',chapterId:'ch'},

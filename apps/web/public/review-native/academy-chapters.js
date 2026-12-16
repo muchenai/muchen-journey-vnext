@@ -2,7 +2,7 @@ import { escapeHtml as e } from './core.js?v=20261030-member-action-spacing';
 import { taskAction, taskNumber, taskMaterialType } from './academy-task-label.js?v=20261126-task-delivery';
 import { kindLabel } from './academy-workspace-views.js?v=20261213-learner-roster';
 
-import { assignmentMaterials } from './assignment-materials.js?v=20261211-named-brief-links';
+import { assignmentMaterials } from './assignment-materials.js?v=20261216-form-titles';
 
 const newSection = title => ({id:crypto.randomUUID(), title, materialIds:[]});
 const chapterSection = () => ({...newSection('整章材料'), chapterLevel:true});
@@ -72,13 +72,15 @@ function materialHref(item) {
   return '';
 }
 
-function mediaList(section, materials, offset) {
+function mediaList(section, materials, offset, scope) {
   return section.materialIds.map((id, index, ids) => {
     const item = materials.get(id);
     if (!item) return '';
     const title = item.title || item.name || kindLabel(item.kind);
     const href = item.kind === 'video' ? '' : materialHref(item);
     const openLink = href ? `<a class="series-text" href="${e(href)}" target="_blank" rel="noopener noreferrer" aria-label="打开${e(title)}">打开 ↗</a>` : '';
+    const editLink = scope === 'academy' && !item.assetId ?
+      `<button type="button" class="series-text" data-aw-edit-url="${e(id)}" aria-label="修改${e(title)}的地址">修改地址</button>` : '';
     const seconds = Math.ceil(Number(item.durationSeconds));
     const time = item.kind === 'video' && seconds > 0 ?
       `<span class="series-duration">${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}</span>` : '';
@@ -86,18 +88,18 @@ function mediaList(section, materials, offset) {
       <span class="series-ordinal">${taskNumber(offset + index + 1)}</span>
       <span class="series-kind ${item.kind === 'video' ? 'is-video' : ''}">${e(taskMaterialType(item))}</span>
       <label class="series-media-title series-task-field"><input type="text" data-task-name="${e(id)}" maxlength="150" aria-label="${taskNumber(offset + index + 1)}名称" placeholder="${e(taskAction(item.kind))}" value="${e(item.taskTitle || '')}"><small>${e(title)}</small></label>${time}
-      <span class="series-media-actions">${openLink}${moveButtons('material', index, ids.length, title)}
+      <span class="series-media-actions">${openLink}${editLink}${moveButtons('material', index, ids.length, title)}
       <button class="series-text" type="button" data-aw-remove="${e(id)}" aria-label="移除${e(title)}">移除</button></span></li>`;
   }).join('');
 }
 
-function assessmentFields(chapter) {
+function assessmentFields(chapter, scope) {
   const tasks = chapterAssignments(chapter);
   return `<details class="aw-assessments series-assessments" ${tasks.length ? 'open' : ''}>
     <summary>课后作业与考试（${tasks.length} 项）</summary>
     ${tasks.map((task,i)=>`<fieldset data-assessment="${e(task.id)}"><legend>作业 ${i+1}</legend>
       <label class="ac-field"><span>题目与提交要求</span><textarea data-assessment-prompt rows="2" maxlength="4000">${e(task.prompt)}</textarea></label>
-      ${assignmentMaterials()}
+      ${assignmentMaterials(scope)}
       <button type="button" class="series-text" data-series-action="remove-assessment" aria-label="移除作业 ${i+1}">移除作业</button></fieldset>`).join('')}
     <button type="button" class="ac-btn ac-btn-secondary" data-series-action="add-assessment" ${tasks.length >= 40 ? 'disabled' : ''}>添加作业</button>
     </details>`;
@@ -124,7 +126,7 @@ function renderChapter(chapter, index, chapters, selectedChapter, selectedSectio
   const sections = chapter.sections.map(section => {
     const direct = isChapterSection(chapter, section);
     const selected = active && section.id === selectedSection?.id;
-    const rows = mediaList(section, materials, offset);
+    const rows = mediaList(section, materials, offset, editor.scope);
     offset += section.materialIds.length;
     if (!direct) subsectionNumber++;
     const directHeading = chapter.sections.length > 1 && (rows || selected) ? '<span class="series-group-caption">章内材料</span>' : '';
@@ -155,7 +157,7 @@ function renderChapter(chapter, index, chapters, selectedChapter, selectedSectio
           <span>要求学习时长（分钟，达到该时长才可去做任务）</span>
           <input type="number" name="chapterRequiredMinutes" min="0" max="60000" step="any" placeholder="留空或填 0 表示不限制时长（例如填 30 表示须学满 30 分钟后解锁任务）" value="${e(formatRequiredMinutesValue(chapter))}">
         </label>
-      </div>${assessmentFields(chapter)}` : ''}</div></article>`;
+      </div>${assessmentFields(chapter,editor.scope)}` : ''}</div></article>`;
 }
 
 export function structureFields(editor, uploadHtml = '') {
