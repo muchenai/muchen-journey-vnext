@@ -1,5 +1,7 @@
 """Production disk accounting reports physical and logical usage without changing files."""
 import importlib.util
+import io
+import json
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -9,6 +11,27 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('disk_audit',ROOT/'deploy/production/disk_audit.py')
 audit = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(audit)
+
+
+def test_read_only_audit_accepts_the_live_baseline_without_retargeting_cleanup():
+    # The November cleanup must never apply to the updated runtime.
+    live = '77631d18af5ec32a56f40807ed7629928945ccb9'
+    response = json.dumps({'status':'ready','release':live}).encode()
+    with patch.object(audit.urllib.request, 'urlopen', side_effect=lambda *a, **kw: io.BytesIO(response)):
+        assert audit.health(audit.AUDIT_RELEASE)['release'] == live
+        with pytest.raises(AssertionError, match='PRODUCTION_RELEASE_CHANGED'):
+            audit.health()
+
+
+def test_audit_stops_before_scanning_if_the_live_release_changed(monkeypatch):
+    monkeypatch.setattr(audit.sys, 'platform', 'linux')
+    monkeypatch.setattr(audit.os, 'geteuid', lambda: 0, raising=False)
+    monkeypatch.setattr(audit.socket, 'gethostname', lambda: 'journey-next-staging')
+    response = json.dumps({'status':'ready','release':audit.EXPECTED_RELEASE}).encode()
+    with patch.object(audit.urllib.request, 'urlopen', return_value=io.BytesIO(response)), \
+            patch.object(audit, 'phase', side_effect=AssertionError('UNEXPECTED_SCAN')):
+        with pytest.raises(AssertionError, match='PRODUCTION_RELEASE_CHANGED'):
+            audit.main()
 
 
 def test_mounts_exclude_virtual_network_and_duplicate_bind_mounts():
