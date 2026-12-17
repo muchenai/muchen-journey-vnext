@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import stat
 import subprocess
 import sys
 import traceback
@@ -45,6 +46,96 @@ ALLOWED_INTERRUPTED_BACKUP_FILES = frozenset({
 })
 TEMP_INTERRUPTED_FILES = frozenset({'canary.dump', 'verify.dump', 'restore.env'})
 CHECKPOINT = 'START'
+
+# Disk audit 49958228922. These Web-only releases rebuilt web.tar.gz on
+# the host from chunks. The retained chunks are the original transport.
+SPACE_RECOVERY = ('e2118f762ac681427315dad16a0965f374cffd45', '49851072089', '49855138669')
+APPROVED_WEB_COPIES = {
+    # Activation run -> application commit, package run, receipt directory suffix
+    '38131534455': ('3d8d941c8b8a26ee35958d61443ad5508ebfcc48', '38131027558', 'web-button'),
+    '38198568944': ('0cb53fe04c51b6382a844fd7c49ea1c81ce66eec', '38197984952', 'web-links'),
+    '38204481670': ('50650ae883b14c3ec7485ebb20f518e47e0ac748', '38203931595', 'web-labels'),
+    '38237953257': ('aa109c2fdfc01b17030bd2110d3b4d7aa81f0bc9', '38236574916', 'feishu-auto-login'),
+    '38249081320': ('47d97050331282634de67fc063a282c2c4bb6e8c', '38247354050', 'feishu-inline-login'),
+    '38353300351': ('b685ee68f249a66b2b03f9c5c4edac1a388206c6', '38345167733', 'feishu-inline-login'),
+    '38397479031': ('7361d0fe4c988649b3de17de8d70b32c2350caa2', '38382800926', 'feishu-inline-login'),
+}
+
+
+def _regular_file(path: Path, limit: int) -> tuple:
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not 0 < info.st_size <= limit
+            or path.resolve(strict=True) != path):
+        raise ValueError('UNSAFE_TRANSPORT')
+    return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
+
+
+def _reclaim_duplicate(run: str) -> int:
+    candidate, build, suffix = APPROVED_WEB_COPIES[run]
+    directory = ROOT / 'exploration-runs' / f'{run}-1-activate'
+    archive = directory / 'web.tar.gz'
+    receipt = ROOT / 'releases' / f'{candidate}-{suffix}' / 'web-release-receipt.json'
+    manifest = directory / 'manifest.json'
+    sums = directory / 'SHA256SUMS'
+    mib = 1024 ** 2
+    files = {path: _regular_file(path, mib) for path in (receipt, manifest, sums)}
+    archive_info = _regular_file(archive, 160 * mib)
+    proof = json.loads(receipt.read_bytes())
+    raw = manifest.read_bytes()
+    if hashlib.sha256(raw).hexdigest() + '  manifest.json' not in sums.read_text().splitlines():
+        return 0
+    pin = json.loads(raw)
+    if (proof['result'] != 'PASS' or proof['web_candidate'] != candidate
+            or pin['candidate'] != candidate or pin['package_run_id'] != build):
+        return 0
+    entry = pin['archive']
+    chunks = entry['chunks']
+    if not isinstance(chunks, list) or not 1 <= len(chunks) <= 80:
+        return 0
+
+    # Use generated names only. Prove the retained parts reproduce the entire
+    # archive byte for byte, including its length and the original SHA-256.
+    digest = hashlib.sha256()
+    with archive.open('rb') as existing:
+        for index, chunk in enumerate(chunks):
+            part = directory / f'web.part{index:04d}'
+            if chunk['file'] != part.name:
+                return 0
+            files[part] = _regular_file(part, 2 * mib)
+            body = part.read_bytes()
+            if hashlib.sha256(body).hexdigest() != chunk['sha256'] or existing.read(len(body)) != body:
+                return 0
+            digest.update(body)
+        if existing.read(1) or digest.hexdigest() != entry['gzip_sha256']:
+            return 0
+
+    # The caller holds the release lock. Refuse changed paths or inodes.
+    for path, identity in files.items():
+        if _regular_file(path, identity[-1]) != identity:
+            return 0
+    if _regular_file(archive, archive_info[-1]) != archive_info:
+        return 0
+    archive.unlink()
+    return archive_info[-1]
+
+
+def check_resume_space(release, space_error, candidate: str, package_run: str, source_run: str) -> None:
+    try:
+        release.verify_restore_space()
+        return
+    except space_error as exc:
+        if (str(exc) != 'INSUFFICIENT_DISK_SPACE_RESTORE'
+                or (candidate, package_run, source_run) != SPACE_RECOVERY):
+            raise
+
+    for run in APPROVED_WEB_COPIES:
+        try:
+            removed = _reclaim_duplicate(run)
+        except (OSError, ValueError, KeyError, TypeError):
+            removed = 0
+        print(json.dumps({'step': 'VERIFIED_WEB_ARCHIVE_RECOVERY', 'run': run,
+                          'removed_bytes': removed}), flush=True)
+    release.verify_restore_space()
 
 
 def checkpoint(step: str) -> None:
@@ -241,7 +332,7 @@ def main() -> None:
 
         release.verify_runtime_dependencies()
         release.verify_login_configuration()
-        release.verify_restore_space()
+        check_resume_space(release, dynamic_release.DiskSpaceError, candidate, package_run_id, resume_run_id)
 
         checkpoint('FRESH_BACKUP_AND_PROVE_RESTORE')
         release.backup_migrate(payload['backup_key'])
